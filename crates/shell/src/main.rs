@@ -487,7 +487,7 @@ unsafe fn paint(hwnd: HWND) {
         let px = icon_px(&s);
         let horiz = is_horizontal(edge);
         let radius = sc(&s, (s.cfg.theme.corner_radius as i32).min(8));
-        let inset = sc(&s, 5);
+        let inset = sc(&s, 4);
         let pill = sc(&s, 3);
         for b in layout(&client, &s) {
             let mut r = b.r;
@@ -525,17 +525,19 @@ unsafe fn paint(hwnd: HWND) {
             };
             match b.kind {
                 Kind::Start => {
-                    let g = sc(&s, 7);
+                    let g = sc(&s, 9);
                     let gap = sc(&s, 2);
-                    let (cx, cy) = ((face.left + face.right) / 2, (face.top + face.bottom) / 2);
+                    let total = 2 * g + gap;
+                    let (x0, y0) = ((face.left + face.right - total) / 2, (face.top + face.bottom - total) / 2);
+                    let shade = |c: COLORREF, f: u32| COLORREF((((c.0 & 0xFF) * f / 100) as u32) | ((((c.0 >> 8) & 0xFF) * f / 100) << 8) | ((((c.0 >> 16) & 0xFF) * f / 100) << 16));
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         let q = RECT {
-                            left: cx - g - gap / 2 + dx * (g + gap),
-                            top: cy - g - gap / 2 + dy * (g + gap),
-                            right: cx - gap / 2 + dx * (g + gap),
-                            bottom: cy - gap / 2 + dy * (g + gap),
+                            left: x0 + dx * (g + gap),
+                            top: y0 + dy * (g + gap),
+                            right: x0 + dx * (g + gap) + g,
+                            bottom: y0 + dy * (g + gap) + g,
                         };
-                        fill(mem, &q, accent);
+                        fill(mem, &q, if dy == 0 { accent } else { shade(accent, 80) });
                     }
                 }
                 Kind::Pin(i) => {
