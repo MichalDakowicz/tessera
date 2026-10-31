@@ -27,6 +27,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+mod start;
+
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const HSHELL_WINDOWCREATED: usize = 1;
@@ -58,6 +60,8 @@ struct Pin {
 struct State {
     cfg: Config,
     pins: Vec<Pin>,
+    /// Tiles of the Start menu grids, with groups flattened.
+    start_tiles: Vec<Pin>,
     wins: Vec<Win>,
     active: HWND,
     hover: Option<Kind>,
@@ -84,6 +88,7 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
         cfg: Config::default(),
         pins: vec![],
+        start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
         hover: None,
@@ -571,7 +576,13 @@ unsafe fn open_start() {
 
 unsafe fn left_click(hwnd: HWND, kind: Kind) {
     match kind {
-        Kind::Start => open_start(),
+        Kind::Start => {
+            if GetKeyState(VK_SHIFT.0 as i32) < 0 {
+                open_start();
+            } else if let Some(r) = button_screen_rect(hwnd, Kind::Start) {
+                start::show(hwnd, r);
+            }
+        }
         Kind::Win(i) => {
             let (h, active) = STATE.with(|s| {
                 let s = s.borrow();
@@ -891,14 +902,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 unsafe fn apply_config(hwnd: HWND, cfg: Config) {
     let pins = build_pins(&cfg);
-    let mut old = STATE.with(|s| {
+    let tiles = build_start_tiles(&cfg);
+    let (mut old, mut old_tiles) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let old = std::mem::replace(&mut s.pins, pins);
+        let old_tiles = std::mem::replace(&mut s.start_tiles, tiles);
         s.cfg = cfg;
         s.hover = None;
-        old
+        (old, old_tiles)
     });
     free_pins(&mut old);
+    free_pins(&mut old_tiles);
     dock(hwnd, false);
     let _ = InvalidateRect(Some(hwnd), None, true);
 }
@@ -924,6 +938,7 @@ fn main() -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&pc);
+        start::register(hinst.into())?;
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class,
@@ -988,7 +1003,43 @@ fn main() -> Result<()> {
         }
         let mut pins = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pins));
         free_pins(&mut pins);
+        let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
+        free_pins(&mut tiles);
         let _ = DeleteObject(font.into());
     }
     Ok(())
+}
+
+/// Slots of every Start menu grid, with groups expanded into their items.
+unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
+    let mut out = vec![];
+    for p in cfg
+        .grids
+        .iter()
+        .filter(|g| g.placement == Placement::StartMenu)
+        .flat_map(|g| g.slots.iter())
+        .filter_map(|s| pin_from(s))
+    {
+        if p.target.is_none() {
+            let mut p = p;
+            if !p.icon.is_invalid() {
+                let _ = DestroyIcon(p.icon);
+            }
+            out.append(&mut p.items);
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Screen-space rectangle of a bar button, for anchoring popups.
+unsafe fn button_screen_rect(hwnd: HWND, kind: Kind) -> Option<RECT> {
+    let c = client_rect(hwnd);
+    let r = STATE.with(|s| layout(&c, &s.borrow()).into_iter().find(|b| b.kind == kind).map(|b| b.r))?;
+    let mut tl = POINT { x: r.left, y: r.top };
+    let mut br = POINT { x: r.right, y: r.bottom };
+    let _ = ClientToScreen(hwnd, &mut tl);
+    let _ = ClientToScreen(hwnd, &mut br);
+    Some(RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y })
 }
