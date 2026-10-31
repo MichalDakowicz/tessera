@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -69,6 +69,8 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     dpi: u32,
     font: HFONT,
+    /// The Windows logo, taken from the system icon library.
+    start_icon: HICON,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +97,7 @@ thread_local! {
         popup: None,
         dpi: 96,
         font: HFONT::default(),
+        start_icon: HICON::default(),
     });
 }
 
@@ -525,20 +528,7 @@ unsafe fn paint(hwnd: HWND) {
             };
             match b.kind {
                 Kind::Start => {
-                    let g = sc(&s, 9);
-                    let gap = sc(&s, 2);
-                    let total = 2 * g + gap;
-                    let (x0, y0) = ((face.left + face.right - total) / 2, (face.top + face.bottom - total) / 2);
-                    let shade = |c: COLORREF, f: u32| COLORREF((((c.0 & 0xFF) * f / 100) as u32) | ((((c.0 >> 8) & 0xFF) * f / 100) << 8) | ((((c.0 >> 16) & 0xFF) * f / 100) << 16));
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let q = RECT {
-                            left: x0 + dx * (g + gap),
-                            top: y0 + dy * (g + gap),
-                            right: x0 + dx * (g + gap) + g,
-                            bottom: y0 + dy * (g + gap) + g,
-                        };
-                        fill(mem, &q, if dy == 0 { accent } else { shade(accent, 80) });
-                    }
+                    draw_icon(mem, s.start_icon, &r, px, None);
                 }
                 Kind::Pin(i) => {
                     let p = &s.pins[i];
@@ -976,10 +966,12 @@ fn main() -> Result<()> {
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0,
             w!("Segoe UI"),
         );
+        let start_icon = system_logo(24 * dpi as i32 / 96);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);
             s.font = font;
+            s.start_icon = start_icon;
             s.active = GetForegroundWindow();
         });
         apply_config(hwnd, load_config());
@@ -1028,6 +1020,9 @@ fn main() -> Result<()> {
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
         let _ = DeleteObject(font.into());
+        if !start_icon.is_invalid() {
+            let _ = DestroyIcon(start_icon);
+        }
     }
     Ok(())
 }
@@ -1064,4 +1059,22 @@ unsafe fn button_screen_rect(hwnd: HWND, kind: Kind) -> Option<RECT> {
     let _ = ClientToScreen(hwnd, &mut tl);
     let _ = ClientToScreen(hwnd, &mut br);
     Some(RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y })
+}
+
+/// The Windows logo straight from `imageres.dll`, at the size it will be drawn.
+unsafe fn system_logo(px: i32) -> HICON {
+    const IMAGERES_WINDOWS_LOGO: i32 = 249;
+    let mut path = [0u16; 260];
+    let mut dir = [0u16; 260];
+    let n = GetSystemDirectoryW(Some(&mut dir)) as usize;
+    let full = format!(r"{}\imageres.dll", String::from_utf16_lossy(&dir[..n]));
+    for (d, s) in path.iter_mut().zip(full.encode_utf16()) {
+        *d = s;
+    }
+    let mut icons = [HICON::default()];
+    if PrivateExtractIconsW(&path, IMAGERES_WINDOWS_LOGO, px, px, Some(&mut icons), None, 0) > 0 {
+        icons[0]
+    } else {
+        HICON::default()
+    }
 }
