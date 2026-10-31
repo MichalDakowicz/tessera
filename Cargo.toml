@@ -1,0 +1,22 @@
+[package]
+name = "tessera"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight Start menu / taskbar replacement for Windows"
+
+[dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+] }
+
+# Efficiency: resident shell component, so binary size and idle cost matter most.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
