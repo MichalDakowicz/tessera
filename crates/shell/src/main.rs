@@ -153,7 +153,7 @@ unsafe fn file_icon(p: &Path) -> HICON {
         FILE_FLAGS_AND_ATTRIBUTES(0),
         Some(&mut info),
         std::mem::size_of::<SHFILEINFOW>() as u32,
-        SHGFI_ICON | SHGFI_SMALLICON,
+        SHGFI_ICON | SHGFI_LARGEICON,
     );
     info.hIcon
 }
@@ -279,7 +279,7 @@ unsafe fn client_rect(hwnd: HWND) -> RECT {
 // ---------------------------------------------------------------- windows
 
 unsafe fn window_icon(h: HWND) -> HICON {
-    for kind in [2usize, 0, 1] {
+    for kind in [1usize, 2, 0] {
         let mut r = 0usize;
         let ok = SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut r));
         if ok.0 != 0 && r != 0 {
@@ -345,6 +345,7 @@ unsafe fn make_win(h: HWND) -> Win {
 
 /// Re-sync the window list, keeping existing buttons in place.
 unsafe fn rescan(own: HWND) {
+    logo::clear_cache();
     let mut all: Vec<HWND> = vec![];
     let _ = EnumWindows(Some(enum_cb), LPARAM(&mut all as *mut Vec<HWND> as isize));
     let found: Vec<HWND> = all.into_iter().filter(|&h| eligible(h, own)).collect();
@@ -361,12 +362,15 @@ unsafe fn rescan(own: HWND) {
 
 unsafe fn refresh_window(own: HWND, h: HWND) {
     let (title, icon) = (window_title(h), window_icon(h));
-    STATE.with(|s| {
-        if let Some(w) = s.borrow_mut().wins.iter_mut().find(|w| w.hwnd == h) {
+    let changed = STATE.with(|s| {
+        s.borrow_mut().wins.iter_mut().find(|w| w.hwnd == h).is_some_and(|w| {
             w.title = title;
-            w.icon = icon;
-        }
+            std::mem::replace(&mut w.icon, icon) != icon
+        })
     });
+    if changed {
+        logo::clear_cache();
+    }
     let _ = InvalidateRect(Some(own), None, false);
 }
 
@@ -440,17 +444,13 @@ unsafe fn draw_icon(hdc: HDC, icon: HICON, r: &RECT, px: i32, left_pad: Option<i
         None => r.left + (r.right - r.left - px) / 2,
     };
     let y = r.top + (r.bottom - r.top - px) / 2;
-    let _ = DrawIconEx(hdc, x, y, icon, px, px, 0, None, DI_NORMAL);
+    if !logo::draw_hicon(hdc, icon, x, y, px) {
+        let _ = DrawIconEx(hdc, x, y, icon, px, px, 0, None, DI_NORMAL);
+    }
 }
 
 unsafe fn round_fill(hdc: HDC, r: &RECT, c: COLORREF, radius: i32) {
-    let b = CreateSolidBrush(c);
-    let ob = SelectObject(hdc, b.into());
-    let op = SelectObject(hdc, GetStockObject(NULL_PEN));
-    let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
-    SelectObject(hdc, ob);
-    SelectObject(hdc, op);
-    let _ = DeleteObject(b.into());
+    logo::fill_round(hdc, r, c.0, radius);
 }
 
 unsafe fn paint(hwnd: HWND) {
@@ -916,6 +916,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 unsafe fn apply_config(hwnd: HWND, cfg: Config) {
+    logo::clear_cache();
     let pins = build_pins(&cfg);
     let tiles = build_start_tiles(&cfg);
     let (mut old, mut old_tiles) = STATE.with(|s| {
@@ -969,6 +970,7 @@ fn main() -> Result<()> {
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0,
             w!("Segoe UI"),
         );
+        logo::startup();
         let start_logo = logo::render(20 * dpi as i32 / 96);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
@@ -1023,9 +1025,9 @@ fn main() -> Result<()> {
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
         let _ = DeleteObject(font.into());
-        if let Some(l) = STATE.with(|s| s.borrow_mut().start_logo.take()) {
-            let _ = DeleteObject(l.bmp.into());
-        }
+        drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
+        logo::clear_cache();
+        logo::shutdown();
     }
     Ok(())
 }
