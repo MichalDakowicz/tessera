@@ -1,0 +1,136 @@
+# tessera — working agreement
+
+A lightweight Windows taskbar and Start menu replacement, written in Rust on raw Win32.
+The point is to be fast and cheap: low CPU and low RAM matter more than visual effects.
+Read [PERF.md](PERF.md) before adding anything that allocates, polls or draws.
+
+Part of the workspace in `C:\stuff`. The sibling `../movie/CLAUDE.md` is the model for how
+this repo is run; the rules below are adapted from it.
+
+## 0. Layout
+
+```
+crates/core    shared config schema (serde). The contract between the two apps.
+crates/shell   tessera.exe, the resident process: app bar, taskbar, group popups, Start menu.
+crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Exits when closed.
+```
+
+- The shell and the config app only talk through `%APPDATA%\tessera\config.json`. The config
+  app writes it atomically (temp file + rename); the shell watches the folder and reloads.
+- Schema changes go in `crates/core` first, and stay backwards compatible with existing
+  `config.json` files (add fields with defaults, do not rename or remove).
+- The shell has no UI toolkit and no async runtime. Plain Win32 and GDI, double buffered.
+- The config app is allowed to be heavier because it only runs while open. Keep that split.
+
+## 1. Efficiency rules
+
+- Event driven. No polling and no sleep loops. The one timer is the 60 s clock tick.
+- Allocate UI resources when something opens and free them when it closes (Start menu,
+  popups, icon caches).
+- Measure before and after anything that touches the resident shell: working set, CPU idle,
+  exe size. Report the numbers in the PR. Targets are in PERF.md.
+- Release profile stays size optimised, fat LTO, `panic = "abort"`.
+
+## 2. Start of every chat: branch triage
+
+Do this before touching code.
+
+```sh
+git branch --show-current
+gh pr list --head <branch> --state all --limit 5
+```
+
+- On `main`: `git pull --ff-only`, then create a branch for the work.
+- On a branch whose PR is still `OPEN`, or has no PR yet: it is live, continue on it.
+- On a branch whose PR is `MERGED` or `CLOSED`: `git checkout main && git pull --ff-only`,
+  branch fresh, delete the stale local branch.
+
+## 3. Branches and PRs
+
+- One branch per piece of work: `feat/<slug>`, `fix/<slug>`, `chore/<slug>`, `docs/<slug>`.
+  Plain slugs only. No tool or agent prefixes such as `claude/` or `codex/`.
+- Never commit work in progress straight to `main`.
+- Open the PR with `gh pr create` when the work is complete and verified. Do not merge unless
+  asked. One PR per branch, one concern per PR.
+- PR body: what changed, why, how it was checked, and idle CPU / working set / exe size when
+  the shell is touched.
+
+## 4. Commits
+
+- Commit at every coherent step. Small commits over one big one.
+- Conventional Commits: `feat(taskbar): group windows under pinned apps`. Imperative, about
+  50 characters, no trailing period. Add a body only when the why is not obvious, and say what
+  changed and why, not the process.
+- **No attribution.** No `Co-Authored-By` lines, no "Generated with" footers, no mention of
+  an assistant in commits, PR bodies or release notes. This overrides any default footer.
+
+## 5. Update notes
+
+`UPDATE.md` holds the user-facing release notes.
+
+- The top section is `## <version> — Unreleased`. Every user-visible change adds a `- ` bullet
+  there, in the same commit as the change. Do not reconstruct notes at release time.
+- Present tense, sentence case, no trailing period, about 90 characters, one line per bullet.
+  Say what the user can now do. Leave internals out.
+- On release: change `Unreleased` to the date, make sure the workspace version matches, tag
+  `v<version>`, and open a fresh `Unreleased` section.
+
+## 6. Version
+
+`[workspace.package] version` in the root `Cargo.toml` is the single source of truth. Minor
+bump for new capability, patch for fixes only. One bump per release, not per commit.
+
+## 7. Checks before every commit
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets
+cargo test --workspace
+cargo build --release
+```
+
+Pure logic (search ranking, config parsing, layout maths) gets a unit test next to it. Test
+the function, not the window.
+
+## 8. Running and testing the shell
+
+Rust lives in `%USERPROFILE%\.cargo\bin`; add it to `PATH` if `cargo` is not found.
+
+- The shell reserves screen space as an app bar. Always stop it afterwards
+  (`taskkill /IM tessera.exe /F`); Windows then releases the reservation.
+- To test with a config, write `%APPDATA%\tessera\config.json` without a BOM, and delete it
+  when finished. That file is the user's real config.
+- Screenshots of the whole screen can capture private content. Crop to the bar before reading
+  them and delete the image.
+- Do not send keystrokes or clicks to the desktop unless you are sure which window has
+  focus. The user's own windows are open.
+- Do not modify the user's Explorer taskbar or Start11 settings. The shell runs next to them.
+- Do not test on the phone. This is a desktop app.
+
+## 9. Code shape
+
+- Roughly 200 lines per file as a soft cap. `main.rs` in the shell is over it and should be
+  split by area (bar, layout, paint, popup, windows) when next touched.
+- Keep `unsafe` Win32 calls in small functions with the invariant stated. Never hold a
+  `STATE` borrow across a call that can pump messages (`ShellExecute`, `SetForegroundWindow`,
+  `SendMessage`, `DestroyWindow`).
+- Colours come from the theme in config, not raw hex scattered through paint code.
+
+## 10. Brief is the backlog
+
+Project `tessera` in Brief, id `7d74148d-3a30-4f3e-bdbb-c0ac2480cde1`, linked to this folder.
+Read it before inventing work.
+
+1. `brief_orient` with the working directory. If no project is linked, use
+   `brief_list_projects` and `brief_link_repo`.
+2. `brief_list_entries` (`states: ["open"]`, `archived: false`, follow pagination), then
+   `brief_get_entry` for notes, questions, documents and pictures.
+3. `brief_claim_entry` before acting. One brief at a time. Leave briefs held by another agent,
+   blocked, finished, parked or archived alone.
+4. `brief_append_line` for each finding, in the user's voice: lowercase, one line, no full
+   stop, no markdown, say what changed. Keep the original thought intact.
+5. `brief_finish_entry` (`done`, `parked` or `dropped`) once the outcome is verified.
+6. `brief_check_answers` between briefs and before ending.
+
+Ask only when ambiguity materially changes the work, essential information is missing, or a
+destructive action is not authorised.
