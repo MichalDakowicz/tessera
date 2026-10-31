@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Config, Edge, Placement, Slot, ThemeMode};
+use tessera_core::{Anchor, Config, Edge, Placement, Slot, ThemeMode};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -213,7 +213,7 @@ fn cell_size(s: &State) -> i32 {
 }
 
 fn icon_px(s: &State) -> i32 {
-    sc(s, 20)
+    sc(s, 24)
 }
 
 fn pin_wins(s: &State, pin: usize) -> Vec<usize> {
@@ -230,8 +230,10 @@ fn pinned_exe(s: &State, w: &Win) -> bool {
 
 fn layout(c: &RECT, s: &State) -> Vec<Btn> {
     let horiz = is_horizontal(s.cfg.taskbar.position);
-    let cell = cell_size(s);
-    let pad = sc(s, 4);
+    let thick = cell_size(s);
+    let bw = sc(s, 44);
+    let gap = sc(s, 4);
+    let pad = sc(s, 8);
     let mk = |pos: i32, len: i32| {
         if horiz {
             RECT { left: pos, top: 0, right: pos + len, bottom: c.bottom }
@@ -239,26 +241,26 @@ fn layout(c: &RECT, s: &State) -> Vec<Btn> {
             RECT { left: 0, top: pos, right: c.right, bottom: pos + len }
         }
     };
-    let mut v = vec![Btn { r: mk(pad, cell), kind: Kind::Start }];
-    let mut pos = pad + cell;
-    for i in 0..s.pins.len() {
-        v.push(Btn { r: mk(pos, cell), kind: Kind::Pin(i) });
-        pos += cell;
-    }
-    let clock_len = if horiz { sc(s, 92) } else { cell + sc(s, 8) };
+    let wins: Vec<usize> = (0..s.wins.len()).filter(|&i| !pinned_exe(s, &s.wins[i])).collect();
+    let n = 1 + s.pins.len() + wins.len();
+    let len = n as i32 * bw + (n as i32 - 1) * gap;
+    let clock_len = if horiz { sc(s, 100) } else { thick };
     let total = if horiz { c.right } else { c.bottom };
     let clock_pos = total - clock_len;
-    if !s.pins.is_empty() {
-        pos += sc(s, 8);
+    // Windows 11 centers the group; Left anchors it like Windows 10.
+    let mut pos = pad;
+    if horiz && s.cfg.taskbar.start_button == Anchor::Center {
+        pos = ((total - len) / 2).min(clock_pos - len - pad).max(pad);
     }
-    let idx: Vec<usize> = (0..s.wins.len()).filter(|&i| !pinned_exe(s, &s.wins[i])).collect();
-    if !idx.is_empty() {
-        let avail = (clock_pos - pos - pad).max(cell);
-        let wlen = if horiz { (avail / idx.len() as i32).clamp(cell, sc(s, 180)) } else { cell };
-        for i in idx {
-            v.push(Btn { r: mk(pos, wlen), kind: Kind::Win(i) });
-            pos += wlen;
-        }
+    let mut v = vec![Btn { r: mk(pos, bw), kind: Kind::Start }];
+    pos += bw + gap;
+    for i in 0..s.pins.len() {
+        v.push(Btn { r: mk(pos, bw), kind: Kind::Pin(i) });
+        pos += bw + gap;
+    }
+    for i in wins {
+        v.push(Btn { r: mk(pos, bw), kind: Kind::Win(i) });
+        pos += bw + gap;
     }
     v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock });
     v
@@ -437,6 +439,16 @@ unsafe fn draw_icon(hdc: HDC, icon: HICON, r: &RECT, px: i32, left_pad: Option<i
     let _ = DrawIconEx(hdc, x, y, icon, px, px, 0, None, DI_NORMAL);
 }
 
+unsafe fn round_fill(hdc: HDC, r: &RECT, c: COLORREF, radius: i32) {
+    let b = CreateSolidBrush(c);
+    let ob = SelectObject(hdc, b.into());
+    let op = SelectObject(hdc, GetStockObject(NULL_PEN));
+    let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    let _ = DeleteObject(b.into());
+}
+
 unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
@@ -450,11 +462,12 @@ unsafe fn paint(hwnd: HWND) {
     STATE.with(|s| {
         let s = s.borrow();
         let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
-        let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
+        let bg = if dark { COLORREF(0x001C1C1C) } else { COLORREF(0x00F0F0F0) };
+        let edge_line = if dark { COLORREF(0x002D2D2D) } else { COLORREF(0x00D5D5D5) };
         let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-        let hover_bg = if dark { COLORREF(0x00333333) } else { COLORREF(0x00E0E0E0) };
-        let active_bg = if dark { COLORREF(0x00404040) } else { COLORREF(0x00D0D0D0) };
-        let dim = if dark { COLORREF(0x00909090) } else { COLORREF(0x00606060) };
+        let hover_bg = if dark { COLORREF(0x002B2B2B) } else { COLORREF(0x00E3E3E3) };
+        let active_bg = if dark { COLORREF(0x00383838) } else { COLORREF(0x00FFFFFF) };
+        let dim = if dark { COLORREF(0x00868686) } else { COLORREF(0x00707070) };
         let accent = colorref(&s.cfg.theme.accent, 0x00D3D322);
 
         fill(mem, &client, bg);
@@ -462,43 +475,59 @@ unsafe fn paint(hwnd: HWND) {
         SetBkMode(mem, TRANSPARENT);
         SetTextColor(mem, fg);
 
+        let edge = s.cfg.taskbar.position;
+        let line = match edge {
+            Edge::Bottom => RECT { bottom: 1, ..client },
+            Edge::Top => RECT { top: client.bottom - 1, ..client },
+            Edge::Left => RECT { left: client.right - 1, ..client },
+            Edge::Right => RECT { right: 1, ..client },
+        };
+        fill(mem, &line, edge_line);
+
         let px = icon_px(&s);
-        let bar = sc(&s, 3);
-        let horiz = is_horizontal(s.cfg.taskbar.position);
+        let horiz = is_horizontal(edge);
+        let radius = sc(&s, (s.cfg.theme.corner_radius as i32).min(8));
+        let inset = sc(&s, 5);
+        let pill = sc(&s, 3);
         for b in layout(&client, &s) {
             let mut r = b.r;
+            // Full bar height is the hit area; the visible face is inset.
+            let face = if horiz {
+                RECT { top: r.top + inset, bottom: r.bottom - inset, ..r }
+            } else {
+                RECT { left: r.left + inset, right: r.right - inset, ..r }
+            };
             let hovered = s.hover == Some(b.kind);
             let is_active = match b.kind {
                 Kind::Win(i) => s.wins[i].hwnd == s.active,
                 Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
                 _ => false,
             };
-            let mut inner = r;
-            let _ = InflateRect(&mut inner, -sc(&s, 2), -sc(&s, 4));
             if is_active {
-                fill(mem, &inner, active_bg);
+                round_fill(mem, &face, active_bg, radius);
             } else if hovered {
-                fill(mem, &inner, hover_bg);
+                round_fill(mem, &face, hover_bg, radius);
             }
+            // Running indicator: short dim pill, long accent pill when active.
             let rr = r;
-            let indicator = |hdc: HDC, running: bool, active: bool| {
+            let indicator = |running: bool, active: bool| {
                 if !running {
                     return;
                 }
                 let len = if active { sc(&s, 16) } else { sc(&s, 6) };
                 let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
                 let ir = if horiz {
-                    RECT { left: cx - len / 2, top: rr.bottom - bar - 1, right: cx + len / 2, bottom: rr.bottom - 1 }
+                    RECT { left: cx - len / 2, top: rr.bottom - pill - sc(&s, 2), right: cx + len / 2, bottom: rr.bottom - sc(&s, 2) }
                 } else {
-                    RECT { left: rr.left + 1, top: cy - len / 2, right: rr.left + 1 + bar, bottom: cy + len / 2 }
+                    RECT { left: rr.left + sc(&s, 2), top: cy - len / 2, right: rr.left + sc(&s, 2) + pill, bottom: cy + len / 2 }
                 };
-                fill(hdc, &ir, if active { accent } else { dim });
+                round_fill(mem, &ir, if active { accent } else { dim }, pill / 2);
             };
             match b.kind {
                 Kind::Start => {
-                    let g = sc(&s, 8);
+                    let g = sc(&s, 7);
                     let gap = sc(&s, 2);
-                    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                    let (cx, cy) = ((face.left + face.right) / 2, (face.top + face.bottom) / 2);
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         let q = RECT {
                             left: cx - g - gap / 2 + dx * (g + gap),
@@ -516,26 +545,17 @@ unsafe fn paint(hwnd: HWND) {
                     } else {
                         draw_icon(mem, p.icon, &r, px, None);
                     }
-                    let running = pin_wins(&s, i);
-                    indicator(mem, !running.is_empty(), is_active);
+                    indicator(!pin_wins(&s, i).is_empty(), is_active);
                 }
                 Kind::Win(i) => {
-                    let w = &s.wins[i];
-                    let wide_btn = horiz && (r.right - r.left) > cell_size(&s) + sc(&s, 24);
-                    if wide_btn {
-                        let pad = sc(&s, 10);
-                        draw_icon(mem, w.icon, &r, px, Some(pad));
-                        let mut tr = RECT { left: r.left + pad + px + sc(&s, 8), top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
-                        text(mem, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                    } else {
-                        draw_icon(mem, w.icon, &r, px, None);
-                    }
-                    indicator(mem, true, is_active);
+                    draw_icon(mem, s.wins[i].icon, &r, px, None);
+                    indicator(true, is_active);
                 }
                 Kind::Clock => {
                     let t = GetLocalTime();
                     let s1 = format!("{:02}:{:02}\n{:02}.{:02}.{}", t.wHour, t.wMinute, t.wDay, t.wMonth, t.wYear);
-                    text(mem, &s1, &mut r, DT_CENTER | DT_VCENTER);
+                    let mut tr = RECT { right: r.right - sc(&s, 10), ..r };
+                    text(mem, &s1, &mut tr, DT_RIGHT | DT_VCENTER);
                 }
             }
         }
