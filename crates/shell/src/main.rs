@@ -1,43 +1,94 @@
-//! tessera shell: docks an app bar and draws the user's taskbar grids.
+//! tessera shell: a docked taskbar (app bar) with a start button, pinned grid
+//! slots, running-window buttons and a clock.
 //!
-//! Efficiency rules (see PERF.md): no polling, no background threads, no
-//! resources held between paints. The loop blocks in the kernel until a window
-//! message or a config-file change arrives.
+//! Efficiency rules (see PERF.md): no polling and no background threads. The
+//! loop blocks in the kernel until a window message, a shell-hook event or a
+//! config-file change arrives. The only timer is one tick per minute for the
+//! clock.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use tessera_core::{Config, Edge, Placement, Slot, ThemeMode};
-use windows::core::{w, Result, PCWSTR};
+use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::INFINITE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const HSHELL_WINDOWCREATED: usize = 1;
+const HSHELL_WINDOWDESTROYED: usize = 2;
+const HSHELL_WINDOWACTIVATED: usize = 4;
+const HSHELL_REDRAW: usize = 6;
+const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
+const CLOCK_TIMER: usize = 1;
+
+static SHELLHOOK: AtomicU32 = AtomicU32::new(0);
+
+struct Win {
+    hwnd: HWND,
+    title: String,
+    /// Lowercase exe file name, used to group windows under a pinned slot.
+    exe: String,
+    icon: HICON,
+}
+
+struct Pin {
+    label: String,
+    target: Option<String>,
+    exe: String,
+    icon: HICON,
+}
 
 struct State {
     cfg: Config,
-    /// Flattened visible slots of all in-taskbar grids, in order.
-    items: Vec<Item>,
-    hover: Option<usize>,
+    pins: Vec<Pin>,
+    wins: Vec<Win>,
+    active: HWND,
+    hover: Option<Kind>,
+    dpi: u32,
+    font: HFONT,
 }
 
-struct Item {
-    label: String,
-    target: Option<String>,
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Start,
+    Pin(usize),
+    Win(usize),
+    Clock,
+}
+
+struct Btn {
+    r: RECT,
+    kind: Kind,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { cfg: Config::default(), items: vec![], hover: None });
+    static STATE: RefCell<State> = RefCell::new(State {
+        cfg: Config::default(),
+        pins: vec![],
+        wins: vec![],
+        active: HWND::default(),
+        hover: None,
+        dpi: 96,
+        font: HFONT::default(),
+    });
 }
+
+// ---------------------------------------------------------------- config
 
 fn config_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("tessera")
@@ -48,37 +99,6 @@ fn load_config() -> Config {
         .ok()
         .and_then(|s| Config::from_json(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
-}
-
-fn flatten(cfg: &Config) -> Vec<Item> {
-    let mut out = vec![];
-    for g in cfg.grids.iter().filter(|g| g.placement == Placement::InTaskbar) {
-        for s in &g.slots {
-            match s {
-                Slot::Empty => {}
-                Slot::App { path, label } | Slot::Folder { path, label } => out.push(Item {
-                    label: label.clone().unwrap_or_else(|| {
-                        std::path::Path::new(path)
-                            .file_stem()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.clone())
-                    }),
-                    target: Some(path.clone()),
-                }),
-                // Group popups come with the grid popup work.
-                Slot::Group { label, .. } => out.push(Item { label: label.clone(), target: None }),
-            }
-        }
-    }
-    out
-}
-
-fn is_horizontal(e: Edge) -> bool {
-    matches!(e, Edge::Top | Edge::Bottom)
-}
-
-fn cell_size(cfg: &Config) -> i32 {
-    cfg.taskbar.icon_size as i32 + 24
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -93,19 +113,262 @@ fn colorref(hex: &str, fallback: u32) -> COLORREF {
     }
 }
 
-fn is_dark(cfg: &Config) -> bool {
-    !matches!(cfg.theme.mode, ThemeMode::Light)
+/// Resolve a bare name like `notepad.exe` through PATH so its icon can load.
+fn resolve(path: &str) -> PathBuf {
+    let p = Path::new(path);
+    if p.components().count() > 1 || p.exists() {
+        return p.to_path_buf();
+    }
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())
+        .map(|d| d.join(path))
+        .find(|c| c.exists())
+        .unwrap_or_else(|| p.to_path_buf())
 }
 
-/// Register or re-position the app bar so other windows keep clear of it.
+fn file_name_lower(p: &Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+unsafe fn file_icon(p: &Path) -> HICON {
+    let wp = wide(&p.to_string_lossy());
+    let mut info = SHFILEINFOW::default();
+    SHGetFileInfoW(
+        PCWSTR(wp.as_ptr()),
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        Some(&mut info),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_SMALLICON,
+    );
+    info.hIcon
+}
+
+unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
+    let mut out = vec![];
+    for g in cfg.grids.iter().filter(|g| g.placement == Placement::InTaskbar) {
+        for s in &g.slots {
+            match s {
+                Slot::Empty => {}
+                Slot::App { path, label } | Slot::Folder { path, label } => {
+                    let resolved = resolve(path);
+                    let is_app = matches!(s, Slot::App { .. });
+                    out.push(Pin {
+                        label: label.clone().unwrap_or_else(|| {
+                            resolved.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone())
+                        }),
+                        target: Some(path.clone()),
+                        exe: if is_app { file_name_lower(&resolved) } else { String::new() },
+                        icon: file_icon(&resolved),
+                    });
+                }
+                // Group popups come with the grid popup work.
+                Slot::Group { label, .. } => out.push(Pin {
+                    label: label.clone(),
+                    target: None,
+                    exe: String::new(),
+                    icon: HICON::default(),
+                }),
+            }
+        }
+    }
+    out
+}
+
+unsafe fn free_pins(pins: &mut Vec<Pin>) {
+    for p in pins.drain(..) {
+        if !p.icon.is_invalid() {
+            let _ = DestroyIcon(p.icon);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- metrics
+
+fn sc(s: &State, px: i32) -> i32 {
+    px * s.dpi as i32 / 96
+}
+
+fn is_horizontal(e: Edge) -> bool {
+    matches!(e, Edge::Top | Edge::Bottom)
+}
+
+fn cell_size(s: &State) -> i32 {
+    sc(s, s.cfg.taskbar.icon_size as i32 + 16)
+}
+
+fn icon_px(s: &State) -> i32 {
+    sc(s, 20)
+}
+
+fn pin_wins(s: &State, pin: usize) -> Vec<usize> {
+    let exe = &s.pins[pin].exe;
+    if exe.is_empty() {
+        return vec![];
+    }
+    (0..s.wins.len()).filter(|&i| &s.wins[i].exe == exe).collect()
+}
+
+fn pinned_exe(s: &State, w: &Win) -> bool {
+    s.pins.iter().any(|p| !p.exe.is_empty() && p.exe == w.exe)
+}
+
+fn layout(c: &RECT, s: &State) -> Vec<Btn> {
+    let horiz = is_horizontal(s.cfg.taskbar.position);
+    let cell = cell_size(s);
+    let pad = sc(s, 4);
+    let mk = |pos: i32, len: i32| {
+        if horiz {
+            RECT { left: pos, top: 0, right: pos + len, bottom: c.bottom }
+        } else {
+            RECT { left: 0, top: pos, right: c.right, bottom: pos + len }
+        }
+    };
+    let mut v = vec![Btn { r: mk(pad, cell), kind: Kind::Start }];
+    let mut pos = pad + cell;
+    for i in 0..s.pins.len() {
+        v.push(Btn { r: mk(pos, cell), kind: Kind::Pin(i) });
+        pos += cell;
+    }
+    let clock_len = if horiz { sc(s, 92) } else { cell + sc(s, 8) };
+    let total = if horiz { c.right } else { c.bottom };
+    let clock_pos = total - clock_len;
+    if !s.pins.is_empty() {
+        pos += sc(s, 8);
+    }
+    let idx: Vec<usize> = (0..s.wins.len()).filter(|&i| !pinned_exe(s, &s.wins[i])).collect();
+    if !idx.is_empty() {
+        let avail = (clock_pos - pos - pad).max(cell);
+        let wlen = if horiz { (avail / idx.len() as i32).clamp(cell, sc(s, 180)) } else { cell };
+        for i in idx {
+            v.push(Btn { r: mk(pos, wlen), kind: Kind::Win(i) });
+            pos += wlen;
+        }
+    }
+    v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock });
+    v
+}
+
+unsafe fn client_rect(hwnd: HWND) -> RECT {
+    let mut r = RECT::default();
+    let _ = GetClientRect(hwnd, &mut r);
+    r
+}
+
+// ---------------------------------------------------------------- windows
+
+unsafe fn window_icon(h: HWND) -> HICON {
+    for kind in [2usize, 0, 1] {
+        let mut r = 0usize;
+        let ok = SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut r));
+        if ok.0 != 0 && r != 0 {
+            return HICON(r as *mut c_void);
+        }
+    }
+    for idx in [GCLP_HICONSM, GCLP_HICON] {
+        let c = GetClassLongPtrW(h, idx);
+        if c != 0 {
+            return HICON(c as *mut c_void);
+        }
+    }
+    LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+}
+
+unsafe fn window_title(h: HWND) -> String {
+    let mut buf = [0u16; 256];
+    let n = GetWindowTextW(h, &mut buf);
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+unsafe fn window_exe(h: HWND) -> String {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(h, Some(&mut pid));
+    let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        return String::new();
+    };
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+    let _ = CloseHandle(proc);
+    if ok {
+        file_name_lower(Path::new(&String::from_utf16_lossy(&buf[..len as usize])))
+    } else {
+        String::new()
+    }
+}
+
+unsafe fn eligible(h: HWND, own: HWND) -> bool {
+    if h == own || !IsWindowVisible(h).as_bool() {
+        return false;
+    }
+    let no_owner = GetWindow(h, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true);
+    let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+    let tool = ex & WS_EX_TOOLWINDOW.0 != 0;
+    let app = ex & WS_EX_APPWINDOW.0 != 0;
+    if tool && !app || (!no_owner && !app) {
+        return false;
+    }
+    let mut cloaked = 0u32;
+    let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4);
+    cloaked == 0 && GetWindowTextLengthW(h) > 0
+}
+
+unsafe extern "system" fn enum_cb(h: HWND, lparam: LPARAM) -> BOOL {
+    (*(lparam.0 as *mut Vec<HWND>)).push(h);
+    TRUE
+}
+
+unsafe fn make_win(h: HWND) -> Win {
+    Win { hwnd: h, title: window_title(h), exe: window_exe(h), icon: window_icon(h) }
+}
+
+/// Re-sync the window list, keeping existing buttons in place.
+unsafe fn rescan(own: HWND) {
+    let mut all: Vec<HWND> = vec![];
+    let _ = EnumWindows(Some(enum_cb), LPARAM(&mut all as *mut Vec<HWND> as isize));
+    let found: Vec<HWND> = all.into_iter().filter(|&h| eligible(h, own)).collect();
+    let old = STATE.with(|s| std::mem::take(&mut s.borrow_mut().wins));
+    let mut new: Vec<Win> = old.into_iter().filter(|w| found.contains(&w.hwnd)).collect();
+    for h in found {
+        if !new.iter().any(|w| w.hwnd == h) {
+            new.push(make_win(h));
+        }
+    }
+    STATE.with(|s| s.borrow_mut().wins = new);
+    let _ = InvalidateRect(Some(own), None, false);
+}
+
+unsafe fn refresh_window(own: HWND, h: HWND) {
+    let (title, icon) = (window_title(h), window_icon(h));
+    STATE.with(|s| {
+        if let Some(w) = s.borrow_mut().wins.iter_mut().find(|w| w.hwnd == h) {
+            w.title = title;
+            w.icon = icon;
+        }
+    });
+    let _ = InvalidateRect(Some(own), None, false);
+}
+
+unsafe fn toggle(h: HWND, active: HWND) {
+    if IsIconic(h).as_bool() {
+        let _ = ShowWindow(h, SW_RESTORE);
+        let _ = SetForegroundWindow(h);
+    } else if h == active {
+        let _ = ShowWindow(h, SW_MINIMIZE);
+    } else {
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+// ---------------------------------------------------------------- docking
+
 unsafe fn dock(hwnd: HWND, register: bool) {
-    let (cfg_edge, thick, item_count) = STATE.with(|s| {
+    let (edge, thick) = STATE.with(|s| {
         let s = s.borrow();
-        (s.cfg.taskbar.position, cell_size(&s.cfg), s.items.len() as i32)
+        (s.cfg.taskbar.position, cell_size(&s))
     });
     let sw = GetSystemMetrics(SM_CXSCREEN);
     let sh = GetSystemMetrics(SM_CYSCREEN);
-
     let mut abd = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: hwnd,
@@ -115,7 +378,7 @@ unsafe fn dock(hwnd: HWND, register: bool) {
     if register {
         SHAppBarMessage(ABM_NEW, &mut abd);
     }
-    abd.uEdge = match cfg_edge {
+    abd.uEdge = match edge {
         Edge::Left => ABE_LEFT,
         Edge::Top => ABE_TOP,
         Edge::Right => ABE_RIGHT,
@@ -123,87 +386,294 @@ unsafe fn dock(hwnd: HWND, register: bool) {
     };
     abd.rc = RECT { left: 0, top: 0, right: sw, bottom: sh };
     SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-    match cfg_edge {
+    match edge {
         Edge::Left => abd.rc.right = abd.rc.left + thick,
         Edge::Right => abd.rc.left = abd.rc.right - thick,
         Edge::Top => abd.rc.bottom = abd.rc.top + thick,
         Edge::Bottom => abd.rc.top = abd.rc.bottom - thick,
-    }
-    // Shrink the bar along its length to fit its items (min one cell).
-    let len = (item_count.max(1)) * thick;
-    if is_horizontal(cfg_edge) {
-        abd.rc.right = abd.rc.left + len.min(sw);
-    } else {
-        abd.rc.bottom = abd.rc.top + len.min(sh);
     }
     SHAppBarMessage(ABM_SETPOS, &mut abd);
     let r = abd.rc;
     let _ = MoveWindow(hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top, true);
 }
 
+// ---------------------------------------------------------------- painting
+
+unsafe fn fill(hdc: HDC, r: &RECT, c: COLORREF) {
+    let b = CreateSolidBrush(c);
+    FillRect(hdc, r, b);
+    let _ = DeleteObject(b.into());
+}
+
+unsafe fn text(hdc: HDC, s: &str, r: &mut RECT, flags: DRAW_TEXT_FORMAT) {
+    let mut t: Vec<u16> = s.encode_utf16().collect();
+    DrawTextW(hdc, &mut t, r, flags | DT_NOPREFIX);
+}
+
+unsafe fn draw_icon(hdc: HDC, icon: HICON, r: &RECT, px: i32, left_pad: Option<i32>) {
+    if icon.is_invalid() {
+        return;
+    }
+    let x = match left_pad {
+        Some(p) => r.left + p,
+        None => r.left + (r.right - r.left - px) / 2,
+    };
+    let y = r.top + (r.bottom - r.top - px) / 2;
+    let _ = DrawIconEx(hdc, x, y, icon, px, px, 0, None, DI_NORMAL);
+}
+
 unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
-    let mut client = RECT::default();
-    let _ = GetClientRect(hwnd, &mut client);
+    let client = client_rect(hwnd);
+    let (cw, ch) = (client.right, client.bottom);
+
+    let mem = CreateCompatibleDC(Some(hdc));
+    let bmp = CreateCompatibleBitmap(hdc, cw, ch);
+    let old_bmp = SelectObject(mem, bmp.into());
 
     STATE.with(|s| {
         let s = s.borrow();
-        let dark = is_dark(&s.cfg);
+        let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
         let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
         let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
+        let hover_bg = if dark { COLORREF(0x00333333) } else { COLORREF(0x00E0E0E0) };
+        let active_bg = if dark { COLORREF(0x00404040) } else { COLORREF(0x00D0D0D0) };
+        let dim = if dark { COLORREF(0x00909090) } else { COLORREF(0x00606060) };
         let accent = colorref(&s.cfg.theme.accent, 0x00D3D322);
 
-        let brush = CreateSolidBrush(bg);
-        FillRect(hdc, &client, brush);
-        let _ = DeleteObject(brush.into());
+        fill(mem, &client, bg);
+        let old_font = SelectObject(mem, s.font.into());
+        SetBkMode(mem, TRANSPARENT);
+        SetTextColor(mem, fg);
 
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, fg);
-        let cell = cell_size(&s.cfg);
+        let px = icon_px(&s);
+        let bar = sc(&s, 3);
         let horiz = is_horizontal(s.cfg.taskbar.position);
-        for (i, it) in s.items.iter().enumerate() {
-            let i32i = i as i32;
-            let mut r = if horiz {
-                RECT { left: i32i * cell, top: 0, right: (i32i + 1) * cell, bottom: client.bottom }
-            } else {
-                RECT { left: 0, top: i32i * cell, right: client.right, bottom: (i32i + 1) * cell }
+        for b in layout(&client, &s) {
+            let mut r = b.r;
+            let hovered = s.hover == Some(b.kind);
+            let is_active = match b.kind {
+                Kind::Win(i) => s.wins[i].hwnd == s.active,
+                Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
+                _ => false,
             };
-            if s.hover == Some(i) {
-                let hb = CreateSolidBrush(accent);
-                let mut inner = r;
-                let _ = InflateRect(&mut inner, -3, -3);
-                FrameRect(hdc, &inner, hb);
-                let _ = DeleteObject(hb.into());
+            let mut inner = r;
+            let _ = InflateRect(&mut inner, -sc(&s, 2), -sc(&s, 4));
+            if is_active {
+                fill(mem, &inner, active_bg);
+            } else if hovered {
+                fill(mem, &inner, hover_bg);
             }
-            let mut text = wide(&it.label);
-            text.pop();
-            DrawTextW(hdc, &mut text, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            let rr = r;
+            let indicator = |hdc: HDC, running: bool, active: bool| {
+                if !running {
+                    return;
+                }
+                let len = if active { sc(&s, 16) } else { sc(&s, 6) };
+                let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
+                let ir = if horiz {
+                    RECT { left: cx - len / 2, top: rr.bottom - bar - 1, right: cx + len / 2, bottom: rr.bottom - 1 }
+                } else {
+                    RECT { left: rr.left + 1, top: cy - len / 2, right: rr.left + 1 + bar, bottom: cy + len / 2 }
+                };
+                fill(hdc, &ir, if active { accent } else { dim });
+            };
+            match b.kind {
+                Kind::Start => {
+                    let g = sc(&s, 8);
+                    let gap = sc(&s, 2);
+                    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let q = RECT {
+                            left: cx - g - gap / 2 + dx * (g + gap),
+                            top: cy - g - gap / 2 + dy * (g + gap),
+                            right: cx - gap / 2 + dx * (g + gap),
+                            bottom: cy - gap / 2 + dy * (g + gap),
+                        };
+                        fill(mem, &q, accent);
+                    }
+                }
+                Kind::Pin(i) => {
+                    let p = &s.pins[i];
+                    if p.icon.is_invalid() {
+                        text(mem, &p.label, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    } else {
+                        draw_icon(mem, p.icon, &r, px, None);
+                    }
+                    let running = pin_wins(&s, i);
+                    indicator(mem, !running.is_empty(), is_active);
+                }
+                Kind::Win(i) => {
+                    let w = &s.wins[i];
+                    let wide_btn = horiz && (r.right - r.left) > cell_size(&s) + sc(&s, 24);
+                    if wide_btn {
+                        let pad = sc(&s, 10);
+                        draw_icon(mem, w.icon, &r, px, Some(pad));
+                        let mut tr = RECT { left: r.left + pad + px + sc(&s, 8), top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                        text(mem, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    } else {
+                        draw_icon(mem, w.icon, &r, px, None);
+                    }
+                    indicator(mem, true, is_active);
+                }
+                Kind::Clock => {
+                    let t = GetLocalTime();
+                    let s1 = format!("{:02}:{:02}\n{:02}.{:02}.{}", t.wHour, t.wMinute, t.wDay, t.wMonth, t.wYear);
+                    text(mem, &s1, &mut r, DT_CENTER | DT_VCENTER);
+                }
+            }
         }
+        SelectObject(mem, old_font);
     });
+
+    let _ = BitBlt(hdc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY);
+    SelectObject(mem, old_bmp);
+    let _ = DeleteObject(bmp.into());
+    let _ = DeleteDC(mem);
     let _ = EndPaint(hwnd, &ps);
 }
 
-fn hit(lparam: LPARAM) -> Option<usize> {
-    let x = (lparam.0 & 0xFFFF) as i16 as i32;
-    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+// ---------------------------------------------------------------- input
+
+fn point(lparam: LPARAM) -> POINT {
+    POINT { x: (lparam.0 & 0xFFFF) as i16 as i32, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 }
+}
+
+unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
+    let p = point(lparam);
+    let c = client_rect(hwnd);
     STATE.with(|s| {
-        let s = s.borrow();
-        let cell = cell_size(&s.cfg);
-        let pos = if is_horizontal(s.cfg.taskbar.position) { x } else { y };
-        let i = (pos / cell) as usize;
-        (pos >= 0 && i < s.items.len()).then_some(i)
+        layout(&c, &s.borrow())
+            .into_iter()
+            .find(|b| p.x >= b.r.left && p.x < b.r.right && p.y >= b.r.top && p.y < b.r.bottom)
+            .map(|b| b.kind)
     })
 }
 
+unsafe fn open_start() {
+    let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_LWIN, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+    };
+    SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+}
+
+unsafe fn left_click(hwnd: HWND, kind: Kind) {
+    match kind {
+        Kind::Start => open_start(),
+        Kind::Win(i) => {
+            let (h, active) = STATE.with(|s| {
+                let s = s.borrow();
+                (s.wins[i].hwnd, s.active)
+            });
+            toggle(h, active);
+        }
+        Kind::Pin(i) => {
+            let (target, wins, active) = STATE.with(|s| {
+                let s = s.borrow();
+                let ws: Vec<HWND> = pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect();
+                (s.pins[i].target.clone(), ws, s.active)
+            });
+            if wins.is_empty() {
+                if let Some(t) = target {
+                    let t = wide(&t);
+                    ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+                }
+            } else {
+                // Cycle through this app's windows; a lone active window minimizes.
+                let next = match wins.iter().position(|&h| h == active) {
+                    Some(p) if wins.len() > 1 => wins[(p + 1) % wins.len()],
+                    Some(p) => wins[p],
+                    None => wins[0],
+                };
+                toggle(next, active);
+            }
+        }
+        Kind::Clock => {}
+    }
+}
+
+unsafe fn context_menu(hwnd: HWND, win: Option<HWND>) {
+    let Ok(menu) = CreatePopupMenu() else { return };
+    if win.is_some() {
+        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Close window"));
+    }
+    let _ = AppendMenuW(menu, MF_STRING, 2, w!("tessera settings"));
+    let _ = AppendMenuW(menu, MF_STRING, 3, w!("Exit tessera"));
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let bottom = STATE.with(|s| matches!(s.borrow().cfg.taskbar.position, Edge::Bottom));
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | if bottom { TPM_BOTTOMALIGN } else { TRACK_POPUP_MENU_FLAGS(0) };
+    let _ = SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenuEx(menu, flags.0, pt.x, pt.y, hwnd, None).0;
+    let _ = DestroyMenu(menu);
+    match cmd {
+        1 => {
+            if let Some(h) = win {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        2 => {
+            if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("tessera-config.exe"))) {
+                let d = wide(&dir.to_string_lossy());
+                ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(d.as_ptr()), None, None, SW_SHOWNORMAL);
+            }
+        }
+        3 => {
+            let _ = DestroyWindow(hwnd);
+        }
+        _ => {}
+    }
+}
+
+fn win_at(kind: Option<Kind>) -> Option<HWND> {
+    match kind {
+        Some(Kind::Win(i)) => STATE.with(|s| s.borrow().wins.get(i).map(|w| w.hwnd)),
+        _ => None,
+    }
+}
+
+unsafe fn arm_clock(hwnd: HWND) {
+    let t = GetLocalTime();
+    let ms = 60_000 - (t.wSecond as u32 * 1000 + t.wMilliseconds as u32) + 50;
+    SetTimer(Some(hwnd), CLOCK_TIMER, ms, None);
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == SHELLHOOK.load(Ordering::Relaxed) && msg != 0 {
+        match wparam.0 {
+            HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED => rescan(hwnd),
+            HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {
+                STATE.with(|s| s.borrow_mut().active = HWND(lparam.0 as *mut c_void));
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            HSHELL_REDRAW => {
+                let h = HWND(lparam.0 as *mut c_void);
+                let known = STATE.with(|s| s.borrow().wins.iter().any(|w| w.hwnd == h));
+                if known {
+                    refresh_window(hwnd, h);
+                } else {
+                    rescan(hwnd);
+                }
+            }
+            _ => {}
+        }
+        return LRESULT(0);
+    }
     match msg {
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)
         }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wparam.0 == CLOCK_TIMER => {
+            arm_clock(hwnd);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
-            let h = hit(lparam);
+            let h = hit(hwnd, lparam);
             let changed = STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 let c = s.hover != h;
@@ -228,11 +698,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let target = hit(lparam).and_then(|i| STATE.with(|s| s.borrow().items[i].target.clone()));
-            if let Some(t) = target {
-                let t = wide(&t);
-                ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+            if let Some(k) = hit(hwnd, lparam) {
+                left_click(hwnd, k);
             }
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
+            if let Some(h) = win_at(hit(hwnd, lparam)) {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            context_menu(hwnd, win_at(hit(hwnd, lparam)));
             LRESULT(0)
         }
         WM_APPBAR if wparam.0 as u32 == ABN_POSCHANGED => {
@@ -244,6 +722,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_DESTROY => {
+            let _ = DeregisterShellHookWindow(hwnd);
+            let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
             let mut abd = APPBARDATA {
                 cbSize: std::mem::size_of::<APPBARDATA>() as u32,
                 hWnd: hwnd,
@@ -257,22 +737,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-fn reload(hwnd: HWND) {
-    let cfg = load_config();
-    STATE.with(|s| {
+unsafe fn apply_config(hwnd: HWND, cfg: Config) {
+    let pins = build_pins(&cfg);
+    let mut old = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.items = flatten(&cfg);
+        let old = std::mem::replace(&mut s.pins, pins);
         s.cfg = cfg;
         s.hover = None;
+        old
     });
-    unsafe {
-        dock(hwnd, false);
-        let _ = InvalidateRect(Some(hwnd), None, true);
-    }
+    free_pins(&mut old);
+    dock(hwnd, false);
+    let _ = InvalidateRect(Some(hwnd), None, true);
 }
 
 fn main() -> Result<()> {
     unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinst = GetModuleHandleW(None)?;
         let class = w!("TesseraBar");
         let wc = WNDCLASSW {
@@ -292,13 +773,25 @@ fn main() -> Result<()> {
             None, None, Some(hinst.into()), None,
         )?;
 
-        let cfg = load_config();
+        let dpi = GetDpiForWindow(hwnd);
+        let font = CreateFontW(
+            -(9 * dpi as i32 / 72), 0, 0, 0, 400, 0, 0, 0,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0,
+            w!("Segoe UI"),
+        );
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            s.items = flatten(&cfg);
-            s.cfg = cfg;
+            s.dpi = dpi.max(96);
+            s.font = font;
+            s.active = GetForegroundWindow();
         });
+        apply_config(hwnd, load_config());
         dock(hwnd, true);
+
+        SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
+        let _ = RegisterShellHookWindow(hwnd);
+        rescan(hwnd);
+        arm_clock(hwnd);
 
         // Wake on config changes without a thread or a timer.
         let dir = config_dir();
@@ -319,7 +812,7 @@ fn main() -> Result<()> {
                 if let Some(h) = watch {
                     let _ = FindNextChangeNotification(h);
                 }
-                reload(hwnd);
+                apply_config(hwnd, load_config());
                 continue;
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -333,6 +826,9 @@ fn main() -> Result<()> {
         if let Some(h) = watch {
             let _ = FindCloseChangeNotification(h);
         }
+        let mut pins = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pins));
+        free_pins(&mut pins);
+        let _ = DeleteObject(font.into());
     }
     Ok(())
 }

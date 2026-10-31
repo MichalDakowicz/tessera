@@ -9,7 +9,7 @@ Goal: lowest possible CPU and RAM. Resident shell component, so idle cost is the
 - Release binary: < 2 MB
 
 ## Rules
-1. Event-driven only. Use `ReadDirectoryChangesW`, shell notifications and `WM_*` messages, never timers or sleep loops.
+1. Event-driven only. Use change notifications, shell hook events and `WM_*` messages, never polling or sleep loops. One exception: a single 60 s-aligned timer for the clock.
 2. Allocate UI (swap chains, bitmaps, icon caches) on show, free on hide.
 3. Icons and indexes load lazily and live in a bounded LRU cache.
 4. No async runtime, no web view, no GC runtime. Native Win32 + Direct2D/DirectComposition.
