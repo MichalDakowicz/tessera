@@ -1,0 +1,10 @@
+[package]
+name = "tessera-config"
+version.workspace = true
+edition.workspace = true
+description = "On-demand config app: edit theme, taskbar, grids, search. Exits when closed."
+
+[dependencies]
+tessera-core = { path = "../core" }
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
+dirs = "6"
