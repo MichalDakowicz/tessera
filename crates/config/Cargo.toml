@@ -8,3 +8,4 @@ description = "On-demand config app: edit theme, taskbar, grids, search. Exits w
 tessera-core = { path = "../core" }
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 dirs = "6"
+rfd = "0.15"
