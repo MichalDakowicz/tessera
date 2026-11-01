@@ -472,7 +472,7 @@ unsafe fn draw_icon(hdc: HDC, icon: HICON, r: &RECT, px: i32, left_pad: Option<i
 }
 
 unsafe fn round_fill(hdc: HDC, r: &RECT, c: COLORREF, radius: i32) {
-    logo::fill_round(hdc, r, c.0, radius);
+    logo::fill_round(hdc, r, c.0, None, radius);
 }
 
 unsafe fn paint(hwnd: HWND) {
@@ -491,8 +491,9 @@ unsafe fn paint(hwnd: HWND) {
         let bg = if dark { COLORREF(0x001C1C1C) } else { COLORREF(0x00F0F0F0) };
         let edge_line = if dark { COLORREF(0x002D2D2D) } else { COLORREF(0x00D5D5D5) };
         let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-        let hover_bg = if dark { COLORREF(0x00262626) } else { COLORREF(0x00E3E3E3) };
-        let active_bg = if dark { COLORREF(0x002D2D2D) } else { COLORREF(0x00FFFFFF) };
+        let hover_bg = if dark { COLORREF(0x00242424) } else { COLORREF(0x00E3E3E3) };
+        let active_bg = if dark { COLORREF(0x00282828) } else { COLORREF(0x00FFFFFF) };
+        let face_edge = if dark { COLORREF(0x00363636) } else { COLORREF(0x00D0D0D0) };
         let dim = if dark { COLORREF(0x008E8E8E) } else { COLORREF(0x00707070) };
         let lit = if dark { COLORREF(0x00D0D0D0) } else { COLORREF(0x00303030) };
 
@@ -529,10 +530,11 @@ unsafe fn paint(hwnd: HWND) {
                 Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
                 _ => false,
             };
+            // Faces carry a faint lighter border, like the default taskbar.
             if is_active {
-                round_fill(mem, &face, active_bg, radius);
+                logo::fill_round(mem, &face, active_bg.0, Some(face_edge.0), radius);
             } else if hovered {
-                round_fill(mem, &face, hover_bg, radius);
+                logo::fill_round(mem, &face, hover_bg.0, Some(face_edge.0), radius);
             }
             // Running indicator: short dim pill, long accent pill when active.
             let rr = r;
@@ -543,7 +545,7 @@ unsafe fn paint(hwnd: HWND) {
                 let len = if active { sc(&s, 16) } else { sc(&s, 6) };
                 let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
                 let ir = if horiz {
-                    RECT { left: cx - len / 2, top: rr.bottom - pill - sc(&s, 2), right: cx + len / 2, bottom: rr.bottom - sc(&s, 2) }
+                    RECT { left: cx - len / 2, top: rr.bottom - pill - sc(&s, 4), right: cx + len / 2, bottom: rr.bottom - sc(&s, 4) }
                 } else {
                     RECT { left: rr.left + sc(&s, 2), top: cy - len / 2, right: rr.left + sc(&s, 2) + pill, bottom: cy + len / 2 }
                 };

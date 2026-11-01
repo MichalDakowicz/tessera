@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::HICON;
 /// GDI+ PixelFormat32bppPARGB.
 const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
 
-/// The Windows 11 logo, 482 px square, with its per-pane gradients.
+/// The Windows 11 logo, 96 px square (7.6 KB), with its per-pane gradients.
 const LOGO_PNG: &[u8] = include_bytes!("../assets/windows-11.png");
 
 /// A premultiplied 32-bit bitmap, deleted when dropped.
@@ -166,8 +166,14 @@ pub unsafe fn draw_hicon(hdc: HDC, icon: HICON, x: i32, y: i32, px: i32) -> bool
     })
 }
 
-/// Fill an anti-aliased rounded rectangle.
-pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, radius: i32) {
+/// COLORREF is 0x00BBGGRR; GDI+ wants 0xAARRGGBB.
+fn argb(rgb: u32) -> u32 {
+    0xFF00_0000 | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
+}
+
+/// Fill an anti-aliased rounded rectangle, with an optional 1 px border drawn
+/// inside the same outline.
+pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radius: i32) {
     if !started() {
         return;
     }
@@ -179,11 +185,10 @@ pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, radius: i32) {
     GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
     let mut path: *mut GpPath = std::ptr::null_mut();
     let mut brush: *mut GpSolidFill = std::ptr::null_mut();
-    // COLORREF is 0x00BBGGRR; GDI+ wants 0xAARRGGBB.
-    let argb = 0xFF00_0000 | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
-    if GdipCreatePath(FillModeWinding, &mut path) == Status(0) && GdipCreateSolidFill(argb, &mut brush) == Status(0) {
-        let (x, y) = (r.left as f32, r.top as f32);
-        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+    if GdipCreatePath(FillModeWinding, &mut path) == Status(0) && GdipCreateSolidFill(argb(rgb), &mut brush) == Status(0) {
+        // Inset by half a pixel so the 1 px border stays inside `r`.
+        let (x, y) = (r.left as f32 + 0.5, r.top as f32 + 0.5);
+        let (w, h) = ((r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
         let d = (radius * 2).min(r.right - r.left).min(r.bottom - r.top) as f32;
         if d <= 0.5 {
             GdipAddPathRectangle(path, x, y, w, h);
@@ -195,6 +200,13 @@ pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, radius: i32) {
             GdipClosePathFigure(path);
         }
         GdipFillPath(g, brush as *mut GpBrush, path);
+        if let Some(b) = border {
+            let mut pen: *mut GpPen = std::ptr::null_mut();
+            if GdipCreatePen1(argb(b), 1.0, UnitPixel, &mut pen) == Status(0) {
+                GdipDrawPath(g, pen, path);
+                GdipDeletePen(pen);
+            }
+        }
     }
     if !brush.is_null() {
         GdipDeleteBrush(brush as *mut GpBrush);
