@@ -27,6 +27,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+mod logo;
 mod start;
 
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -69,6 +70,8 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     dpi: u32,
     font: HFONT,
+    /// The Windows logo, rendered from the system SVG at the drawn size.
+    start_logo: Option<logo::Logo>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +98,7 @@ thread_local! {
         popup: None,
         dpi: 96,
         font: HFONT::default(),
+        start_logo: None,
     });
 }
 
@@ -525,19 +529,8 @@ unsafe fn paint(hwnd: HWND) {
             };
             match b.kind {
                 Kind::Start => {
-                    let g = sc(&s, 9);
-                    let gap = sc(&s, 2);
-                    let total = 2 * g + gap;
-                    let (x0, y0) = ((face.left + face.right - total) / 2, (face.top + face.bottom - total) / 2);
-                    let shade = |c: COLORREF, f: u32| COLORREF((((c.0 & 0xFF) * f / 100) as u32) | ((((c.0 >> 8) & 0xFF) * f / 100) << 8) | ((((c.0 >> 16) & 0xFF) * f / 100) << 16));
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let q = RECT {
-                            left: x0 + dx * (g + gap),
-                            top: y0 + dy * (g + gap),
-                            right: x0 + dx * (g + gap) + g,
-                            bottom: y0 + dy * (g + gap) + g,
-                        };
-                        fill(mem, &q, if dy == 0 { accent } else { shade(accent, 80) });
+                    if let Some(l) = &s.start_logo {
+                        logo::draw(mem, l, (face.left + face.right - l.px) / 2, (face.top + face.bottom - l.px) / 2);
                     }
                 }
                 Kind::Pin(i) => {
@@ -976,10 +969,12 @@ fn main() -> Result<()> {
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0,
             w!("Segoe UI"),
         );
+        let start_logo = logo::render(20 * dpi as i32 / 96);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);
             s.font = font;
+            s.start_logo = start_logo;
             s.active = GetForegroundWindow();
         });
         apply_config(hwnd, load_config());
@@ -1028,6 +1023,9 @@ fn main() -> Result<()> {
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
         let _ = DeleteObject(font.into());
+        if let Some(l) = STATE.with(|s| s.borrow_mut().start_logo.take()) {
+            let _ = DeleteObject(l.bmp.into());
+        }
     }
     Ok(())
 }
