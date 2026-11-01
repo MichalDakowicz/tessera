@@ -85,6 +85,8 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     /// Index of the local pin being dragged to a new place.
     drag: Option<usize>,
+    /// When non-empty the popup lists these windows instead of a group's items.
+    popup_wins: Vec<HWND>,
     dpi: u32,
     font: HFONT,
     /// The Windows logo, rendered from the system SVG at the drawn size.
@@ -114,6 +116,7 @@ thread_local! {
         hover: None,
         popup: None,
         drag: None,
+        popup_wins: vec![],
         dpi: 96,
         font: HFONT::default(),
         start_logo: None,
@@ -294,6 +297,36 @@ fn pinned_exe(s: &State, w: &Win) -> bool {
     s.pins.iter().any(|p| same_app(p, w))
 }
 
+/// Key that makes windows share one button: the packaged-app id, else the exe.
+fn app_key(w: &Win) -> String {
+    match (&w.aumid, w.exe.is_empty()) {
+        (Some(a), _) => a.to_lowercase(),
+        (None, false) => w.exe.clone(),
+        (None, true) => format!("hwnd:{}", w.hwnd.0 as usize),
+    }
+}
+
+/// Windows that are not under a pin, grouped by app in order of first appearance.
+/// Each group is the indices into `s.wins`.
+fn groups(s: &State) -> Vec<Vec<usize>> {
+    let mut keys: Vec<String> = vec![];
+    let mut out: Vec<Vec<usize>> = vec![];
+    for (i, w) in s.wins.iter().enumerate() {
+        if pinned_exe(s, w) {
+            continue;
+        }
+        let k = app_key(w);
+        match keys.iter().position(|x| *x == k) {
+            Some(g) => out[g].push(i),
+            None => {
+                keys.push(k);
+                out.push(vec![i]);
+            }
+        }
+    }
+    out
+}
+
 fn layout(c: &RECT, s: &State) -> Vec<Btn> {
     let horiz = is_horizontal(s.cfg.taskbar.position);
     let thick = cell_size(s);
@@ -307,7 +340,7 @@ fn layout(c: &RECT, s: &State) -> Vec<Btn> {
             RECT { left: 0, top: pos, right: c.right, bottom: pos + len }
         }
     };
-    let wins: Vec<usize> = (0..s.wins.len()).filter(|&i| !pinned_exe(s, &s.wins[i])).collect();
+    let wins = groups(s);
     let n = 1 + s.pins.len() + wins.len();
     let len = n as i32 * bw + (n as i32 - 1) * gap;
     let clock_len = if horiz { sc(s, 100) } else { thick };
@@ -324,7 +357,7 @@ fn layout(c: &RECT, s: &State) -> Vec<Btn> {
         v.push(Btn { r: mk(pos, bw), kind: Kind::Pin(i) });
         pos += bw + gap;
     }
-    for i in wins {
+    for i in 0..wins.len() {
         v.push(Btn { r: mk(pos, bw), kind: Kind::Win(i) });
         pos += bw + gap;
     }
@@ -569,6 +602,7 @@ unsafe fn paint(hwnd: HWND) {
         let radius = sc(&s, (s.cfg.theme.corner_radius as i32).min(8));
         let inset = sc(&s, 4);
         let pill = sc(&s, 3);
+        let grp = groups(&s);
         for b in layout(&client, &s) {
             let mut r = b.r;
             // Full bar height is the hit area; the visible face is inset.
@@ -579,10 +613,21 @@ unsafe fn paint(hwnd: HWND) {
             };
             let hovered = s.hover == Some(b.kind);
             let is_active = match b.kind {
-                Kind::Win(i) => s.wins[i].hwnd == s.active,
+                Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.iter().any(|&j| s.wins[j].hwnd == s.active)),
                 Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
                 _ => false,
             };
+            // Several windows of one app show a second face peeking out behind the first.
+            let many = match b.kind {
+                Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.len() > 1),
+                Kind::Pin(i) => pin_wins(&s, i).len() > 1,
+                _ => false,
+            };
+            if many && horiz {
+                let back = RECT { left: face.left + sc(&s, 4), right: face.right + sc(&s, 4), ..face };
+                logo::fill_round(mem, &back, hover_bg.0, Some(face_edge.0), radius);
+                logo::fill_round(mem, &face, bg.0, None, radius);
+            }
             // Faces carry a faint lighter border, like the default taskbar.
             if is_active {
                 logo::fill_round(mem, &face, active_bg.0, Some(face_edge.0), radius);
@@ -621,10 +666,11 @@ unsafe fn paint(hwnd: HWND) {
                     }
                     indicator(!pin_wins(&s, i).is_empty(), is_active);
                 }
-                Kind::Win(i) => {
-                    match &s.wins[i].img {
+                Kind::Win(g) => {
+                    let first = &s.wins[grp[g][0]];
+                    match &first.img {
                         Some(img) => logo::draw(mem, img, r.left + (r.right - r.left - img.px) / 2, r.top + (r.bottom - r.top - img.px) / 2),
-                        None => draw_icon(mem, s.wins[i].icon, &r, px, None),
+                        None => draw_icon(mem, first.icon, &r, px, None),
                     }
                     indicator(true, is_active);
                 }
@@ -680,12 +726,13 @@ unsafe fn left_click(hwnd: HWND, kind: Kind) {
                 start::show(hwnd, r);
             }
         }
-        Kind::Win(i) => {
-            let (h, active) = STATE.with(|s| {
+        Kind::Win(g) => {
+            let (wins, active) = STATE.with(|s| {
                 let s = s.borrow();
-                (s.wins[i].hwnd, s.active)
+                let ws: Vec<HWND> = groups(&s).get(g).map(|ws| ws.iter().map(|&j| s.wins[j].hwnd).collect()).unwrap_or_default();
+                (ws, s.active)
             });
-            toggle(h, active);
+            click_windows(hwnd, kind, wins, active);
         }
         Kind::Pin(i) => {
             let (target, wins, active) = STATE.with(|s| {
@@ -701,7 +748,7 @@ unsafe fn left_click(hwnd: HWND, kind: Kind) {
                     let mut br = POINT { x: r.right, y: r.bottom };
                     let _ = ClientToScreen(hwnd, &mut tl);
                     let _ = ClientToScreen(hwnd, &mut br);
-                    show_popup(hwnd, i, RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y });
+                    show_popup(hwnd, i, vec![], RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y });
                 }
                 return;
             }
@@ -711,16 +758,23 @@ unsafe fn left_click(hwnd: HWND, kind: Kind) {
                     ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
                 }
             } else {
-                // Cycle through this app's windows; a lone active window minimizes.
-                let next = match wins.iter().position(|&h| h == active) {
-                    Some(p) if wins.len() > 1 => wins[(p + 1) % wins.len()],
-                    Some(p) => wins[p],
-                    None => wins[0],
-                };
-                toggle(next, active);
+                click_windows(hwnd, kind, wins, active);
             }
         }
         Kind::Clock => {}
+    }
+}
+
+/// One window: restore, focus or minimize it. Several: list them in a flyout.
+unsafe fn click_windows(bar: HWND, kind: Kind, wins: Vec<HWND>, active: HWND) {
+    match wins.len() {
+        0 => {}
+        1 => toggle(wins[0], active),
+        _ => {
+            if let Some(r) = button_screen_rect(bar, kind) {
+                show_popup(bar, 0, wins, r);
+            }
+        }
     }
 }
 
@@ -799,19 +853,21 @@ const CMD_RIGHT: usize = 7;
 unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     let Ok(menu) = CreatePopupMenu() else { return };
     // What this button can do depends on what it is.
-    let (win, pin_local_idx, synced, can_pin) = STATE.with(|s| {
+    let wins = button_windows(target);
+    let (pin_local_idx, synced, can_pin) = STATE.with(|s| {
         let s = s.borrow();
         match target {
-            Some(Kind::Win(i)) => {
-                let w = &s.wins[i];
-                (Some(w.hwnd), None, false, (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w))
+            Some(Kind::Win(g)) => {
+                let first = groups(&s).get(g).and_then(|ws| ws.first().copied()).map(|j| &s.wins[j]);
+                (None, false, first.is_some_and(|w| (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w)))
             }
-            Some(Kind::Pin(i)) => (None, s.pins[i].local.map(|l| (i, l, s.pins.iter().filter_map(|p| p.local).max())), s.pins[i].synced, false),
-            _ => (None, None, false, false),
+            Some(Kind::Pin(i)) => (s.pins[i].local.map(|l| (i, l, s.pins.iter().filter_map(|p| p.local).max())), s.pins[i].synced, false),
+            _ => (None, false, false),
         }
     });
-    if win.is_some() {
-        let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE, w!("Close window"));
+    if !wins.is_empty() {
+        let label = if wins.len() > 1 { w!("Close all windows") } else { w!("Close window") };
+        let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE, label);
     }
     if can_pin {
         let _ = AppendMenuW(menu, MF_STRING, CMD_PIN, w!("Pin to taskbar"));
@@ -826,7 +882,7 @@ unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     if synced {
         let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Pinned in the Windows taskbar"));
     }
-    if win.is_some() || pin_local_idx.is_some() || synced {
+    if !wins.is_empty() || pin_local_idx.is_some() || synced {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     }
     let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("tessera settings"));
@@ -840,13 +896,16 @@ unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     let _ = DestroyMenu(menu);
     match cmd {
         CMD_CLOSE => {
-            if let Some(h) = win {
-                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            for h in &wins {
+                let _ = PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
         CMD_PIN => {
-            if let Some(Kind::Win(i)) = target {
-                let w = STATE.with(|s| s.borrow().wins.get(i).map(|w| (w.aumid.clone(), w.path.clone())));
+            if let Some(Kind::Win(g)) = target {
+                let w = STATE.with(|s| {
+                    let s = s.borrow();
+                    groups(&s).get(g).and_then(|ws| ws.first()).map(|&j| (s.wins[j].aumid.clone(), s.wins[j].path.clone()))
+                });
                 if let Some((aumid, path)) = w {
                     pin_local(&Win { hwnd: HWND::default(), title: String::new(), exe: String::new(), icon: HICON::default(), img: None, aumid, path });
                 }
@@ -877,9 +936,21 @@ unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     }
 }
 
+/// The windows behind a button: a group's, or a pin's running ones.
+fn button_windows(kind: Option<Kind>) -> Vec<HWND> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        match kind {
+            Some(Kind::Win(g)) => groups(&s).get(g).map(|ws| ws.iter().map(|&j| s.wins[j].hwnd).collect()).unwrap_or_default(),
+            Some(Kind::Pin(i)) => pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect(),
+            _ => vec![],
+        }
+    })
+}
+
 fn win_at(kind: Option<Kind>) -> Option<HWND> {
     match kind {
-        Some(Kind::Win(i)) => STATE.with(|s| s.borrow().wins.get(i).map(|w| w.hwnd)),
+        Some(Kind::Win(_)) => button_windows(kind).first().copied(),
         _ => None,
     }
 }
@@ -898,12 +969,24 @@ fn popup_row(s: &State) -> i32 {
     sc(s, 36)
 }
 
-/// Open the popup for group pin `pin`, anchored to the button's screen rect.
-unsafe fn show_popup(bar: HWND, pin: usize, button: RECT) {
+/// Rows in the open popup: a group's items, or the listed windows.
+fn popup_len(s: &State, pin: usize) -> usize {
+    if s.popup_wins.is_empty() {
+        s.pins.get(pin).map_or(0, |p| p.items.len())
+    } else {
+        s.popup_wins.len()
+    }
+}
+
+/// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
+/// anchored to the button's screen rect.
+unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
     let (w, h, edge) = STATE.with(|s| {
-        let s = s.borrow();
-        let n = s.pins[pin].items.len().max(1) as i32;
-        (sc(&s, 240), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position)
+        let mut s = s.borrow_mut();
+        s.popup_wins = wins;
+        let n = popup_len(&s, pin).max(1) as i32;
+        let width = if s.popup_wins.is_empty() { 240 } else { 300 };
+        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position)
     });
     let (x, y) = match edge {
         Edge::Bottom => (button.left, button.top - h),
@@ -947,19 +1030,36 @@ unsafe fn paint_popup(hwnd: HWND) {
         let row = popup_row(&s);
         let px = icon_px(&s);
         let pad = sc(&s, 4);
-        let items = &s.pins[pin].items;
-        if items.is_empty() {
+        let text_x = sc(&s, 10) + px + sc(&s, 10);
+        if popup_len(&s, pin) == 0 {
             let mut r = c;
             text(hdc, "Empty group. Add items in tessera settings.", &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
-        for (i, it) in items.iter().enumerate() {
-            let r = RECT { left: pad, top: pad + i as i32 * row, right: c.right - pad, bottom: pad + (i as i32 + 1) * row };
-            if hover == Some(i) {
-                fill(hdc, &r, hov);
+        let row_rect = |i: usize| RECT { left: pad, top: pad + i as i32 * row, right: c.right - pad, bottom: pad + (i as i32 + 1) * row };
+        if s.popup_wins.is_empty() {
+            for (i, it) in s.pins[pin].items.iter().enumerate() {
+                let r = row_rect(i);
+                if hover == Some(i) {
+                    fill(hdc, &r, hov);
+                }
+                draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10)));
+                let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
-            draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10)));
-            let mut tr = RECT { left: r.left + sc(&s, 10) + px + sc(&s, 10), top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
-            text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        } else {
+            for (i, h) in s.popup_wins.iter().enumerate() {
+                let Some(w) = s.wins.iter().find(|w| w.hwnd == *h) else { continue };
+                let r = row_rect(i);
+                if hover == Some(i) {
+                    fill(hdc, &r, hov);
+                }
+                match &w.img {
+                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - img.px) / 2),
+                    None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
+                }
+                let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                text(hdc, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
         }
         SelectObject(hdc, old);
     });
@@ -981,7 +1081,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                 let pad = sc(&s, 4);
                 let Some((pin, old)) = s.popup else { return false };
                 let i = ((p.y - pad) / r) as usize;
-                let new = (p.y >= pad && i < s.pins[pin].items.len()).then_some(i);
+                let new = (p.y >= pad && i < popup_len(&s, pin)).then_some(i);
                 s.popup = Some((pin, new));
                 old != new
             });
@@ -991,16 +1091,24 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let target = STATE.with(|s| {
+            // A window row focuses that window; a group row launches its item.
+            let (win, target) = STATE.with(|s| {
                 let s = s.borrow();
-                let (pin, hover) = s.popup?;
-                s.pins[pin].items.get(hover?)?.target.clone()
+                let Some((pin, Some(i))) = s.popup else { return (None, None) };
+                if s.popup_wins.is_empty() {
+                    (None, s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone()))
+                } else {
+                    (s.popup_wins.get(i).copied(), None)
+                }
             });
+            let _ = DestroyWindow(hwnd);
+            if let Some(h) = win {
+                toggle(h, HWND::default());
+            }
             if let Some(t) = target {
                 let t = wide(&t);
                 ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
             }
-            let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
@@ -1013,7 +1121,11 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_DESTROY => {
-            STATE.with(|s| s.borrow_mut().popup = None);
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.popup = None;
+                s.popup_wins.clear();
+            });
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
