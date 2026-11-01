@@ -6,7 +6,13 @@
 //! will be drawn, and GDI+ is shut down again. After that drawing is one
 //! `AlphaBlend`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::*;
@@ -19,9 +25,20 @@ const SVG_PATH: &str = r"C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n
 /// Same content as the system file, used only if that file is missing.
 const FALLBACK_SVG: &str = r##"<svg viewBox="0 0 12 12"><path d="M5.5 11.5H0.5C0.223858 11.5 8.05325e-09 11.2761 0 11V6H5.5V11.5ZM11.5 11C11.5 11.2761 11.2761 11.5 11 11.5H6V6H11.5V11ZM5.5 5.5H0V0.5C0 0.223858 0.223858 8.05318e-09 0.5 0H5.5V5.5ZM11 0C11.2761 0 11.5 0.223858 11.5 0.5V5.5H6V0H11Z"/><linearGradient x1="1.74259" y1="3.09048e-07" x2="9.23502" y2="11.5"><stop stop-color="#4DD2FF"/><stop offset="0.75" stop-color="#0078D4"/></linearGradient></svg>"##;
 
-pub struct Logo {
+/// A premultiplied 32-bit bitmap, deleted when dropped.
+pub struct Img {
     pub bmp: HBITMAP,
     pub px: i32,
+}
+
+pub type Logo = Img;
+
+impl Drop for Img {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(self.bmp.into());
+        }
+    }
 }
 
 enum Seg {
@@ -140,28 +157,8 @@ pub unsafe fn render(px: i32) -> Option<Logo> {
         colors.push(*colors.last()?);
     }
 
-    // Premultiplied top-down DIB that GDI+ draws straight into.
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: px,
-            biHeight: -px,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits: *mut c_void = std::ptr::null_mut();
-    let bmp = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+    let (bmp, bits) = dib(px)?;
 
-    let input = GdiplusStartupInput { GdiplusVersion: 1, ..Default::default() };
-    let mut token = 0usize;
-    if GdiplusStartup(&mut token, &input, std::ptr::null_mut()) != Status(0) {
-        let _ = DeleteObject(bmp.into());
-        return None;
-    }
     let mut bitmap: *mut GpBitmap = std::ptr::null_mut();
     let mut g: *mut GpGraphics = std::ptr::null_mut();
     let mut path: *mut GpPath = std::ptr::null_mut();
@@ -210,21 +207,164 @@ pub unsafe fn render(px: i32) -> Option<Logo> {
     if !bitmap.is_null() {
         GdipDisposeImage(bitmap as *mut GpImage);
     }
-    GdiplusShutdown(token);
     if ok {
-        Some(Logo { bmp, px })
+        Some(Img { bmp, px })
     } else {
         let _ = DeleteObject(bmp.into());
         None
     }
 }
 
-/// Draw the logo with its top-left corner at `x`, `y`.
-pub unsafe fn draw(hdc: HDC, logo: &Logo, x: i32, y: i32) {
+/// Premultiplied top-down 32-bit DIB that GDI+ can draw straight into.
+unsafe fn dib(px: i32) -> Option<(HBITMAP, *mut c_void)> {
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: px,
+            biHeight: -px,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let bmp = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+    Some((bmp, bits))
+}
+
+static TOKEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Start GDI+ for the life of the process. It is what makes icons and rounded
+/// corners smooth; the cost is a few MB, measured in PERF.md.
+pub unsafe fn startup() {
+    let input = GdiplusStartupInput { GdiplusVersion: 1, ..Default::default() };
+    let mut token = 0usize;
+    if GdiplusStartup(&mut token, &input, std::ptr::null_mut()) == Status(0) {
+        TOKEN.store(token, Ordering::Relaxed);
+    }
+}
+
+pub unsafe fn shutdown() {
+    let t = TOKEN.swap(0, Ordering::Relaxed);
+    if t != 0 {
+        GdiplusShutdown(t);
+    }
+}
+
+fn started() -> bool {
+    TOKEN.load(Ordering::Relaxed) != 0
+}
+
+/// Scale an icon to `px` with bicubic filtering into a premultiplied bitmap.
+unsafe fn from_hicon(icon: HICON, px: i32) -> Option<Img> {
+    if !started() || icon.is_invalid() {
+        return None;
+    }
+    let (bmp, bits) = dib(px)?;
+    let mut src: *mut GpBitmap = std::ptr::null_mut();
+    let mut dst: *mut GpBitmap = std::ptr::null_mut();
+    let mut g: *mut GpGraphics = std::ptr::null_mut();
+    let ok = GdipCreateBitmapFromHICON(icon, &mut src) == Status(0)
+        && GdipCreateBitmapFromScan0(px, px, px * 4, PIXEL_FORMAT_32BPP_PARGB, Some(bits as *const u8), &mut dst) == Status(0)
+        && GdipGetImageGraphicsContext(dst as *mut GpImage, &mut g) == Status(0)
+        && GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic) == Status(0)
+        && GdipSetPixelOffsetMode(g, PixelOffsetModeHalf) == Status(0)
+        && GdipDrawImageRectI(g, src as *mut GpImage, 0, 0, px, px) == Status(0);
+    if !g.is_null() {
+        GdipDeleteGraphics(g);
+    }
+    if !dst.is_null() {
+        GdipDisposeImage(dst as *mut GpImage);
+    }
+    if !src.is_null() {
+        GdipDisposeImage(src as *mut GpImage);
+    }
+    if ok {
+        Some(Img { bmp, px })
+    } else {
+        let _ = DeleteObject(bmp.into());
+        None
+    }
+}
+
+thread_local! {
+    static CACHE: RefCell<HashMap<(isize, i32), Img>> = RefCell::new(HashMap::new());
+}
+
+/// Drop every cached scaled icon. Call when icon handles may have changed.
+pub fn clear_cache() {
+    CACHE.with(|c| c.borrow_mut().clear());
+}
+
+/// Draw `icon` at `px` by `px` with its top-left at `x`, `y`, scaling it once
+/// and reusing the result. Returns false if it could not be drawn.
+pub unsafe fn draw_hicon(hdc: HDC, icon: HICON, x: i32, y: i32, px: i32) -> bool {
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 160 {
+            c.clear();
+        }
+        let key = (icon.0 as isize, px);
+        if !c.contains_key(&key) {
+            match from_hicon(icon, px) {
+                Some(img) => {
+                    c.insert(key, img);
+                }
+                None => return false,
+            }
+        }
+        draw(hdc, &c[&key], x, y);
+        true
+    })
+}
+
+/// Fill an anti-aliased rounded rectangle.
+pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, radius: i32) {
+    if !started() {
+        return;
+    }
+    let mut g: *mut GpGraphics = std::ptr::null_mut();
+    if GdipCreateFromHDC(hdc, &mut g) != Status(0) {
+        return;
+    }
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+    let mut path: *mut GpPath = std::ptr::null_mut();
+    let mut brush: *mut GpSolidFill = std::ptr::null_mut();
+    // COLORREF is 0x00BBGGRR; GDI+ wants 0xAARRGGBB.
+    let argb = 0xFF00_0000 | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
+    if GdipCreatePath(FillModeWinding, &mut path) == Status(0) && GdipCreateSolidFill(argb, &mut brush) == Status(0) {
+        let (x, y) = (r.left as f32, r.top as f32);
+        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        let d = (radius * 2).min(r.right - r.left).min(r.bottom - r.top) as f32;
+        if d <= 0.5 {
+            GdipAddPathRectangle(path, x, y, w, h);
+        } else {
+            GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+            GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
+            GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+            GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+            GdipClosePathFigure(path);
+        }
+        GdipFillPath(g, brush as *mut GpBrush, path);
+    }
+    if !brush.is_null() {
+        GdipDeleteBrush(brush as *mut GpBrush);
+    }
+    if !path.is_null() {
+        GdipDeletePath(path);
+    }
+    GdipDeleteGraphics(g);
+}
+
+/// Draw an image with its top-left corner at `x`, `y`.
+pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
     let src = CreateCompatibleDC(Some(hdc));
-    let old = SelectObject(src, logo.bmp.into());
+    let old = SelectObject(src, img.bmp.into());
     let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-    let _ = AlphaBlend(hdc, x, y, logo.px, logo.px, src, 0, 0, logo.px, logo.px, blend);
+    let _ = AlphaBlend(hdc, x, y, img.px, img.px, src, 0, 0, img.px, img.px, blend);
     SelectObject(src, old);
     let _ = DeleteDC(src);
 }

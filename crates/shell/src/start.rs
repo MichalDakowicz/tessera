@@ -220,6 +220,7 @@ unsafe fn icon_for(st: &mut Start, path: &str) -> HICON {
                 let _ = DestroyIcon(h);
             }
         }
+        logo::clear_cache();
     }
     *st.icons.entry(path.to_string()).or_insert_with(|| file_icon(Path::new(path)))
 }
@@ -581,6 +582,7 @@ unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                             let _ = DestroyIcon(h);
                         }
                     }
+                    logo::clear_cache();
                     let _ = DeleteObject(st.brush.into());
                 }
             });
