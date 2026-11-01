@@ -1,0 +1,14 @@
+# tessera — update notes
+
+User-facing changes only. See CLAUDE.md section 5 for how to write them.
+
+## 0.1.0 — Unreleased
+
+- Adds a taskbar that sits on the screen edge and keeps other windows clear of it
+- Shows running windows as icon buttons, grouped under the pinned app they belong to
+- Pins apps and folders to the taskbar from your own grids
+- Opens a group slot as a popup, so one slot can hold a whole set of apps
+- Adds a Start menu with pinned tiles and search over apps and folders you choose
+- Sorts search results by relevance, name, date modified or size
+- Adds a settings app for theme, taskbar position and size, grids and search folders
+- Reloads the taskbar as soon as you change a setting
