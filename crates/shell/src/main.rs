@@ -28,6 +28,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod logo;
+mod shellimg;
 mod start;
 
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -47,6 +48,8 @@ struct Win {
     /// Lowercase exe file name, used to group windows under a pinned slot.
     exe: String,
     icon: HICON,
+    /// Shell image at the drawn size, preferred over `icon` on the bar.
+    img: Option<logo::Img>,
 }
 
 struct Pin {
@@ -54,6 +57,8 @@ struct Pin {
     target: Option<String>,
     exe: String,
     icon: HICON,
+    /// Shell image at the drawn size, preferred over `icon` on the bar.
+    img: Option<logo::Img>,
     /// Group slots only: items shown in the popup.
     items: Vec<Pin>,
 }
@@ -171,6 +176,7 @@ unsafe fn pin_from(s: &Slot) -> Option<Pin> {
                 target: Some(path.clone()),
                 exe: if is_app { file_name_lower(&resolved) } else { String::new() },
                 icon: file_icon(&resolved),
+                img: shellimg::from_path(&resolved, STATE.with(|s| icon_px(&s.borrow()))),
                 items: vec![],
             })
         }
@@ -179,6 +185,7 @@ unsafe fn pin_from(s: &Slot) -> Option<Pin> {
             target: None,
             exe: String::new(),
             icon: file_icon(&PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())),
+            img: shellimg::from_path(Path::new(&std::env::var_os("USERPROFILE").unwrap_or_default()), STATE.with(|s| icon_px(&s.borrow()))),
             items: items.iter().filter_map(|i| pin_from(i)).collect(),
         }),
     }
@@ -235,9 +242,9 @@ fn pinned_exe(s: &State, w: &Win) -> bool {
 fn layout(c: &RECT, s: &State) -> Vec<Btn> {
     let horiz = is_horizontal(s.cfg.taskbar.position);
     let thick = cell_size(s);
-    let bw = sc(s, 44);
+    let bw = sc(s, 40);
     let gap = sc(s, 4);
-    let pad = sc(s, 8);
+    let pad = sc(s, 12);
     let mk = |pos: i32, len: i32| {
         if horiz {
             RECT { left: pos, top: 0, right: pos + len, bottom: c.bottom }
@@ -251,7 +258,7 @@ fn layout(c: &RECT, s: &State) -> Vec<Btn> {
     let clock_len = if horiz { sc(s, 100) } else { thick };
     let total = if horiz { c.right } else { c.bottom };
     let clock_pos = total - clock_len;
-    // Windows 11 centers the group; Left anchors it like Windows 10.
+    // Left anchors the group at the start of the bar (the default); Center is the Windows 11 look.
     let mut pos = pad;
     if horiz && s.cfg.taskbar.start_button == Anchor::Center {
         pos = ((total - len) / 2).min(clock_pos - len - pad).max(pad);
@@ -301,7 +308,7 @@ unsafe fn window_title(h: HWND) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
-unsafe fn window_exe(h: HWND) -> String {
+unsafe fn window_exe_path(h: HWND) -> String {
     let mut pid = 0u32;
     GetWindowThreadProcessId(h, Some(&mut pid));
     let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
@@ -312,7 +319,7 @@ unsafe fn window_exe(h: HWND) -> String {
     let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
     let _ = CloseHandle(proc);
     if ok {
-        file_name_lower(Path::new(&String::from_utf16_lossy(&buf[..len as usize])))
+        String::from_utf16_lossy(&buf[..len as usize])
     } else {
         String::new()
     }
@@ -340,7 +347,22 @@ unsafe extern "system" fn enum_cb(h: HWND, lparam: LPARAM) -> BOOL {
 }
 
 unsafe fn make_win(h: HWND) -> Win {
-    Win { hwnd: h, title: window_title(h), exe: window_exe(h), icon: window_icon(h) }
+    let path = window_exe_path(h);
+    let exe = file_name_lower(Path::new(&path));
+    let px = STATE.with(|s| icon_px(&s.borrow()));
+    // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
+    // The UWP frame host's own exe icon would be wrong, so those keep the window icon.
+    let img = shellimg::window_aumid(h)
+        .or_else(|| shellimg::process_aumid(h))
+        .and_then(|a| shellimg::from_aumid(&a, px))
+        .or_else(|| {
+            if path.is_empty() || exe == "applicationframehost.exe" {
+                None
+            } else {
+                shellimg::from_path(Path::new(&path), px)
+            }
+        });
+    Win { hwnd: h, title: window_title(h), exe, icon: window_icon(h), img }
 }
 
 /// Re-sync the window list, keeping existing buttons in place.
@@ -469,10 +491,10 @@ unsafe fn paint(hwnd: HWND) {
         let bg = if dark { COLORREF(0x001C1C1C) } else { COLORREF(0x00F0F0F0) };
         let edge_line = if dark { COLORREF(0x002D2D2D) } else { COLORREF(0x00D5D5D5) };
         let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-        let hover_bg = if dark { COLORREF(0x002B2B2B) } else { COLORREF(0x00E3E3E3) };
-        let active_bg = if dark { COLORREF(0x00383838) } else { COLORREF(0x00FFFFFF) };
-        let dim = if dark { COLORREF(0x00868686) } else { COLORREF(0x00707070) };
-        let accent = colorref(&s.cfg.theme.accent, 0x00D3D322);
+        let hover_bg = if dark { COLORREF(0x00262626) } else { COLORREF(0x00E3E3E3) };
+        let active_bg = if dark { COLORREF(0x002D2D2D) } else { COLORREF(0x00FFFFFF) };
+        let dim = if dark { COLORREF(0x008E8E8E) } else { COLORREF(0x00707070) };
+        let lit = if dark { COLORREF(0x00D0D0D0) } else { COLORREF(0x00303030) };
 
         fill(mem, &client, bg);
         let old_font = SelectObject(mem, s.font.into());
@@ -525,7 +547,7 @@ unsafe fn paint(hwnd: HWND) {
                 } else {
                     RECT { left: rr.left + sc(&s, 2), top: cy - len / 2, right: rr.left + sc(&s, 2) + pill, bottom: cy + len / 2 }
                 };
-                round_fill(mem, &ir, if active { accent } else { dim }, pill / 2);
+                round_fill(mem, &ir, if active { lit } else { dim }, pill / 2);
             };
             match b.kind {
                 Kind::Start => {
@@ -535,7 +557,9 @@ unsafe fn paint(hwnd: HWND) {
                 }
                 Kind::Pin(i) => {
                     let p = &s.pins[i];
-                    if p.icon.is_invalid() {
+                    if let Some(img) = &p.img {
+                        logo::draw(mem, img, r.left + (r.right - r.left - img.px) / 2, r.top + (r.bottom - r.top - img.px) / 2);
+                    } else if p.icon.is_invalid() {
                         text(mem, &p.label, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                     } else {
                         draw_icon(mem, p.icon, &r, px, None);
@@ -543,7 +567,10 @@ unsafe fn paint(hwnd: HWND) {
                     indicator(!pin_wins(&s, i).is_empty(), is_active);
                 }
                 Kind::Win(i) => {
-                    draw_icon(mem, s.wins[i].icon, &r, px, None);
+                    match &s.wins[i].img {
+                        Some(img) => logo::draw(mem, img, r.left + (r.right - r.left - img.px) / 2, r.top + (r.bottom - r.top - img.px) / 2),
+                        None => draw_icon(mem, s.wins[i].icon, &r, px, None),
+                    }
                     indicator(true, is_active);
                 }
                 Kind::Clock => {
@@ -936,6 +963,7 @@ unsafe fn apply_config(hwnd: HWND, cfg: Config) {
 fn main() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok();
         let hinst = GetModuleHandleW(None)?;
         let class = w!("TesseraBar");
         let wc = WNDCLASSW {
@@ -971,7 +999,7 @@ fn main() -> Result<()> {
             w!("Segoe UI"),
         );
         logo::startup();
-        let start_logo = logo::render(20 * dpi as i32 / 96);
+        let start_logo = logo::render(22 * dpi as i32 / 96);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);

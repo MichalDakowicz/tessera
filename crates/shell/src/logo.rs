@@ -214,3 +214,18 @@ pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
     SelectObject(src, old);
     let _ = DeleteDC(src);
 }
+
+/// GDI+ PixelFormat32bppARGB (straight, not premultiplied, alpha).
+const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+
+/// Scale top-down straight-alpha BGRA pixels of `w` by `h` down to `px`.
+pub unsafe fn from_argb(bits: &[u8], w: i32, h: i32, px: i32) -> Option<Img> {
+    if !started() || bits.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let mut src: *mut GpBitmap = std::ptr::null_mut();
+    if GdipCreateBitmapFromScan0(w, h, w * 4, PIXEL_FORMAT_32BPP_ARGB, Some(bits.as_ptr()), &mut src) != Status(0) || src.is_null() {
+        return None;
+    }
+    scale(src, px)
+}

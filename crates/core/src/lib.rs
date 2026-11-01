@@ -47,7 +47,7 @@ pub struct Taskbar {
 
 impl Default for Taskbar {
     fn default() -> Self {
-        Self { position: Edge::Bottom, icon_size: 32, start_button: Anchor::Center }
+        Self { position: Edge::Bottom, icon_size: 32, start_button: Anchor::Left }
     }
 }
 
