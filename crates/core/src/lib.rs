@@ -43,11 +43,17 @@ pub struct Taskbar {
     pub position: Edge,
     pub icon_size: u8,
     pub start_button: Anchor,
+    /// Show the pins of the Windows taskbar, in its order, ahead of tessera's own.
+    /// One way: tessera reads them and never changes the Windows taskbar.
+    #[serde(default = "yes")]
+    pub sync_windows_pins: bool,
 }
+
+fn yes() -> bool { true }
 
 impl Default for Taskbar {
     fn default() -> Self {
-        Self { position: Edge::Bottom, icon_size: 32, start_button: Anchor::Left }
+        Self { position: Edge::Bottom, icon_size: 32, start_button: Anchor::Left, sync_windows_pins: true }
     }
 }
 
