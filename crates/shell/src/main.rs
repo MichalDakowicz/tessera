@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Anchor, Config, Edge, Placement, Slot, ThemeMode};
+use tessera_core::{Anchor, Config, Edge, Grid, Placement, Slot, ThemeMode};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod logo;
 mod shellimg;
+mod winpins;
 mod start;
 
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -50,6 +51,9 @@ struct Win {
     icon: HICON,
     /// Shell image at the drawn size, preferred over `icon` on the bar.
     img: Option<logo::Img>,
+    aumid: Option<String>,
+    /// Full path of the exe, used to pin the window.
+    path: String,
 }
 
 struct Pin {
@@ -59,6 +63,12 @@ struct Pin {
     icon: HICON,
     /// Shell image at the drawn size, preferred over `icon` on the bar.
     img: Option<logo::Img>,
+    /// AppUserModelID, for packaged apps whose exe is not what runs.
+    aumid: Option<String>,
+    /// Index in the "Pinned" grid when tessera owns this pin.
+    local: Option<usize>,
+    /// Taken from the Windows taskbar, so read only here.
+    synced: bool,
     /// Group slots only: items shown in the popup.
     items: Vec<Pin>,
 }
@@ -73,6 +83,8 @@ struct State {
     hover: Option<Kind>,
     /// Open group popup: (pin index, hovered row).
     popup: Option<(usize, Option<usize>)>,
+    /// Index of the local pin being dragged to a new place.
+    drag: Option<usize>,
     dpi: u32,
     font: HFONT,
     /// The Windows logo, rendered from the system SVG at the drawn size.
@@ -101,6 +113,7 @@ thread_local! {
         active: HWND::default(),
         hover: None,
         popup: None,
+        drag: None,
         dpi: 96,
         font: HFONT::default(),
         start_logo: None,
@@ -164,40 +177,80 @@ unsafe fn file_icon(p: &Path) -> HICON {
 }
 
 unsafe fn pin_from(s: &Slot) -> Option<Pin> {
+    let px = STATE.with(|s| icon_px(&s.borrow()));
+    let blank = |label: String, target: Option<String>| Pin {
+        label,
+        target,
+        exe: String::new(),
+        icon: HICON::default(),
+        img: None,
+        aumid: None,
+        local: None,
+        synced: false,
+        items: vec![],
+    };
     match s {
         Slot::Empty => None,
+        // A packaged app pinned in Windows: no exe path, only its AppUserModelID.
+        Slot::App { path, label } if path.starts_with(winpins::APPS_FOLDER) => {
+            let aumid = &path[winpins::APPS_FOLDER.len()..];
+            let name = label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| aumid.rsplit('!').next().unwrap_or(aumid).to_string());
+            Some(Pin { aumid: Some(aumid.to_string()), img: shellimg::from_aumid(aumid, px), ..blank(name, Some(path.clone())) })
+        }
         Slot::App { path, label } | Slot::Folder { path, label } => {
             let resolved = resolve(path);
             let is_app = matches!(s, Slot::App { .. });
+            let is_lnk = resolved.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+            let exe = match (is_app, is_lnk) {
+                (false, _) => String::new(),
+                (true, true) => winpins::lnk_exe(&resolved).unwrap_or_default(),
+                (true, false) => file_name_lower(&resolved),
+            };
+            let name = label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| {
+                resolved.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone())
+            });
+            Some(Pin { exe, icon: file_icon(&resolved), img: shellimg::from_path(&resolved, px), ..blank(name, Some(path.clone())) })
+        }
+        Slot::Group { label, items } => {
+            let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
             Some(Pin {
-                label: label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| {
-                    resolved.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone())
-                }),
-                target: Some(path.clone()),
-                exe: if is_app { file_name_lower(&resolved) } else { String::new() },
-                icon: file_icon(&resolved),
-                img: shellimg::from_path(&resolved, STATE.with(|s| icon_px(&s.borrow()))),
-                items: vec![],
+                icon: file_icon(&home),
+                img: shellimg::from_path(&home, px),
+                items: items.iter().filter_map(|i| pin_from(i)).collect(),
+                ..blank(label.clone(), None)
             })
         }
-        Slot::Group { label, items } => Some(Pin {
-            label: label.clone(),
-            target: None,
-            exe: String::new(),
-            icon: file_icon(&PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())),
-            img: shellimg::from_path(Path::new(&std::env::var_os("USERPROFILE").unwrap_or_default()), STATE.with(|s| icon_px(&s.borrow()))),
-            items: items.iter().filter_map(|i| pin_from(i)).collect(),
-        }),
     }
 }
 
+/// Windows pins first (when synced), then tessera's own, skipping duplicates.
 unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
-    cfg.grids
-        .iter()
-        .filter(|g| g.placement == Placement::InTaskbar)
-        .flat_map(|g| g.slots.iter())
-        .filter_map(|s| pin_from(s))
-        .collect()
+    let mut out: Vec<Pin> = vec![];
+    if cfg.taskbar.sync_windows_pins {
+        for s in winpins::read() {
+            if let Some(mut p) = pin_from(&s) {
+                p.synced = true;
+                out.push(p);
+            }
+        }
+    }
+    let same = |a: &Pin, b: &Pin| match (&a.target, &b.target) {
+        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y) || (!a.exe.is_empty() && a.exe == b.exe),
+        _ => false,
+    };
+    for g in cfg.grids.iter().filter(|g| g.placement == Placement::InTaskbar) {
+        for (i, s) in g.slots.iter().enumerate() {
+            if let Some(mut p) = pin_from(s) {
+                if g.name == PINNED_GRID {
+                    p.local = Some(i);
+                }
+                if p.local.is_none() || !out.iter().any(|o| same(o, &p)) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
 }
 
 unsafe fn free_pins(pins: &mut Vec<Pin>) {
@@ -227,16 +280,18 @@ fn icon_px(s: &State) -> i32 {
     sc(s, 24)
 }
 
+/// Whether a window belongs to a pin: same exe, or same packaged-app id.
+fn same_app(p: &Pin, w: &Win) -> bool {
+    (!p.exe.is_empty() && p.exe == w.exe)
+        || p.aumid.as_deref().zip(w.aumid.as_deref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
 fn pin_wins(s: &State, pin: usize) -> Vec<usize> {
-    let exe = &s.pins[pin].exe;
-    if exe.is_empty() {
-        return vec![];
-    }
-    (0..s.wins.len()).filter(|&i| &s.wins[i].exe == exe).collect()
+    (0..s.wins.len()).filter(|&i| same_app(&s.pins[pin], &s.wins[i])).collect()
 }
 
 fn pinned_exe(s: &State, w: &Win) -> bool {
-    s.pins.iter().any(|p| !p.exe.is_empty() && p.exe == w.exe)
+    s.pins.iter().any(|p| same_app(p, w))
 }
 
 fn layout(c: &RECT, s: &State) -> Vec<Btn> {
@@ -352,17 +407,15 @@ unsafe fn make_win(h: HWND) -> Win {
     let px = STATE.with(|s| icon_px(&s.borrow()));
     // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
     // The UWP frame host's own exe icon would be wrong, so those keep the window icon.
-    let img = shellimg::window_aumid(h)
-        .or_else(|| shellimg::process_aumid(h))
-        .and_then(|a| shellimg::from_aumid(&a, px))
-        .or_else(|| {
-            if path.is_empty() || exe == "applicationframehost.exe" {
-                None
-            } else {
-                shellimg::from_path(Path::new(&path), px)
-            }
-        });
-    Win { hwnd: h, title: window_title(h), exe, icon: window_icon(h), img }
+    let aumid = shellimg::window_aumid(h).or_else(|| shellimg::process_aumid(h));
+    let img = aumid.as_deref().and_then(|a| shellimg::from_aumid(a, px)).or_else(|| {
+        if path.is_empty() || exe == "applicationframehost.exe" {
+            None
+        } else {
+            shellimg::from_path(Path::new(&path), px)
+        }
+    });
+    Win { hwnd: h, title: window_title(h), exe, icon: window_icon(h), img, aumid, path }
 }
 
 /// Re-sync the window list, keeping existing buttons in place.
@@ -671,33 +724,153 @@ unsafe fn left_click(hwnd: HWND, kind: Kind) {
     }
 }
 
-unsafe fn context_menu(hwnd: HWND, win: Option<HWND>) {
-    let Ok(menu) = CreatePopupMenu() else { return };
-    if win.is_some() {
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Close window"));
+// ---------------------------------------------------------------- pin editing
+
+const PINNED_GRID: &str = "Pinned";
+
+/// The grid that holds pins made from the bar. Created on first use.
+fn pinned_grid(cfg: &mut Config) -> &mut Grid {
+    let at = cfg.grids.iter().position(|g| g.name == PINNED_GRID && g.placement == Placement::InTaskbar);
+    let at = at.unwrap_or_else(|| {
+        cfg.grids.push(Grid { name: PINNED_GRID.into(), placement: Placement::InTaskbar, columns: 1, rows: 1, slots: vec![] });
+        cfg.grids.len() - 1
+    });
+    &mut cfg.grids[at]
+}
+
+/// Write `config.json` atomically; the config watcher then reloads the bar.
+fn save_config(cfg: &Config) {
+    let dir = config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("config.json");
+    if let Ok(json) = cfg.to_json() {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
     }
-    let _ = AppendMenuW(menu, MF_STRING, 2, w!("tessera settings"));
-    let _ = AppendMenuW(menu, MF_STRING, 3, w!("Exit tessera"));
+}
+
+/// Apply `edit` to a copy of the current config and save it.
+fn edit_pins(edit: impl FnOnce(&mut Grid)) {
+    let mut cfg = STATE.with(|s| s.borrow().cfg.clone());
+    let g = pinned_grid(&mut cfg);
+    edit(g);
+    g.columns = g.slots.len().clamp(1, 255) as u8;
+    g.rows = 1;
+    save_config(&cfg);
+}
+
+/// Move local pin `from` to where local pin `to` is. False if either is not local.
+fn reorder_pin(from: usize, to: usize) -> bool {
+    let (a, b) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.pins.get(from).and_then(|p| p.local), s.pins.get(to).and_then(|p| p.local))
+    });
+    let (Some(a), Some(b)) = (a, b) else { return false };
+    edit_pins(|g| {
+        if a < g.slots.len() && b < g.slots.len() {
+            let slot = g.slots.remove(a);
+            g.slots.insert(b, slot);
+        }
+    });
+    true
+}
+
+fn pin_local(from: &Win) {
+    let path = match &from.aumid {
+        Some(a) => format!("{}{a}", winpins::APPS_FOLDER),
+        None => from.path.clone(),
+    };
+    if path.is_empty() {
+        return;
+    }
+    edit_pins(|g| g.slots.push(Slot::App { path, label: None }));
+}
+
+const CMD_CLOSE: usize = 1;
+const CMD_SETTINGS: usize = 2;
+const CMD_EXIT: usize = 3;
+const CMD_PIN: usize = 4;
+const CMD_UNPIN: usize = 5;
+const CMD_LEFT: usize = 6;
+const CMD_RIGHT: usize = 7;
+
+unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
+    let Ok(menu) = CreatePopupMenu() else { return };
+    // What this button can do depends on what it is.
+    let (win, pin_local_idx, synced, can_pin) = STATE.with(|s| {
+        let s = s.borrow();
+        match target {
+            Some(Kind::Win(i)) => {
+                let w = &s.wins[i];
+                (Some(w.hwnd), None, false, (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w))
+            }
+            Some(Kind::Pin(i)) => (None, s.pins[i].local.map(|l| (i, l, s.pins.iter().filter_map(|p| p.local).max())), s.pins[i].synced, false),
+            _ => (None, None, false, false),
+        }
+    });
+    if win.is_some() {
+        let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE, w!("Close window"));
+    }
+    if can_pin {
+        let _ = AppendMenuW(menu, MF_STRING, CMD_PIN, w!("Pin to taskbar"));
+    }
+    if let Some((_, local, max)) = pin_local_idx {
+        let _ = AppendMenuW(menu, MF_STRING, CMD_UNPIN, w!("Unpin from taskbar"));
+        let left = if local > 0 { MF_STRING } else { MF_GRAYED };
+        let right = if Some(local) < max { MF_STRING } else { MF_GRAYED };
+        let _ = AppendMenuW(menu, left, CMD_LEFT, w!("Move left"));
+        let _ = AppendMenuW(menu, right, CMD_RIGHT, w!("Move right"));
+    }
+    if synced {
+        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Pinned in the Windows taskbar"));
+    }
+    if win.is_some() || pin_local_idx.is_some() || synced {
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    }
+    let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("tessera settings"));
+    let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("Exit tessera"));
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     let bottom = STATE.with(|s| matches!(s.borrow().cfg.taskbar.position, Edge::Bottom));
     let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | if bottom { TPM_BOTTOMALIGN } else { TRACK_POPUP_MENU_FLAGS(0) };
     let _ = SetForegroundWindow(hwnd);
-    let cmd = TrackPopupMenuEx(menu, flags.0, pt.x, pt.y, hwnd, None).0;
+    let cmd = TrackPopupMenuEx(menu, flags.0, pt.x, pt.y, hwnd, None).0 as usize;
     let _ = DestroyMenu(menu);
     match cmd {
-        1 => {
+        CMD_CLOSE => {
             if let Some(h) = win {
                 let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
-        2 => {
+        CMD_PIN => {
+            if let Some(Kind::Win(i)) = target {
+                let w = STATE.with(|s| s.borrow().wins.get(i).map(|w| (w.aumid.clone(), w.path.clone())));
+                if let Some((aumid, path)) = w {
+                    pin_local(&Win { hwnd: HWND::default(), title: String::new(), exe: String::new(), icon: HICON::default(), img: None, aumid, path });
+                }
+            }
+        }
+        CMD_UNPIN | CMD_LEFT | CMD_RIGHT => {
+            if let Some((_, local, _)) = pin_local_idx {
+                edit_pins(|g| match cmd {
+                    CMD_UNPIN if local < g.slots.len() => {
+                        g.slots.remove(local);
+                    }
+                    CMD_LEFT if local > 0 && local < g.slots.len() => g.slots.swap(local, local - 1),
+                    CMD_RIGHT if local + 1 < g.slots.len() => g.slots.swap(local, local + 1),
+                    _ => {}
+                });
+            }
+        }
+        CMD_SETTINGS => {
             if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("tessera-config.exe"))) {
                 let d = wide(&dir.to_string_lossy());
                 ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(d.as_ptr()), None, None, SW_SHOWNORMAL);
             }
         }
-        3 => {
+        CMD_EXIT => {
             let _ = DestroyWindow(hwnd);
         }
         _ => {}
@@ -904,8 +1077,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            // Pressing one of tessera's own pins may start a drag to reorder it.
+            if let Some(Kind::Pin(i)) = hit(hwnd, lparam) {
+                if STATE.with(|s| s.borrow().pins[i].local.is_some()) {
+                    STATE.with(|s| s.borrow_mut().drag = Some(i));
+                    SetCapture(hwnd);
+                }
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
-            if let Some(k) = hit(hwnd, lparam) {
+            let dragging = STATE.with(|s| s.borrow_mut().drag.take());
+            if dragging.is_some() {
+                let _ = ReleaseCapture();
+            }
+            let up = hit(hwnd, lparam);
+            if let (Some(from), Some(Kind::Pin(to))) = (dragging, up) {
+                if from != to && reorder_pin(from, to) {
+                    return LRESULT(0);
+                }
+            }
+            if let Some(k) = up {
                 left_click(hwnd, k);
             }
             LRESULT(0)
@@ -917,7 +1110,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            context_menu(hwnd, win_at(hit(hwnd, lparam)));
+            context_menu(hwnd, hit(hwnd, lparam));
             LRESULT(0)
         }
         WM_APPBAR if wparam.0 as u32 == ABN_POSCHANGED => {
@@ -1027,14 +1220,23 @@ fn main() -> Result<()> {
             FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
         )
         .ok();
-        let handles: Vec<HANDLE> = watch.iter().copied().collect();
+        // Also wake when the Windows taskbar pins change, so synced pins follow.
+        let win_pins = winpins::Watch::new();
+        let mut handles: Vec<HANDLE> = watch.iter().copied().collect();
+        if let Some(w) = &win_pins {
+            handles.extend(w.handles());
+        }
 
         let mut msg = MSG::default();
         'outer: loop {
             let r = MsgWaitForMultipleObjects(Some(&handles), false, INFINITE, QS_ALLINPUT);
-            if r == WAIT_OBJECT_0 && !handles.is_empty() {
-                if let Some(h) = watch {
+            let idx = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+            if idx < handles.len() {
+                let h = handles[idx];
+                if Some(h) == watch {
                     let _ = FindNextChangeNotification(h);
+                } else if let Some(w) = &win_pins {
+                    w.rearm(h);
                 }
                 apply_config(hwnd, load_config());
                 continue;

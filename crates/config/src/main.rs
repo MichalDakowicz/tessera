@@ -190,6 +190,7 @@ impl App {
         c |= enum_combo(ui, "Position", &mut t.position, &[Edge::Bottom, Edge::Top, Edge::Left, Edge::Right]);
         c |= ui.add(egui::Slider::new(&mut t.icon_size, 16..=64).text("Icon size")).changed();
         c |= enum_combo(ui, "Start button", &mut t.start_button, &[Anchor::Left, Anchor::Center]);
+        c |= ui.checkbox(&mut t.sync_windows_pins, "Show the Windows taskbar pins first (read only)").changed();
         self.dirty |= c;
     }
 
