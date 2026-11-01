@@ -617,6 +617,26 @@ unsafe fn paint(hwnd: HWND) {
                 Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
                 _ => false,
             };
+            // A selected or hovered group looks stacked: a smaller second face sits
+            // behind the first and is cut off flat at the button's edge.
+            let many = match b.kind {
+                Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.len() > 1),
+                Kind::Pin(i) => pin_wins(&s, i).len() > 1,
+                _ => false,
+            };
+            if many && horiz && (is_active || hovered) {
+                let back = RECT {
+                    left: face.left + sc(&s, 6),
+                    right: face.right + sc(&s, 9),
+                    top: face.top + sc(&s, 5),
+                    bottom: face.bottom - sc(&s, 5),
+                };
+                let (back_fill, back_edge) = if dark { (0x002C2C2C, 0x004E4E4E) } else { (0x00EAEAEA, 0x00B0B0B0) };
+                logo::fill_round(mem, &back, back_fill, Some(back_edge), radius);
+                // Cut the part that would reach the next button.
+                let cut = RECT { left: face.right + sc(&s, 3), right: back.right + sc(&s, 2), top: face.top, bottom: face.bottom };
+                fill(mem, &cut, bg);
+            }
             // Faces carry a faint lighter border, like the default taskbar.
             if is_active {
                 logo::fill_round(mem, &face, active_bg.0, Some(face_edge.0), radius);
