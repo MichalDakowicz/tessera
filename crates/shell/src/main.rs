@@ -619,7 +619,7 @@ unsafe fn paint(hwnd: HWND) {
             };
             // A selected or hovered group of several windows is drawn as a stack: the
             // front face takes 86% of the width and the full height, and a dimmer
-            // card 30% wide and 86% tall peeks out behind it on the right.
+            // card 30% wide and 72% tall peeks out behind it on the right.
             let many = match b.kind {
                 Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.len() > 1),
                 Kind::Pin(i) => pin_wins(&s, i).len() > 1,
@@ -633,8 +633,8 @@ unsafe fn paint(hwnd: HWND) {
                 let back = RECT {
                     left: face.right - fw * 30 / 100,
                     right: face.right,
-                    top: face.top + fh * 7 / 100,
-                    bottom: face.bottom - fh * 7 / 100,
+                    top: face.top + fh * 14 / 100,
+                    bottom: face.bottom - fh * 14 / 100,
                 };
                 let (back_fill, back_edge) = if dark { (0x00242424, 0x00363636) } else { (0x00E6E6E6, 0x00C8C8C8) };
                 logo::fill_round(mem, &back, back_fill, Some(back_edge), radius);
