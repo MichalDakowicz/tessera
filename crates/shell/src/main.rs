@@ -624,8 +624,10 @@ unsafe fn paint(hwnd: HWND) {
                 _ => false,
             };
             if many && horiz {
-                let back = RECT { left: face.left + sc(&s, 4), right: face.right + sc(&s, 4), ..face };
-                logo::fill_round(mem, &back, hover_bg.0, Some(face_edge.0), radius);
+                // A shorter card behind the face, so only its right edge shows.
+                let back = RECT { left: face.left + sc(&s, 4), right: face.right + sc(&s, 4), top: face.top + sc(&s, 6), bottom: face.bottom - sc(&s, 6) };
+                let (back_fill, back_edge) = if dark { (0x00303030, 0x00505050) } else { (0x00E0E0E0, 0x00B0B0B0) };
+                logo::fill_round(mem, &back, back_fill, Some(back_edge), radius);
                 logo::fill_round(mem, &face, bg.0, None, radius);
             }
             // Faces carry a faint lighter border, like the default taskbar.
