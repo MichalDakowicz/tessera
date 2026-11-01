@@ -618,7 +618,7 @@ unsafe fn paint(hwnd: HWND) {
                 _ => false,
             };
             // A selected or hovered group of several windows is drawn as a stack: the
-            // front face takes 86% of the width and the full height, and a dimmer
+            // front face takes 89% of the width and the full height, and a dimmer
             // card 30% wide and 72% tall peeks out behind it on the right.
             let many = match b.kind {
                 Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.len() > 1),
@@ -629,7 +629,7 @@ unsafe fn paint(hwnd: HWND) {
             let stacked = many && horiz && (is_active || hovered);
             if stacked {
                 let (fw, fh) = (face.right - face.left, face.bottom - face.top);
-                front.right = face.left + fw * 86 / 100;
+                front.right = face.left + fw * 89 / 100;
                 let back = RECT {
                     left: face.right - fw * 30 / 100,
                     right: face.right,
@@ -638,6 +638,9 @@ unsafe fn paint(hwnd: HWND) {
                 };
                 let (back_fill, back_edge) = if dark { (0x00242424, 0x00363636) } else { (0x00E6E6E6, 0x00C8C8C8) };
                 logo::fill_round(mem, &back, back_fill, Some(back_edge), radius);
+                // A 1 px gap in the bar colour splits the two cards.
+                let gap = RECT { left: front.right, right: front.right + sc(&s, 1).max(1), top: back.top - 1, bottom: back.bottom + 1 };
+                fill(mem, &gap, bg);
                 // Keep the icon centred on the front face.
                 r.right -= face.right - front.right;
             }
