@@ -27,7 +27,7 @@ impl Default for Theme {
             accent: DEFAULT_ACCENT.into(),
             accent_source: AccentSource::Custom,
             backdrop: Backdrop::Solid,
-            corner_radius: 8,
+            corner_radius: 4,
             opacity: 100,
             background: None,
             foreground: None,

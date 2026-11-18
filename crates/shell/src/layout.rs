@@ -54,7 +54,7 @@ pub(crate) struct LayoutIn {
 pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     let horiz = is_horizontal(i.edge);
     let thick = thickness(i.icon, i.dpi);
-    let bw = scale(i.icon + 16, i.dpi);
+    let bw = scale(i.icon + 20, i.dpi);
     let gap = scale(i.spacing, i.dpi);
     let pad = scale(12, i.dpi);
     let mk = |pos: i32, len: i32| {
@@ -147,12 +147,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_old_geometry() {
+    fn defaults_geometry() {
         assert_eq!(thickness(24, 96), 48);
         let v = compute(&base());
         assert_eq!(
             rects(&v),
-            [(12, 0, 52, 48), (56, 0, 96, 48), (100, 0, 140, 48), (144, 0, 184, 48), (900, 0, 1000, 48)]
+            [(12, 0, 56, 48), (60, 0, 104, 48), (108, 0, 152, 48), (156, 0, 200, 48), (900, 0, 1000, 48)]
         );
         assert!(v[0].kind == Kind::Start && v[1].kind == Kind::Pin(0) && v[3].kind == Kind::Win(0));
         assert!(v[4].kind == Kind::Clock);
@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn dpi_scales() {
         let v = compute(&LayoutIn { dpi: 144, h: 72, ..base() });
-        assert_eq!(rects(&v)[0], (18, 0, 78, 72));
+        assert_eq!(rects(&v)[0], (18, 0, 84, 72));
         assert_eq!(thickness(24, 144), 72);
         assert_eq!(rects(&v)[4].2 - rects(&v)[4].0, 150);
     }
@@ -170,7 +170,7 @@ mod tests {
     fn hide_start() {
         let v = compute(&LayoutIn { show_start: false, ..base() });
         assert!(v.iter().all(|b| b.kind != Kind::Start));
-        assert_eq!(rects(&v)[0], (12, 0, 52, 48));
+        assert_eq!(rects(&v)[0], (12, 0, 56, 48));
         assert!(v[0].kind == Kind::Pin(0));
     }
 
@@ -178,8 +178,8 @@ mod tests {
     fn hide_clock_frees_space() {
         let v = compute(&LayoutIn { show_clock: false, anchor: Anchor::Center, wins: 0, pins: 3, ..base() });
         assert!(v.iter().all(|b| b.kind != Kind::Clock));
-        // 4 buttons: 4*40+3*4 = 172, centred in the full 1000 px.
-        assert_eq!(v[0].r.left, (1000 - 172) / 2);
+        // 4 buttons: 4*44+3*4 = 188, centred in the full 1000 px.
+        assert_eq!(v[0].r.left, (1000 - 188) / 2);
         let nothing = compute(&LayoutIn { show_start: false, show_clock: false, pins: 0, wins: 0, ..base() });
         assert!(nothing.is_empty());
     }
@@ -187,11 +187,11 @@ mod tests {
     #[test]
     fn centred_anchor() {
         let v = compute(&LayoutIn { anchor: Anchor::Center, ..base() });
-        // 4 buttons: 172 px, centred in 1000.
-        assert_eq!(v[0].r.left, 414);
+        // 4 buttons: 188 px, centred in 1000.
+        assert_eq!(v[0].r.left, 406);
         // Narrow bar: pushed left so it never runs under the clock.
-        let n = compute(&LayoutIn { anchor: Anchor::Center, w: 300, ..base() });
-        assert_eq!(n[0].r.left, 300 - 100 - 172 - 12);
+        let n = compute(&LayoutIn { anchor: Anchor::Center, w: 320, ..base() });
+        assert_eq!(n[0].r.left, 320 - 100 - 188 - 12);
         let tiny = compute(&LayoutIn { anchor: Anchor::Center, w: 100, ..base() });
         assert_eq!(tiny[0].r.left, 12);
     }
@@ -202,7 +202,7 @@ mod tests {
             let v = compute(&LayoutIn { edge, w: 48, h: 800, anchor: Anchor::Center, ..base() });
             assert_eq!(
                 rects(&v),
-                [(0, 12, 48, 52), (0, 56, 48, 96), (0, 100, 48, 140), (0, 144, 48, 184), (0, 752, 48, 800)]
+                [(0, 12, 48, 56), (0, 60, 48, 104), (0, 108, 48, 152), (0, 156, 48, 200), (0, 752, 48, 800)]
             );
         }
     }
@@ -210,19 +210,19 @@ mod tests {
     #[test]
     fn spacing_zero_and_sixteen() {
         let v = compute(&LayoutIn { spacing: 0, ..base() });
-        assert_eq!(rects(&v)[..4], [(12, 0, 52, 48), (52, 0, 92, 48), (92, 0, 132, 48), (132, 0, 172, 48)]);
+        assert_eq!(rects(&v)[..4], [(12, 0, 56, 48), (56, 0, 100, 48), (100, 0, 144, 48), (144, 0, 188, 48)]);
         let v = compute(&LayoutIn { spacing: 16, ..base() });
-        assert_eq!(rects(&v)[..3], [(12, 0, 52, 48), (68, 0, 108, 48), (124, 0, 164, 48)]);
+        assert_eq!(rects(&v)[..3], [(12, 0, 56, 48), (72, 0, 116, 48), (132, 0, 176, 48)]);
     }
 
     #[test]
     fn icon_16_and_64() {
         assert_eq!(thickness(16, 96), 40);
         let v = compute(&LayoutIn { icon: 16, h: 40, ..base() });
-        assert_eq!(rects(&v)[..2], [(12, 0, 44, 40), (48, 0, 80, 40)]);
+        assert_eq!(rects(&v)[..2], [(12, 0, 48, 40), (52, 0, 88, 40)]);
         assert_eq!(thickness(64, 96), 88);
         let v = compute(&LayoutIn { icon: 64, h: 88, ..base() });
-        assert_eq!(rects(&v)[..2], [(12, 0, 92, 88), (96, 0, 176, 88)]);
+        assert_eq!(rects(&v)[..2], [(12, 0, 96, 88), (100, 0, 184, 88)]);
         let v = compute(&LayoutIn { icon: 64, edge: Edge::Right, w: 88, h: 800, ..base() });
         assert_eq!(rects(&v)[4], (0, 712, 88, 800));
     }

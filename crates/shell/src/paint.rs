@@ -67,8 +67,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         let px = icon_px(&s);
         let horiz = is_horizontal(edge);
         let radius = sc(&s, s.cfg.theme.corner_radius as i32);
-        let inset = sc(&s, 4);
-        let pill = sc(&s, 3);
+        let inset = sc(&s, 2);
+        let pill = sc(&s, 4);
         let grp = groups(&s);
         for b in layout(&client, &s) {
             let mut r = b.r;
@@ -133,20 +133,20 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 if !running {
                     return;
                 }
-                let len = if active { sc(&s, 16) } else { sc(&s, 6) };
+                let len = if active { sc(&s, 24) } else { sc(&s, 8) };
                 let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
                 let ir = if horiz {
                     RECT {
                         left: cx - len / 2,
-                        top: rr.bottom - pill - sc(&s, 4),
+                        top: rr.bottom - pill - sc(&s, 3),
                         right: cx + len / 2,
-                        bottom: rr.bottom - sc(&s, 4),
+                        bottom: rr.bottom - sc(&s, 3),
                     }
                 } else {
                     RECT {
-                        left: rr.left + sc(&s, 2),
+                        left: rr.left + sc(&s, 3),
                         top: cy - len / 2,
-                        right: rr.left + sc(&s, 2) + pill,
+                        right: rr.left + sc(&s, 3) + pill,
                         bottom: cy + len / 2,
                     }
                 };
