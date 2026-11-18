@@ -1,0 +1,60 @@
+# Goal
+
+_Set 2026-11-18 · status: active_
+
+**Goal.** The taskbar and the Start menu are usable every day and can be restyled from
+tessera-config: every visual setting applies live, without a restart, and looks right in
+light and dark. tessera can start with Windows.
+
+**In scope.** Taskbar look and layout settings, Start menu look and behaviour, config app
+pages for all of it, autostart, robustness of the bar (overflow, Explorer restart, DPI and
+display changes, fullscreen apps).
+**Not in this goal.** Notification area / tray icons, multi-monitor bars, window
+thumbnails, grid placements `next_to_start` / `next_to_tray`, virtual desktops, Win key
+hook, on-disk search index.
+
+## Done when
+
+### Works
+- [ ] Unit zero: `cargo fmt --all -- --check` clean, clippy has no warnings, `main.rs` split by area with no behaviour change · proof: checks output, tester before/after screenshots
+- [ ] Theme mode System follows the Windows light/dark setting, and switches live when Windows switches · proof: unit test of the palette, tester run toggling the registry value
+- [ ] Accent is a custom colour or the Windows accent, and colours the active indicator, Start selection and focus marks · proof: tester screenshots with two accents
+- [ ] Bar background colour override, opacity (transparency) and backdrop Solid / Acrylic / Mica all work on the bar, group popups and Start menu · proof: tester screenshots of each backdrop at 100 % and 60 % opacity
+- [ ] Icon size scales icons, buttons and bar thickness (16 to 64); corner radius 0 to 24 is applied; button spacing is adjustable · proof: layout unit tests, screenshots at 16/32/48
+- [ ] Floating bar style: margin from the screen edge and rounded bar corners, reserved space matches · proof: screenshot, work-area check
+- [ ] Window labels: icons only, or icon plus title with a width cap and ellipsis · proof: screenshots
+- [ ] Show or hide the Start button and the clock; clock 24 h / 12 h and date on or off · proof: screenshots
+- [ ] All four edges dock and release their space, in both anchors · proof: screenshots and `SystemParametersInfo(SPI_GETWORKAREA)` before/after
+- [ ] More buttons than fit: overflow is handled, no button is drawn under the clock or off the bar · proof: layout unit test, screenshot with many windows
+- [ ] The bar recovers from an Explorer restart, a DPI change and a display change, and steps aside for fullscreen apps · proof: tester run per event
+- [ ] Start menu: opens anchored to the Start button on all four edges and both anchors, closes on focus loss and Esc, search with sort, keyboard (type, arrows, Enter), pinned tiles, a power row (lock, sign out, sleep, restart, shut down) and a tessera settings entry · proof: tester walk-through (power actions checked by code review, never clicked)
+- [ ] "Start tessera with Windows" toggle in tessera-config writes and removes the HKCU Run value · proof: registry check on and off
+- [ ] An existing 0.1.0 `config.json` and a missing or broken one all load · proof: core unit tests
+- [ ] All checks green: fmt, clippy (no warnings), tests, release build · proof: output
+
+### Looks
+- [ ] No raw colour literals in paint code; bar, popups and Start take colours from one palette resolved from the theme · proof: grep, code review
+- [ ] Light and dark both look right on the bar, popups and Start menu; no clipped or overlapping text, icons centred · proof: tester screenshots per theme
+- [ ] tessera-config shows plain labels (not enum names), settings grouped in sections, a reset-to-defaults action, and every new setting · proof: screenshots of each page
+
+### Feels
+- [ ] Hover and pressed states on every bar button; tooltips with the window title on running buttons · proof: tester run
+- [ ] A settings change shows on the bar in under a second · proof: tester timing
+- [ ] Idle CPU 0 %, private working set under 10 MB with the menu hidden and under 40 MB open, tessera.exe under 2 MB · proof: `Get-Process` numbers in the PR
+
+### Holds up
+- [ ] No GDI or USER handle growth across 50 config reloads and 20 Start menu open/close cycles · proof: handle counts before/after
+- [ ] No `STATE` borrow held across a message-pumping call; unsafe calls carry their invariant · proof: audit
+- [ ] Gap auditor's final pass has no blocker or major findings · proof: audit report
+
+### Shipped
+- [ ] Every unit committed in small conventional commits, branches pushed, PRs open · proof: PR links
+- [ ] UPDATE.md has a bullet per user-visible change; docs/TASKS.md ticked with evidence · proof: files
+- [ ] No TODO, FIXME, stub or dead setting in scope; CLAUDE.md section 1 says what now works · proof: grep
+- [ ] handoff.md updated · proof: file
+
+## Blocked on
+- nothing
+
+## Changes
+- 2026-11-18: raised to include the Start menu, autostart, floating bar and window labels; backdrop is implemented plus an opacity setting (approved by the user)
