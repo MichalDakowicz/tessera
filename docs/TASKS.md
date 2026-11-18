@@ -19,6 +19,10 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] Explorer restart, DPI change, display change, fullscreen apps
 - [ ] tooltips with window titles, hover and pressed states
 
+## Later (found during the run, outside the goal)
+- [ ] settings window uses the default egui "e" icon in its title bar and on the taskbar
+- [ ] with "Windows accent" chosen, the accent swatch shows the stored custom colour greyed out instead of the Windows colour
+
 ## 3. Start menu (`feat/start-menu`)
 - [ ] anchoring on all edges, focus loss, keyboard
 - [ ] power row and tessera settings entry
