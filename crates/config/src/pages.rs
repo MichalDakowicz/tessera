@@ -33,6 +33,7 @@ pub fn appearance(ui: &mut egui::Ui, t: &mut Theme, system_dark: bool) -> bool {
         let mut c = row(ui, "Backdrop", |ui| combo(ui, "backdrop", &mut t.backdrop, BACKDROPS));
         hint(ui, "Acrylic and Mica use more GPU and memory");
         c |= row(ui, "Opacity", |ui| ui.add(egui::Slider::new(&mut t.opacity, 30..=100).suffix(" %")).changed());
+        hint(ui, "With Acrylic or Mica, opacity sets how much of the bar colour covers the blur");
         c |= row(ui, "Corner radius", |ui| ui.add(egui::Slider::new(&mut t.corner_radius, 0..=24)).changed());
         c
     });
