@@ -14,24 +14,14 @@ pub(crate) struct Diff {
     pub redock: bool,
 }
 
-/// Serialised form used for equality (core has no `PartialEq` for `Config`).
-fn json(c: &Config) -> String {
-    c.to_json().unwrap_or_default()
-}
-
-/// Only the grids of `c`, serialised, so grid edits compare on their own.
-fn grids_json(c: &Config) -> String {
-    json(&Config { grids: c.grids.clone(), ..Config::default() })
-}
-
 pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
-    if json(old) == json(new) {
+    if old == new {
         return Diff::default();
     }
     let (a, b) = (&old.taskbar, &new.taskbar);
     Diff {
         changed: true,
-        rebuild_pins: grids_json(old) != grids_json(new)
+        rebuild_pins: old.grids != new.grids
             || a.sync_windows_pins != b.sync_windows_pins
             || a.icon_size != b.icon_size,
         redock: a.position != b.position || a.icon_size != b.icon_size,
@@ -39,13 +29,20 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
 }
 
 /// The config file changed: apply it if it is different from the current one.
+/// A file that exists but cannot be read keeps the current config.
 pub(crate) unsafe fn reload(hwnd: HWND) {
-    apply_config(hwnd, load_config(), false);
+    if let Some(cfg) = load_config() {
+        apply_config(hwnd, cfg, false);
+    }
 }
 
-/// The Windows pins changed: pins must be rebuilt even if config.json did not.
+/// The Windows pins changed: with pin sync on they must be rebuilt even if config.json did
+/// not; with it off they are not shown, so this is an ordinary reload.
 pub(crate) unsafe fn reload_pins(hwnd: HWND) {
-    apply_config(hwnd, load_config(), true);
+    if let Some(cfg) = load_config() {
+        let force = cfg.taskbar.sync_windows_pins;
+        apply_config(hwnd, cfg, force);
+    }
 }
 
 /// Make `cfg` the current config, redoing only what changed. `force_pins`
@@ -64,15 +61,21 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     }
     // The new config goes in first: building pins and images reads the icon size from it.
     let pal = resolve_palette(&cfg);
+    let mut dragging = false;
     let (px, logo_px, last_px) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.cfg = cfg.clone();
         s.pal = pal;
         if rebuild {
             s.hover = None;
+            dragging = s.drag.take().is_some();
         }
         (icon_px(&s), logo_px(&s), s.img_px)
     });
+    if dragging {
+        // Pin indexes changed under the drag. No borrow is held: this sends WM_CAPTURECHANGED.
+        let _ = ReleaseCapture();
+    }
     if rebuild {
         let pins = build_pins(&cfg);
         let tiles = build_start_tiles(&cfg);

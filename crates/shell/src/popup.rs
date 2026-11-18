@@ -42,6 +42,16 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
     let (w, h, edge) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
+        // Scale the bar's window images to the row icon size once, not on every paint.
+        let px = popup_icon_px(&s);
+        let imgs = s
+            .popup_wins
+            .iter()
+            .map(|h| {
+                s.wins.iter().find(|w| w.hwnd == *h).and_then(|w| w.img.as_ref()).and_then(|i| logo::rescale(i, px))
+            })
+            .collect();
+        s.popup_imgs = imgs;
         let n = popup_len(&s, pin).max(1) as i32;
         let width = if s.popup_wins.is_empty() { 240 } else { 300 };
         (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position)
@@ -121,11 +131,9 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 if hover == Some(i) {
                     fill(hdc, &r, hov);
                 }
-                // The bar's image may be a different size; draw it scaled to the row icon size.
-                match &w.img {
-                    Some(img) => {
-                        logo::draw_scaled(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2, px)
-                    }
+                // The bar's image may be a different size; use the copy scaled when the popup opened.
+                match s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(w.img.as_ref()) {
+                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2),
                     None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
                 }
                 let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
@@ -192,11 +200,13 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
-            STATE.with(|s| {
+            let imgs = STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.popup = None;
                 s.popup_wins.clear();
+                std::mem::take(&mut s.popup_imgs)
             });
+            drop(imgs);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

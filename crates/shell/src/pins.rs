@@ -123,11 +123,14 @@ pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
 }
 
 /// Write `config.json` atomically; the config watcher then reloads the bar.
+/// Skipped when the file on disk could not be backed up first.
 pub(crate) fn save_config(cfg: &Config) {
     let dir = config_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("config.json");
-    keep_unreadable(&path);
+    if !keep_unreadable(&path) {
+        return;
+    }
     if let Ok(json) = cfg.to_json() {
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, json).is_ok() {
@@ -136,14 +139,17 @@ pub(crate) fn save_config(cfg: &Config) {
     }
 }
 
-/// If the file on disk does not parse, copy it to `config.json.bad` before it is overwritten
-/// by the in-memory (defaulted) config, so the user can recover their grids.
-fn keep_unreadable(path: &Path) {
-    let Ok(text) = std::fs::read_to_string(path) else { return };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    if Config::from_json(text).is_err() {
-        let _ = std::fs::copy(path, path.with_extension("json.bad"));
-    }
+/// Before `path` is overwritten: if its bytes do not decode or do not parse strictly, copy
+/// them to `config.json.bad`. Returns false when the file exists but could not be read or
+/// backed up, so the caller must not overwrite it (losing a pin edit beats losing the file).
+fn keep_unreadable(path: &Path) -> bool {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    let strict_ok = tessera_core::decode_config_bytes(&bytes).is_some_and(|t| Config::from_json(&t).is_ok())
+        && !tessera_core::is_utf16_config(&bytes);
+    strict_ok || std::fs::write(path.with_extension("json.bad"), &bytes).is_ok()
 }
 
 /// Apply `edit` to a copy of the current config and save it.
@@ -215,14 +221,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tessera-bad-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("config.json");
+        let bad = dir.join("config.json.bad");
+        assert!(keep_unreadable(&path), "missing file is fine");
         std::fs::write(&path, "{ not json").unwrap();
-        keep_unreadable(&path);
-        assert_eq!(std::fs::read_to_string(dir.join("config.json.bad")).unwrap(), "{ not json");
+        assert!(keep_unreadable(&path));
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
+        // Non-UTF-8 bytes are backed up byte for byte.
+        std::fs::write(&path, b"{\"p\":\"caf\xE9\"}").unwrap();
+        assert!(keep_unreadable(&path));
+        assert_eq!(std::fs::read(&bad).unwrap(), b"{\"p\":\"caf\xE9\"}");
         // A good file (with BOM) is left alone.
-        std::fs::remove_file(dir.join("config.json.bad")).unwrap();
+        std::fs::remove_file(&bad).unwrap();
         std::fs::write(&path, "\u{feff}{}").unwrap();
-        keep_unreadable(&path);
-        assert!(!dir.join("config.json.bad").exists());
+        assert!(keep_unreadable(&path));
+        assert!(!bad.exists());
+        // If the backup cannot be written, the save must be skipped.
+        std::fs::write(&path, "{ not json").unwrap();
+        std::fs::create_dir(&bad).unwrap();
+        assert!(!keep_unreadable(&path));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

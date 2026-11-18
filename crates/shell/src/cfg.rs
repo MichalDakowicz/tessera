@@ -6,8 +6,14 @@ pub(crate) fn config_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("tessera")
 }
 
-pub(crate) fn load_config() -> Config {
-    std::fs::read_to_string(config_dir().join("config.json")).ok().map(|s| Config::load_lenient(&s)).unwrap_or_default()
+/// The config on disk. A missing file gives the defaults; a file that exists but cannot be
+/// read or decoded (locked, odd encoding) gives None so the caller keeps the current config.
+pub(crate) fn load_config() -> Option<Config> {
+    match std::fs::read(config_dir().join("config.json")) {
+        Ok(bytes) => tessera_core::decode_config_bytes(&bytes).map(|t| Config::load_lenient(&t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Config::default()),
+        Err(_) => None,
+    }
 }
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {

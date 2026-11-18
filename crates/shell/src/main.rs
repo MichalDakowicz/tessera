@@ -112,6 +112,8 @@ struct State {
     drag: Option<usize>,
     /// When non-empty the popup lists these windows instead of a group's items.
     popup_wins: Vec<HWND>,
+    /// Row icons of the window popup rescaled once on open (parallel to `popup_wins`).
+    popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
     font: HFONT,
     /// The Windows logo, rendered from the system SVG at the drawn size.
@@ -145,6 +147,7 @@ thread_local! {
         popup: None,
         drag: None,
         popup_wins: vec![],
+        popup_imgs: vec![],
         dpi: 96,
         font: HFONT::default(),
         start_logo: None,
@@ -216,7 +219,7 @@ fn main() -> Result<()> {
             s.font = font;
             s.active = GetForegroundWindow();
         });
-        apply_config(hwnd, load_config(), true);
+        apply_config(hwnd, load_config().unwrap_or_default(), true);
         dock(hwnd, true);
 
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);

@@ -235,35 +235,32 @@ pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
     let _ = DeleteDC(src);
 }
 
-/// Draw `img` scaled to `px` by `px` at `x`, `y`. Same size is a plain blend; otherwise it is
-/// resampled with bicubic filtering into a temporary bitmap (popups are short-lived, so nothing
-/// is kept). `img.bmp` is a DIB section, so its pixels are read in place.
-pub unsafe fn draw_scaled(hdc: HDC, img: &Img, x: i32, y: i32, px: i32) {
+/// Resample `img` to `px` by `px` with bicubic filtering into a new bitmap, or None if it is
+/// already that size or GDI+ is unavailable. `img.bmp` is a DIB section, so its pixels are read
+/// in place.
+pub unsafe fn rescale(img: &Img, px: i32) -> Option<Img> {
     if img.px == px || !started() {
-        return draw(hdc, img, x, y);
+        return None;
     }
     let mut bm = BITMAP::default();
     let got = GetObjectW(img.bmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
     if got == 0 || bm.bmBits.is_null() {
-        return;
+        return None;
     }
     let mut src: *mut GpBitmap = std::ptr::null_mut();
-    let stride = img.px * 4;
     if GdipCreateBitmapFromScan0(
         img.px,
         img.px,
-        stride,
+        img.px * 4,
         PIXEL_FORMAT_32BPP_PARGB,
         Some(bm.bmBits as *const u8),
         &mut src,
     ) != Status(0)
         || src.is_null()
     {
-        return;
+        return None;
     }
-    if let Some(scaled) = scale(src, px) {
-        draw(hdc, &scaled, x, y);
-    }
+    scale(src, px)
 }
 
 /// GDI+ PixelFormat32bppARGB (straight, not premultiplied, alpha).
