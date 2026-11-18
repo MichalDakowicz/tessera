@@ -150,7 +150,7 @@ const MB_ICONWARNING_BEEP: u32 = 0x30;
 /// since; if any differs the edit is skipped. Skipped too when the shared rule forbids a write
 /// (unreadable file, or one needing cleaning that could not be backed up) or the write fails.
 /// A skipped edit beeps.
-pub(crate) fn edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid)) {
+pub(crate) fn edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid) + Clone) {
     if !try_edit_pins(expect, edit) {
         // SAFETY: MessageBeep takes only a constant and touches no memory of ours.
         unsafe {
@@ -159,19 +159,27 @@ pub(crate) fn edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid)
     }
 }
 
-fn try_edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid)) -> bool {
+fn try_edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid) + Clone) -> bool {
     let path = config_path();
-    let Some(mut cfg) = tessera_core::load_for_edit(&path) else { return false };
-    let g = pinned_grid(&mut cfg);
-    let matches = |(i, key): &(usize, String)| g.slots.get(*i).and_then(slot_key).is_some_and(|k| k == key);
-    if !expect.iter().all(matches) {
-        return false;
+    // The file may change between reading it and replacing it; then edit once more.
+    for _ in 0..2 {
+        let Some((mut cfg, bytes)) = tessera_core::load_for_edit_bytes(&path) else { return false };
+        let g = pinned_grid(&mut cfg);
+        let matches = |(i, key): &(usize, String)| g.slots.get(*i).and_then(slot_key).is_some_and(|k| k == key);
+        if !expect.iter().all(matches) {
+            return false;
+        }
+        edit.clone()(g);
+        g.columns = g.slots.len().clamp(1, 255) as u8;
+        g.rows = 1;
+        // The config watcher then reloads the bar.
+        match tessera_core::write_atomic_if(&path, &cfg, &tessera_core::Expect::Bytes(bytes.as_deref())) {
+            Ok(true) => return true,
+            Ok(false) => continue,
+            Err(_) => return false,
+        }
     }
-    edit(g);
-    g.columns = g.slots.len().clamp(1, 255) as u8;
-    g.rows = 1;
-    // The config watcher then reloads the bar.
-    tessera_core::write_atomic(&path, &cfg).is_ok()
+    false
 }
 
 /// Move local pin `from` to where local pin `to` is. False if either is not local.
