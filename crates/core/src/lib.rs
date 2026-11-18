@@ -9,11 +9,14 @@ use serde::{Deserialize, Serialize};
 
 mod file;
 mod palette;
+mod pins;
+mod strict;
 mod taskbar;
 mod theme;
 
 pub use file::*;
 pub use palette::*;
+pub use pins::*;
 pub use taskbar::*;
 pub use theme::*;
 
@@ -118,7 +121,8 @@ impl Config {
     /// Each grid is read on its own: a bad slot is dropped from its grid (a group
     /// keeps its good items), and a bad grid scalar takes its default, and a grid with no slots list is dropped.
     /// Unparseable text or a non-object root gives the defaults. The bool is true
-    /// only when nothing was dropped or defaulted because of a bad value.
+    /// only when nothing was lost: no value dropped or defaulted, none changed by
+    /// [`Config::sanitized`], and no key the schema does not know in a section, grid or slot.
     pub fn load_checked(text: &str) -> (Config, bool) {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let Ok(serde_json::Value::Object(root)) = serde_json::from_str::<serde_json::Value>(text) else {
@@ -129,7 +133,10 @@ impl Config {
         let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
         let search = lenient_section::<Search>(root.get("search"), &mut clean);
         let grids = lenient_grids(root.get("grids"), &mut clean);
-        (Config { theme, taskbar, grids, search }.sanitized(), clean)
+        let cfg = Config { theme, taskbar, grids, search };
+        let sane = cfg.clone().sanitized();
+        clean &= sane == cfg;
+        (sane, clean)
     }
 }
 
@@ -148,6 +155,9 @@ where
     let Ok(Value::Object(mut merged)) = serde_json::to_value(T::default()) else {
         return T::default();
     };
+    if strict::has_unknown_keys(value, &Value::Object(merged.clone())) {
+        *clean = false;
+    }
     for (k, v) in given {
         let mut trial = merged.clone();
         trial.insert(k.clone(), v.clone());
@@ -169,6 +179,9 @@ fn lenient_grids(value: Option<&serde_json::Value>, clean: &mut bool) -> Vec<Gri
     };
     let mut out = Vec::new();
     for item in items {
+        if strict::grid_has_unknown_keys(item) {
+            *clean = false;
+        }
         if let Ok(g) = serde_json::from_value::<Grid>(item.clone()) {
             out.push(g);
             continue;
@@ -407,7 +420,7 @@ mod tests {
     fn overflowing_radius_keeps_other_theme_fields() {
         let (c, clean) = Config::load_checked(r##"{"theme":{"corner_radius":300,"opacity":50,"mode":"light"}}"##);
         assert!(!clean);
-        assert_eq!((c.theme.corner_radius, c.theme.opacity, c.theme.mode), (8, 50, ThemeMode::Light));
+        assert_eq!((c.theme.corner_radius, c.theme.opacity, c.theme.mode), (4, 50, ThemeMode::Light));
     }
 
     #[test]
@@ -456,6 +469,54 @@ mod tests {
     fn garbage_is_unclean_default() {
         assert_eq!(Config::load_checked("{ nope"), (Config::default(), false));
         assert!(!Config::load_checked("[]").1);
+    }
+
+    #[test]
+    fn app_written_file_is_clean() {
+        let mut c = Config::default();
+        c.theme.background = Some("#010203".into());
+        c.theme.foreground = None;
+        c.taskbar.icon_size = 64;
+        c.grids.push(Grid {
+            name: "g".into(),
+            placement: Placement::StartMenu,
+            columns: 3,
+            rows: 2,
+            slots: vec![
+                Slot::Empty,
+                Slot::App { path: "a".into(), label: None },
+                Slot::Folder { path: "f".into(), label: Some("F".into()) },
+                Slot::Group {
+                    label: "G".into(),
+                    items: vec![Slot::Empty, Slot::App { path: "b".into(), label: None }],
+                },
+            ],
+        });
+        let json = c.to_json().unwrap();
+        assert!(json.contains("null"), "null overrides are written");
+        let (back, clean) = Config::load_checked(&json);
+        assert!(clean);
+        assert_eq!(back, c);
+    }
+
+    #[test]
+    fn unknown_keys_and_changed_values_are_unclean() {
+        let cases = [
+            r#"{"taskbar":{"icon_sizee":40}}"#,
+            r#"{"theme":{"colour":"red"}}"#,
+            r#"{"search":{"enable":false}}"#,
+            r#"{"taskbar":{"clock":{"hour12":true}}}"#,
+            r#"{"taskbar":{"icon_size":200}}"#,
+            r##"{"theme":{"accent":"nope"}}"##,
+            r#"{"theme":{"opacity":5}}"#,
+            r#"{"grids":[{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[],"color":1}]}"#,
+            r#"{"grids":[{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[{"kind":"app","path":"a","lable":"x"}]}]}"#,
+            r#"{"grids":[{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[{"kind":"group","label":"G","items":[{"kind":"empty","x":1}]}]}]}"#,
+        ];
+        for t in cases {
+            assert!(!Config::load_checked(t).1, "{t} should be unclean");
+        }
+        assert!(Config::load_checked(r#"{"taskbar":{"icon_size":64,"clock":{"hour24":false}}}"#).1);
     }
 
     #[test]

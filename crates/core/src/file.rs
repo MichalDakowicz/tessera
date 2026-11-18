@@ -1,5 +1,9 @@
 //! The one rule for reading and overwriting `config.json`, used by both apps.
 //!
+//! "Clean" means nothing was lost in reading: no value dropped or reset, no value changed
+//! by `sanitized`, and no key the schema does not know (a misspelled key would otherwise be
+//! silently deleted by the next save). A file with any of those is backed up before a write.
+//!
 //! A writer may replace the file only when it is missing, or when it parsed as a JSON
 //! object and is clean UTF-8 (or when its bytes were first copied to a backup, or the
 //! user explicitly chose to start from defaults after such a copy). Anything the reader
@@ -16,7 +20,8 @@ use crate::{decode_config_bytes, is_utf16_config, Config};
 pub enum Loaded {
     /// No such file.
     Missing,
-    /// Decoded and a JSON object. `clean` is false when values were dropped or reset;
+    /// Decoded and a JSON object. `clean` is false when values were dropped, reset or
+    /// clamped, or keys were not recognised;
     /// `utf16` when the file is UTF-16 text; `bytes` is the file as it was on disk.
     Parsed { cfg: Config, clean: bool, utf16: bool, bytes: Vec<u8> },
     /// Could not be read (`bytes` None: locked, access denied) or is not a JSON object
@@ -59,7 +64,12 @@ pub fn backup(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         }
         match OpenOptions::new().write(true).create_new(true).open(&cand) {
             Ok(mut f) => {
-                f.write_all(bytes)?;
+                // A partial copy must not be left behind: it would pass for a real backup.
+                if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&cand);
+                    return Err(e);
+                }
                 return Ok(cand);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
@@ -77,11 +87,19 @@ pub fn write_atomic(path: &Path, cfg: &Config) -> io::Result<()> {
     }
     let json = cfg.to_json().map_err(io::Error::other)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = path.with_file_name(format!("{name}.tmp"));
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
+    // The pid keeps two processes (shell and settings) from sharing one temp file.
+    let tmp = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-    })
+    }
+    result
 }
 
 /// The config to apply an edit to, following the rule: the file's own contents when it is
@@ -217,7 +235,21 @@ mod tests {
         let p = d.join("sub").join("config.json");
         write_atomic(&p, &Config::default()).unwrap();
         assert!(matches!(load_file(&p), Loaded::Parsed { clean: true, utf16: false, .. }));
-        assert!(!d.join("sub").join("config.json.tmp").exists());
+        let left: Vec<_> = std::fs::read_dir(d.join("sub")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 1, "no temp file left: {left:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_write_leaves_no_temp() {
+        let d = dir("writefail");
+        let p = d.join("config.json");
+        // A directory in the way makes the rename fail after the temp was written.
+        std::fs::create_dir(&p).unwrap();
+        std::fs::write(p.join("x"), "x").unwrap();
+        assert!(write_atomic(&p, &Config::default()).is_err());
+        let names: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 1, "{names:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
