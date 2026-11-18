@@ -45,8 +45,8 @@ struct App {
     last_change: Instant,
     /// Warning about the file on disk, shown above the settings.
     warning: Option<String>,
-    /// While set, nothing is saved; the button with this label lifts the block.
-    blocked: Option<&'static str>,
+    /// Every save goes through this; while blocked nothing is written.
+    save: load::SaveState,
     system_dark: bool,
 }
 
@@ -64,7 +64,10 @@ fn config_path() -> std::path::PathBuf {
 
 impl App {
     fn new() -> Self {
-        let l = load::load(&config_path());
+        Self::from_opened(load::open(&config_path()))
+    }
+
+    fn from_opened(l: load::Opened) -> Self {
         Self {
             cfg: l.cfg,
             page: Page::Appearance,
@@ -74,26 +77,29 @@ impl App {
             // Already quiet, so a cleanup save goes out on the first frame.
             last_change: Instant::now().checked_sub(QUIET).unwrap_or_else(Instant::now),
             warning: l.warning,
-            blocked: l.blocked,
+            save: l.save,
             system_dark: system::system_dark(),
         }
     }
 
     fn save(&mut self) {
-        if self.blocked.is_some() {
-            return;
+        if load::save_to(&config_path(), &self.cfg, self.save) {
+            self.dirty = false;
         }
-        let p = config_path();
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(json) = self.cfg.to_json() {
-            // Write temp + rename so the shell never reads a half-written file.
-            let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &p).is_ok() {
-                self.dirty = false;
-            }
-        }
+    }
+
+    /// Read the file again (after "Try again"); edits made while blocked are dropped.
+    fn retry(&mut self) {
+        let page = self.page;
+        *self = Self::from_opened(load::open(&config_path()));
+        self.page = page;
+    }
+
+    /// The user chose to discard the unreadable original (already backed up).
+    fn start_from_defaults(&mut self) {
+        self.save = load::SaveState::Allowed;
+        self.dirty = true;
+        self.last_change = Instant::now();
     }
 }
 
@@ -112,14 +118,21 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(w) = &self.warning {
                 ui.colored_label(ui.visuals().warn_fg_color, w);
-                if let Some(label) = self.blocked {
-                    if ui.button(label).clicked() {
-                        self.blocked = None;
-                        self.dirty = true;
-                        self.last_change = Instant::now();
-                    }
+                let (mut retry, mut defaults) = (false, false);
+                if let load::SaveState::Blocked(how) = self.save {
+                    ui.horizontal(|ui| {
+                        retry = ui.button("Try again").clicked();
+                        if how == load::Unblock::StartFromDefaults {
+                            defaults = ui.button("Start from defaults").clicked();
+                        }
+                    });
                 }
                 ui.separator();
+                if retry {
+                    self.retry();
+                } else if defaults {
+                    self.start_from_defaults();
+                }
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let c = &mut self.cfg;
@@ -136,7 +149,7 @@ impl eframe::App for App {
                 }
             });
         });
-        if self.dirty && self.blocked.is_none() {
+        if self.dirty && self.save == load::SaveState::Allowed {
             let since = self.last_change.elapsed();
             let down = ctx.input(|i| i.pointer.any_down());
             if should_save(true, down, since) {
@@ -148,7 +161,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        if self.dirty && self.blocked.is_none() {
+        if self.dirty {
             self.save();
         }
     }
