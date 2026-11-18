@@ -22,3 +22,4 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Shows the clock date and time in your Windows region format
 - Keeps a copy of a settings file it cannot read as config.json.bad instead of losing it
 - Tells you when Start with Windows points to another copy of tessera
+- Highlights the active app with a larger, squarer button and a thicker accent line under it
