@@ -37,6 +37,7 @@ mod menu;
 mod paint;
 mod pins;
 mod popup;
+mod reload;
 mod shellimg;
 mod start;
 mod theme;
@@ -51,6 +52,7 @@ use menu::*;
 use paint::*;
 use pins::*;
 use popup::*;
+use reload::*;
 use theme::*;
 use wins::*;
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -214,13 +216,12 @@ fn main() -> Result<()> {
             s.font = font;
             s.active = GetForegroundWindow();
         });
-        apply_config(hwnd, load_config());
+        apply_config(hwnd, load_config(), true);
         dock(hwnd, true);
 
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
         let _ = RegisterShellHookWindow(hwnd);
         rescan(hwnd);
-        arm_clock(hwnd);
 
         // Wake on config changes without a thread or a timer.
         let dir = config_dir();
@@ -247,10 +248,13 @@ fn main() -> Result<()> {
                 let h = handles[idx];
                 if Some(h) == watch {
                     let _ = FindNextChangeNotification(h);
-                } else if let Some(w) = &win_pins {
-                    w.rearm(h);
+                    reload(hwnd);
+                } else {
+                    if let Some(w) = &win_pins {
+                        w.rearm(h);
+                    }
+                    reload_pins(hwnd);
                 }
-                apply_config(hwnd, load_config());
                 continue;
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

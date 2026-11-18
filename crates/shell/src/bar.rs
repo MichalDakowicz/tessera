@@ -43,6 +43,15 @@ pub(crate) unsafe fn arm_clock(hwnd: HWND) {
     SetTimer(Some(hwnd), CLOCK_TIMER, ms, None);
 }
 
+/// Run the minute timer only while the clock is shown, so a hidden clock never wakes the shell.
+pub(crate) unsafe fn sync_clock(hwnd: HWND) {
+    if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
+        arm_clock(hwnd);
+    } else {
+        let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
+    }
+}
+
 /// The area name a `WM_SETTINGCHANGE` carries. `lparam` is null or points to a
 /// NUL terminated UTF-16 string that lives for the duration of the message.
 unsafe fn setting_name(lparam: LPARAM) -> Option<String> {
@@ -80,7 +89,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
-            arm_clock(hwnd);
+            sync_clock(hwnd);
             if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
@@ -175,40 +184,4 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
-}
-
-pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config) {
-    logo::clear_cache();
-    // The new config goes in first: building pins and images reads the icon size from it.
-    let pal = resolve_palette(&cfg);
-    let (px, logo_px, last_px) = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.cfg = cfg.clone();
-        s.pal = pal;
-        s.hover = None;
-        (icon_px(&s), logo_px(&s), s.img_px)
-    });
-    let pins = build_pins(&cfg);
-    let tiles = build_start_tiles(&cfg);
-    let (mut old, mut old_tiles) = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
-    });
-    free_pins(&mut old);
-    free_pins(&mut old_tiles);
-    if px != last_px {
-        // Icon size changed (or first run): the logo and window images are stale.
-        let new_logo = logo::render(logo_px);
-        let old_logo = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            s.img_px = px;
-            std::mem::replace(&mut s.start_logo, new_logo)
-        });
-        drop(old_logo);
-        reimage_wins(px);
-    }
-    dock(hwnd, false);
-    let _ = InvalidateRect(Some(hwnd), None, true);
-    popup::repaint();
-    start::retheme();
 }

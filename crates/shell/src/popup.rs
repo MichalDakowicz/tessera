@@ -20,6 +20,13 @@ pub(crate) unsafe fn repaint() {
     }
 }
 
+/// Close the open popup, if any. `DestroyWindow` pumps messages, so call it with no STATE borrow held.
+pub(crate) unsafe fn close() {
+    if let Ok(h) = FindWindowW(POPUP_CLASS, None) {
+        let _ = DestroyWindow(h);
+    }
+}
+
 /// Rows in the open popup: a group's items, or the listed windows.
 pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
     if s.popup_wins.is_empty() {
@@ -97,7 +104,8 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             bottom: pad + (i as i32 + 1) * row,
         };
         if s.popup_wins.is_empty() {
-            for (i, it) in s.pins[pin].items.iter().enumerate() {
+            let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
+            for (i, it) in items.iter().enumerate() {
                 let r = row_rect(i);
                 if hover == Some(i) {
                     fill(hdc, &r, hov);
@@ -113,9 +121,11 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 if hover == Some(i) {
                     fill(hdc, &r, hov);
                 }
-                // The bar's image may be a different size; only use it when it fits the row.
-                match w.img.as_ref().filter(|i| i.px == px) {
-                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - img.px) / 2),
+                // The bar's image may be a different size; draw it scaled to the row icon size.
+                match &w.img {
+                    Some(img) => {
+                        logo::draw_scaled(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2, px)
+                    }
                     None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
                 }
                 let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };

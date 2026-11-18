@@ -8,6 +8,7 @@ description = "Resident shell: taskbar, grids, start menu. Event-driven, no UI t
 tessera-core = { path = "../core" }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",

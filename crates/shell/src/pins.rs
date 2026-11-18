@@ -2,8 +2,10 @@
 
 use super::*;
 
-pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
-    let px = STATE.with(|s| icon_px(&s.borrow()));
+pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
+    // Only bar pins draw the shell image; group items and Start tiles draw the HICON.
+    let px = if with_img { STATE.with(|s| icon_px(&s.borrow())) } else { 0 };
+    let image = |f: &dyn Fn() -> Option<logo::Img>| if with_img { f() } else { None };
     let blank = |label: String, target: Option<String>| Pin {
         label,
         target,
@@ -26,7 +28,7 @@ pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
                 .unwrap_or_else(|| aumid.rsplit('!').next().unwrap_or(aumid).to_string());
             Some(Pin {
                 aumid: Some(aumid.to_string()),
-                img: shellimg::from_aumid(aumid, px),
+                img: image(&|| shellimg::from_aumid(aumid, px)),
                 ..blank(name, Some(path.clone()))
             })
         }
@@ -45,7 +47,7 @@ pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
             Some(Pin {
                 exe,
                 icon: file_icon(&resolved),
-                img: shellimg::from_path(&resolved, px),
+                img: image(&|| shellimg::from_path(&resolved, px)),
                 ..blank(name, Some(path.clone()))
             })
         }
@@ -53,8 +55,8 @@ pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
             let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
             Some(Pin {
                 icon: file_icon(&home),
-                img: shellimg::from_path(&home, px),
-                items: items.iter().filter_map(|i| pin_from(i)).collect(),
+                img: image(&|| shellimg::from_path(&home, px)),
+                items: items.iter().filter_map(|i| pin_from(i, false)).collect(),
                 ..blank(label.clone(), None)
             })
         }
@@ -66,7 +68,7 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
     let mut out: Vec<Pin> = vec![];
     if cfg.taskbar.sync_windows_pins {
         for s in winpins::read() {
-            if let Some(mut p) = pin_from(&s) {
+            if let Some(mut p) = pin_from(&s, true) {
                 p.synced = true;
                 out.push(p);
             }
@@ -78,7 +80,7 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
     };
     for g in cfg.grids.iter().filter(|g| g.placement == Placement::InTaskbar) {
         for (i, s) in g.slots.iter().enumerate() {
-            if let Some(mut p) = pin_from(s) {
+            if let Some(mut p) = pin_from(s, true) {
                 if g.name == PINNED_GRID {
                     p.local = Some(i);
                 }
@@ -125,11 +127,22 @@ pub(crate) fn save_config(cfg: &Config) {
     let dir = config_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("config.json");
+    keep_unreadable(&path);
     if let Ok(json) = cfg.to_json() {
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, json).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
         }
+    }
+}
+
+/// If the file on disk does not parse, copy it to `config.json.bad` before it is overwritten
+/// by the in-memory (defaulted) config, so the user can recover their grids.
+fn keep_unreadable(path: &Path) {
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    if Config::from_json(text).is_err() {
+        let _ = std::fs::copy(path, path.with_extension("json.bad"));
     }
 }
 
@@ -178,7 +191,7 @@ pub(crate) unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
         .iter()
         .filter(|g| g.placement == Placement::StartMenu)
         .flat_map(|g| g.slots.iter())
-        .filter_map(|s| pin_from(s))
+        .filter_map(|s| pin_from(s, false))
     {
         if p.target.is_none() {
             let mut p = p;
@@ -191,4 +204,25 @@ pub(crate) unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_config_is_kept_as_bad() {
+        let dir = std::env::temp_dir().join(format!("tessera-bad-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        keep_unreadable(&path);
+        assert_eq!(std::fs::read_to_string(dir.join("config.json.bad")).unwrap(), "{ not json");
+        // A good file (with BOM) is left alone.
+        std::fs::remove_file(dir.join("config.json.bad")).unwrap();
+        std::fs::write(&path, "\u{feff}{}").unwrap();
+        keep_unreadable(&path);
+        assert!(!dir.join("config.json.bad").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
