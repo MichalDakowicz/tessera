@@ -22,6 +22,9 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 ## Later (found during the run, outside the goal)
 - [ ] settings window uses the default egui "e" icon in its title bar and on the taskbar
 - [ ] with "Windows accent" chosen, the accent swatch shows the stored custom colour greyed out instead of the Windows colour
+- [ ] clicking a group button again while its popup is open leaves the popup open (Windows toggles it closed)
+- [ ] a popup row whose path no longer exists shows no icon and no placeholder
+- [ ] if config.json is briefly locked at startup the bar shows defaults until the next config change (needs a one-shot retry)
 
 ## 3. Start menu (`feat/start-menu`)
 - [ ] anchoring on all edges, focus loss, keyboard
