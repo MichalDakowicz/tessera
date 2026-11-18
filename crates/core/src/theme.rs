@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_ACCENT: &str = "#22D3EE";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
     pub mode: ThemeMode,

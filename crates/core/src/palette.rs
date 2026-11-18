@@ -80,6 +80,13 @@ pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> 
         p.back_card = mix(bg, fg, 5);
         p.back_card_edge = mix(bg, fg, 13);
         p.indicator = mix(bg, fg, 50);
+        p.menu_bg = mix(bg, fg, 3);
+        p.menu_hover = mix(bg, fg, 20);
+        p.menu_sel = mix(bg, fg, 15);
+    }
+    if theme.foreground.as_deref().and_then(parse_hex).is_some() {
+        p.menu_text = p.text;
+        p.menu_text_dim = mix(p.menu_bg, p.text, 62);
     }
     p
 }
@@ -166,7 +173,11 @@ mod tests {
         assert_eq!(p.back_card, mix(bg, fg, 5));
         assert_eq!(p.back_card_edge, mix(bg, fg, 13));
         assert_eq!(p.indicator, mix(bg, fg, 50));
-        assert_eq!(p.menu_bg, 0x202020);
+        assert_eq!(p.menu_bg, mix(bg, fg, 3));
+        assert_eq!(p.menu_hover, mix(bg, fg, 20));
+        assert_eq!(p.menu_sel, mix(bg, fg, 15));
+        assert_eq!(p.menu_text, fg);
+        assert_eq!(p.menu_text_dim, mix(p.menu_bg, fg, 62));
     }
 
     #[test]

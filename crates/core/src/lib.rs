@@ -15,7 +15,7 @@ pub use palette::*;
 pub use taskbar::*;
 pub use theme::*;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: Theme,
@@ -24,7 +24,7 @@ pub struct Config {
     pub search: Search,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Grid {
     pub name: String,
     pub placement: Placement,
@@ -46,7 +46,7 @@ pub enum Placement {
     StartMenu,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Slot {
     Empty,
@@ -65,7 +65,7 @@ pub enum Slot {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Search {
     pub enabled: bool,
@@ -104,15 +104,84 @@ impl Config {
         self
     }
 
-    /// Parse config text the way the shell wants it: BOM stripped, values
-    /// clamped, and any parse error falls back to the defaults.
+    /// Parse config text the way the shell wants it: see [`Config::load_checked`].
     pub fn load_lenient(text: &str) -> Config {
+        Config::load_checked(text).0
+    }
+
+    /// Parse leniently, section by section, and report whether nothing was dropped.
+    ///
+    /// BOM is stripped. `theme`, `taskbar` and `search` are read key by key: a key
+    /// whose value does not fit is dropped and takes its default, the rest is kept.
+    /// Each grid is read on its own: a bad slot is dropped from its grid (a group
+    /// with a bad item is dropped whole), and a grid that still fails is dropped.
+    /// Unparseable text or a non-object root gives the defaults. The bool is true
+    /// only when nothing was dropped or defaulted because of a bad value.
+    pub fn load_checked(text: &str) -> (Config, bool) {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        match Config::from_json(text) {
-            Ok(c) => c.sanitized(),
-            Err(_) => Config::default(),
+        let Ok(serde_json::Value::Object(root)) = serde_json::from_str::<serde_json::Value>(text) else {
+            return (Config::default(), false);
+        };
+        let mut clean = true;
+        let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
+        let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
+        let search = lenient_section::<Search>(root.get("search"), &mut clean);
+        let grids = lenient_grids(root.get("grids"), &mut clean);
+        (Config { theme, taskbar, grids, search }.sanitized(), clean)
+    }
+}
+
+/// Read one section key by key over the type's defaults. A missing section is
+/// clean (all defaults); a non-object value is not.
+fn lenient_section<T>(value: Option<&serde_json::Value>, clean: &mut bool) -> T
+where
+    T: Default + Serialize + serde::de::DeserializeOwned,
+{
+    use serde_json::Value;
+    let Some(value) = value else { return T::default() };
+    let Value::Object(given) = value else {
+        *clean = false;
+        return T::default();
+    };
+    let Ok(Value::Object(mut merged)) = serde_json::to_value(T::default()) else {
+        return T::default();
+    };
+    for (k, v) in given {
+        let mut trial = merged.clone();
+        trial.insert(k.clone(), v.clone());
+        if serde_json::from_value::<T>(Value::Object(trial.clone())).is_ok() {
+            merged = trial;
+        } else {
+            *clean = false;
         }
     }
+    serde_json::from_value(Value::Object(merged)).unwrap_or_default()
+}
+
+fn lenient_grids(value: Option<&serde_json::Value>, clean: &mut bool) -> Vec<Grid> {
+    use serde_json::Value;
+    let Some(value) = value else { return vec![] };
+    let Value::Array(items) = value else {
+        *clean = false;
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for item in items {
+        if let Ok(g) = serde_json::from_value::<Grid>(item.clone()) {
+            out.push(g);
+            continue;
+        }
+        *clean = false;
+        // Retry with only the slots that parse.
+        let mut item = item.clone();
+        if let Some(Value::Array(slots)) = item.get_mut("slots") {
+            slots.retain(|s| serde_json::from_value::<Slot>(s.clone()).is_ok());
+            if let Ok(g) = serde_json::from_value::<Grid>(item) {
+                out.push(g);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -276,5 +345,70 @@ mod tests {
         assert_eq!(parse_hex("#12345G"), None);
         assert_eq!(parse_hex(""), None);
         assert_eq!(parse_hex("#+12345"), None);
+    }
+
+    #[test]
+    fn bad_theme_mode_keeps_rest() {
+        let t = r##"{"theme":{"mode":"auto","accent":"#112233"},"grids":[{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[]}]}"##;
+        let (c, clean) = Config::load_checked(t);
+        assert!(!clean);
+        assert_eq!(c.theme.mode, ThemeMode::System);
+        assert_eq!(c.theme.accent, "#112233");
+        assert_eq!(c.grids.len(), 1);
+    }
+
+    #[test]
+    fn overflowing_radius_keeps_other_theme_fields() {
+        let (c, clean) = Config::load_checked(r##"{"theme":{"corner_radius":300,"opacity":50,"mode":"light"}}"##);
+        assert!(!clean);
+        assert_eq!((c.theme.corner_radius, c.theme.opacity, c.theme.mode), (8, 50, ThemeMode::Light));
+    }
+
+    #[test]
+    fn bad_taskbar_field_keeps_others() {
+        let (c, clean) = Config::load_checked(r#"{"taskbar":{"position":"middle","icon_size":40}}"#);
+        assert!(!clean);
+        assert_eq!((c.taskbar.position, c.taskbar.icon_size), (Edge::Bottom, 40));
+    }
+
+    #[test]
+    fn unknown_slot_kind_drops_only_that_slot() {
+        let t = r#"{"grids":[
+            {"name":"a","placement":"in_taskbar","columns":2,"rows":1,"slots":[{"kind":"widget"},{"kind":"empty"}]},
+            {"name":"b","placement":"in_taskbar","columns":1,"rows":1,"slots":[]}]}"#;
+        let (c, clean) = Config::load_checked(t);
+        assert!(!clean);
+        assert_eq!(c.grids.len(), 2);
+        assert_eq!(c.grids[0].slots, vec![Slot::Empty]);
+    }
+
+    #[test]
+    fn unrecoverable_grid_is_dropped_alone() {
+        let t = r#"{"grids":[{"name":"x"},{"name":"b","placement":"in_taskbar","columns":1,"rows":1,"slots":[]}]}"#;
+        let (c, clean) = Config::load_checked(t);
+        assert!(!clean);
+        assert_eq!(c.grids.len(), 1);
+        assert_eq!(c.grids[0].name, "b");
+    }
+
+    #[test]
+    fn strict_file_is_clean() {
+        let (c, clean) = Config::load_checked(OLD);
+        assert!(clean);
+        assert_eq!(c.grids.len(), 1);
+        assert!(Config::load_checked(&Config::default().to_json().unwrap()).1);
+    }
+
+    #[test]
+    fn empty_object_is_clean_default() {
+        let (c, clean) = Config::load_checked("{}");
+        assert!(clean);
+        assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn garbage_is_unclean_default() {
+        assert_eq!(Config::load_checked("{ nope"), (Config::default(), false));
+        assert!(!Config::load_checked("[]").1);
     }
 }
