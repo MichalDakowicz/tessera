@@ -16,6 +16,7 @@ pub use taskbar::*;
 pub use theme::*;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub theme: Theme,
     pub taskbar: Taskbar,
@@ -65,6 +66,7 @@ pub enum Slot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Search {
     pub enabled: bool,
     pub sort: SearchSort,
@@ -199,6 +201,23 @@ mod tests {
         assert_eq!(serde_json::to_string(&t).unwrap(), serde_json::to_string(&Taskbar::default()).unwrap());
         assert_eq!(serde_json::to_string(&th).unwrap(), serde_json::to_string(&Theme::default()).unwrap());
         assert_eq!(Taskbar::default().icon_size, 24);
+    }
+
+    #[test]
+    fn empty_object_is_default_config() {
+        let c = Config::from_json("{}").unwrap();
+        assert_eq!(c.to_json().unwrap(), Config::default().to_json().unwrap());
+    }
+
+    #[test]
+    fn partial_config_keeps_given_and_defaults_rest() {
+        let c = Config::from_json(r#"{"taskbar":{"position":"top"}}"#).unwrap();
+        assert_eq!(c.taskbar.position, Edge::Top);
+        assert!(c.grids.is_empty());
+        assert!(c.search.enabled);
+        assert_eq!(c.theme.accent, Theme::default().accent);
+        let s = Config::from_json(r#"{"search":{"enabled":false}}"#).unwrap();
+        assert!(!s.search.enabled && s.search.index_paths.is_empty());
     }
 
     #[test]
