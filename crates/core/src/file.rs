@@ -82,6 +82,20 @@ pub fn backup(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 /// Write `cfg` to `path` through a temp file and a rename, so a reader never sees half a
 /// file. Callers must have passed the rule above first.
 pub fn write_atomic(path: &Path, cfg: &Config) -> io::Result<()> {
+    write_atomic_if(path, cfg, &Expect::Anything).map(|_| ())
+}
+
+/// What the file must hold at the moment it is replaced.
+pub enum Expect<'a> {
+    Anything,
+    /// Exactly these bytes (None: no file).
+    Bytes(Option<&'a [u8]>),
+}
+
+/// Like [`write_atomic`], but the temp file is written and synced first, then `path` is read
+/// again, and only if it still matches `expect` is it replaced. Ok(false): it changed
+/// meanwhile, nothing was replaced and the temp file is gone; the caller decides again.
+pub fn write_atomic_if(path: &Path, cfg: &Config, expect: &Expect) -> io::Result<bool> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -94,9 +108,19 @@ pub fn write_atomic(path: &Path, cfg: &Config) -> io::Result<()> {
         f.write_all(json.as_bytes())?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&tmp, path)
+        if let Expect::Bytes(want) = expect {
+            let now = match std::fs::read(path) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == ErrorKind::NotFound => None,
+                Err(e) => return Err(e),
+            };
+            if now.as_deref() != *want {
+                return Ok(false);
+            }
+        }
+        std::fs::rename(&tmp, path).map(|_| true)
     })();
-    if result.is_err() {
+    if !matches!(result, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
     }
     result
@@ -106,9 +130,17 @@ pub fn write_atomic(path: &Path, cfg: &Config) -> io::Result<()> {
 /// missing (defaults) or clean; when it needs cleaning, only after its bytes were backed
 /// up. None means the file must not be written (unreadable, or the backup failed).
 pub fn load_for_edit(path: &Path) -> Option<Config> {
+    load_for_edit_bytes(path).map(|(cfg, _)| cfg)
+}
+
+/// [`load_for_edit`] plus the bytes the config came from (None: no file), to hand to
+/// [`write_atomic_if`] so a change made in between is noticed.
+pub fn load_for_edit_bytes(path: &Path) -> Option<(Config, Option<Vec<u8>>)> {
     match load_file(path) {
-        Loaded::Missing => Some(Config::default()),
-        Loaded::Parsed { cfg, clean, utf16, bytes } => (clean && !utf16 || backup(path, &bytes).is_ok()).then_some(cfg),
+        Loaded::Missing => Some((Config::default(), None)),
+        Loaded::Parsed { cfg, clean, utf16, bytes } => {
+            (clean && !utf16 || backup(path, &bytes).is_ok()).then_some((cfg, Some(bytes)))
+        }
         Loaded::Unreadable { .. } => None,
     }
 }
@@ -237,6 +269,21 @@ mod tests {
         assert!(matches!(load_file(&p), Loaded::Parsed { clean: true, utf16: false, .. }));
         let left: Vec<_> = std::fs::read_dir(d.join("sub")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left.len(), 1, "no temp file left: {left:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn write_if_notices_a_change() {
+        let d = dir("writeif");
+        let p = d.join("config.json");
+        std::fs::write(&p, "{}").unwrap();
+        let cfg = Config::default();
+        assert!(!write_atomic_if(&p, &cfg, &Expect::Bytes(Some(b"{ }"))).unwrap());
+        assert_eq!(std::fs::read(&p).unwrap(), b"{}");
+        assert!(!write_atomic_if(&p, &cfg, &Expect::Bytes(None)).unwrap());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "temp removed");
+        assert!(write_atomic_if(&p, &cfg, &Expect::Bytes(Some(b"{}"))).unwrap());
+        assert!(matches!(load_file(&p), Loaded::Parsed { clean: true, .. }));
         let _ = std::fs::remove_dir_all(&d);
     }
 

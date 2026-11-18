@@ -94,6 +94,9 @@ pub enum SearchSort {
     Modified,
 }
 
+/// The keys the config root knows.
+const ROOT_KEYS: [&str; 4] = ["theme", "taskbar", "grids", "search"];
+
 impl Config {
     pub fn to_json(&self) -> serde_json::Result<String> {
         serde_json::to_string_pretty(self)
@@ -122,13 +125,14 @@ impl Config {
     /// keeps its good items), and a bad grid scalar takes its default, and a grid with no slots list is dropped.
     /// Unparseable text or a non-object root gives the defaults. The bool is true
     /// only when nothing was lost: no value dropped or defaulted, none changed by
-    /// [`Config::sanitized`], and no key the schema does not know in a section, grid or slot.
+    /// [`Config::sanitized`], and no key the schema does not know at the root, in a section, grid or slot.
     pub fn load_checked(text: &str) -> (Config, bool) {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let Ok(serde_json::Value::Object(root)) = serde_json::from_str::<serde_json::Value>(text) else {
             return (Config::default(), false);
         };
-        let mut clean = true;
+        // A misspelt root key (`thme`, `Grids`) would be deleted by the next save.
+        let mut clean = root.keys().all(|k| ROOT_KEYS.contains(&k.as_str()));
         let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
         let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
         let search = lenient_section::<Search>(root.get("search"), &mut clean);
@@ -502,6 +506,8 @@ mod tests {
     #[test]
     fn unknown_keys_and_changed_values_are_unclean() {
         let cases = [
+            r#"{"thme":{"opacity":50}}"#,
+            r#"{"Grids":[]}"#,
             r#"{"taskbar":{"icon_sizee":40}}"#,
             r#"{"theme":{"colour":"red"}}"#,
             r#"{"search":{"enable":false}}"#,
