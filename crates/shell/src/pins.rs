@@ -122,44 +122,18 @@ pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
     &mut cfg.grids[at]
 }
 
-/// Write `config.json` atomically; the config watcher then reloads the bar.
-/// Skipped when the file on disk could not be backed up first.
-pub(crate) fn save_config(cfg: &Config) {
-    let dir = config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("config.json");
-    if !keep_unreadable(&path) {
-        return;
-    }
-    if let Ok(json) = cfg.to_json() {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
-    }
-}
-
-/// Before `path` is overwritten: if its bytes do not decode or do not parse strictly, copy
-/// them to `config.json.bad`. Returns false when the file exists but could not be read or
-/// backed up, so the caller must not overwrite it (losing a pin edit beats losing the file).
-fn keep_unreadable(path: &Path) -> bool {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
-    };
-    let strict_ok = tessera_core::decode_config_bytes(&bytes).is_some_and(|t| Config::from_json(&t).is_ok())
-        && !tessera_core::is_utf16_config(&bytes);
-    strict_ok || std::fs::write(path.with_extension("json.bad"), &bytes).is_ok()
-}
-
-/// Apply `edit` to a copy of the current config and save it.
+/// Apply `edit` to the config as it is on disk (not the in-memory copy, which may be defaults
+/// because the file was unreadable) and save it. Skipped when the shared rule forbids a write:
+/// unreadable file, or a file that needs cleaning and could not be backed up first.
 pub(crate) fn edit_pins(edit: impl FnOnce(&mut Grid)) {
-    let mut cfg = STATE.with(|s| s.borrow().cfg.clone());
+    let path = config_path();
+    let Some(mut cfg) = tessera_core::load_for_edit(&path) else { return };
     let g = pinned_grid(&mut cfg);
     edit(g);
     g.columns = g.slots.len().clamp(1, 255) as u8;
     g.rows = 1;
-    save_config(&cfg);
+    // The config watcher then reloads the bar.
+    let _ = tessera_core::write_atomic(&path, &cfg);
 }
 
 /// Move local pin `from` to where local pin `to` is. False if either is not local.
@@ -210,35 +184,4 @@ pub(crate) unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unreadable_config_is_kept_as_bad() {
-        let dir = std::env::temp_dir().join(format!("tessera-bad-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("config.json");
-        let bad = dir.join("config.json.bad");
-        assert!(keep_unreadable(&path), "missing file is fine");
-        std::fs::write(&path, "{ not json").unwrap();
-        assert!(keep_unreadable(&path));
-        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
-        // Non-UTF-8 bytes are backed up byte for byte.
-        std::fs::write(&path, b"{\"p\":\"caf\xE9\"}").unwrap();
-        assert!(keep_unreadable(&path));
-        assert_eq!(std::fs::read(&bad).unwrap(), b"{\"p\":\"caf\xE9\"}");
-        // A good file (with BOM) is left alone.
-        std::fs::remove_file(&bad).unwrap();
-        std::fs::write(&path, "\u{feff}{}").unwrap();
-        assert!(keep_unreadable(&path));
-        assert!(!bad.exists());
-        // If the backup cannot be written, the save must be skipped.
-        std::fs::write(&path, "{ not json").unwrap();
-        std::fs::create_dir(&bad).unwrap();
-        assert!(!keep_unreadable(&path));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

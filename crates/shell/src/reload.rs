@@ -69,6 +69,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         if rebuild {
             s.hover = None;
             dragging = s.drag.take().is_some();
+            s.drag_cancelled |= dragging;
         }
         (icon_px(&s), logo_px(&s), s.img_px)
     });

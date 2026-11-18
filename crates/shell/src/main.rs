@@ -108,11 +108,16 @@ struct State {
     hover: Option<Kind>,
     /// Open group popup: (pin index, hovered row).
     popup: Option<(usize, Option<usize>)>,
+    /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
+    popup_hwnd: HWND,
     /// Index of the local pin being dragged to a new place.
     drag: Option<usize>,
+    /// A reload cancelled the drag: the next button-up must not click.
+    drag_cancelled: bool,
     /// When non-empty the popup lists these windows instead of a group's items.
     popup_wins: Vec<HWND>,
-    /// Row icons of the window popup rescaled once on open (parallel to `popup_wins`).
+    /// Row icons made when the popup opens: window images rescaled (parallel to `popup_wins`),
+    /// or for a group the shell images of items whose file icon failed (parallel to its items).
     popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
     font: HFONT,
@@ -145,7 +150,9 @@ thread_local! {
         active: HWND::default(),
         hover: None,
         popup: None,
+        popup_hwnd: HWND::default(),
         drag: None,
+        drag_cancelled: false,
         popup_wins: vec![],
         popup_imgs: vec![],
         dpi: 96,

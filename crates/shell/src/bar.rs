@@ -131,6 +131,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_LBUTTONDOWN => {
             // Pressing one of tessera's own pins may start a drag to reorder it.
+            STATE.with(|s| s.borrow_mut().drag_cancelled = false);
             if let Some(Kind::Pin(i)) = hit(hwnd, lparam) {
                 if STATE.with(|s| s.borrow().pins[i].local.is_some()) {
                     STATE.with(|s| s.borrow_mut().drag = Some(i));
@@ -140,6 +141,10 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            // A reload cancelled the drag this press started: swallow its release once.
+            if STATE.with(|s| std::mem::take(&mut s.borrow_mut().drag_cancelled)) {
+                return LRESULT(0);
+            }
             let dragging = STATE.with(|s| s.borrow_mut().drag.take());
             if dragging.is_some() {
                 let _ = ReleaseCapture();
