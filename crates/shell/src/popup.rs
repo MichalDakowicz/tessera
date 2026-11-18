@@ -125,8 +125,9 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
     let _ = SetForegroundWindow(p);
 }
 
-/// Forget the open popup, but only if `hwnd` is it (or none was ever recorded): a stale
-/// popup being destroyed must not wipe the state of the one that replaced it.
+/// Forget the open popup, but only if `hwnd` is it: a stale popup being destroyed must not
+/// wipe the state of the one that replaced it. A null `hwnd` (the popup was never created)
+/// always clears.
 fn clear_popup_state(hwnd: HWND) {
     let imgs = STATE.with(|s| {
         let mut s = s.borrow_mut();

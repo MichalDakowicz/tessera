@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Anchor, Config, Edge, Grid, Palette, Placement, Slot};
+use tessera_core::{Anchor, Config, Edge, Grid, Palette, Placement, Slot, PINNED_GRID};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};

@@ -104,7 +104,20 @@ pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
 
 // ---------------------------------------------------------------- pin editing
 
-pub(crate) const PINNED_GRID: &str = "Pinned";
+/// What identifies a slot when an index alone could be stale: the path of an app or folder,
+/// the label of a group.
+fn slot_key(s: &Slot) -> Option<&str> {
+    match s {
+        Slot::App { path, .. } | Slot::Folder { path, .. } => Some(path),
+        Slot::Group { label, .. } => Some(label),
+        Slot::Empty => None,
+    }
+}
+
+/// The same key for a bar pin built from that slot.
+pub(crate) fn pin_key(p: &Pin) -> String {
+    p.target.clone().unwrap_or_else(|| p.label.clone())
+}
 
 /// The grid that holds pins made from the bar. Created on first use.
 pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
@@ -122,28 +135,55 @@ pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
     &mut cfg.grids[at]
 }
 
+// `MessageBeep` is in the windows crate's `Win32_System_Diagnostics_Debug` feature, which
+// the shell does not otherwise need; user32 is already linked, so declare it directly.
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MessageBeep(utype: u32) -> i32;
+}
+/// `MB_ICONWARNING`.
+const MB_ICONWARNING_BEEP: u32 = 0x30;
+
 /// Apply `edit` to the config as it is on disk (not the in-memory copy, which may be defaults
-/// because the file was unreadable) and save it. Skipped when the shared rule forbids a write:
-/// unreadable file, or a file that needs cleaning and could not be backed up first.
-pub(crate) fn edit_pins(edit: impl FnOnce(&mut Grid)) {
+/// because the file was unreadable) and save it. `expect` lists (slot index, key) pairs the
+/// disk grid must still have, since the indices came from memory and the file may have changed
+/// since; if any differs the edit is skipped. Skipped too when the shared rule forbids a write
+/// (unreadable file, or one needing cleaning that could not be backed up) or the write fails.
+/// A skipped edit beeps.
+pub(crate) fn edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid)) {
+    if !try_edit_pins(expect, edit) {
+        // SAFETY: MessageBeep takes only a constant and touches no memory of ours.
+        unsafe {
+            MessageBeep(MB_ICONWARNING_BEEP);
+        }
+    }
+}
+
+fn try_edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid)) -> bool {
     let path = config_path();
-    let Some(mut cfg) = tessera_core::load_for_edit(&path) else { return };
+    let Some(mut cfg) = tessera_core::load_for_edit(&path) else { return false };
     let g = pinned_grid(&mut cfg);
+    let matches = |(i, key): &(usize, String)| g.slots.get(*i).and_then(slot_key).is_some_and(|k| k == key);
+    if !expect.iter().all(matches) {
+        return false;
+    }
     edit(g);
     g.columns = g.slots.len().clamp(1, 255) as u8;
     g.rows = 1;
     // The config watcher then reloads the bar.
-    let _ = tessera_core::write_atomic(&path, &cfg);
+    tessera_core::write_atomic(&path, &cfg).is_ok()
 }
 
 /// Move local pin `from` to where local pin `to` is. False if either is not local.
 pub(crate) fn reorder_pin(from: usize, to: usize) -> bool {
     let (a, b) = STATE.with(|s| {
         let s = s.borrow();
-        (s.pins.get(from).and_then(|p| p.local), s.pins.get(to).and_then(|p| p.local))
+        let at = |i: usize| s.pins.get(i).and_then(|p| p.local.map(|l| (l, pin_key(p))));
+        (at(from), at(to))
     });
     let (Some(a), Some(b)) = (a, b) else { return false };
-    edit_pins(|g| {
+    let (a, b, expect) = (a.0, b.0, [a, b]);
+    edit_pins(&expect, |g| {
         if a < g.slots.len() && b < g.slots.len() {
             let slot = g.slots.remove(a);
             g.slots.insert(b, slot);
@@ -160,7 +200,7 @@ pub(crate) fn pin_local(from: &Win) {
     if path.is_empty() {
         return;
     }
-    edit_pins(|g| g.slots.push(Slot::App { path, label: None }));
+    edit_pins(&[], |g| g.slots.push(Slot::App { path, label: None }));
 }
 
 /// Slots of every Start menu grid, with groups expanded into their items.
