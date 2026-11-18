@@ -5,9 +5,11 @@
 //! finished edit (not while dragging); the shell reloads on file change.
 
 mod autostart;
+mod fresh;
 mod general;
 mod grids;
 mod load;
+mod merge;
 mod pages;
 mod save;
 mod slots;
@@ -53,8 +55,10 @@ struct App {
     disk: Option<Vec<u8>>,
     /// Why the last save failed; cleared by the next one that works.
     save_error: Option<String>,
-    /// Set once a save kept the taskbar's own pin edits.
-    pins_note: bool,
+    /// Weak note naming what a save kept from edits made outside settings.
+    merge_note: Option<String>,
+    /// Fingerprint of config.json when it was last read, to notice outside changes cheaply.
+    seen: fresh::Stamp,
 }
 
 /// Quiet period after the last edit before the file is written.
@@ -71,10 +75,13 @@ fn config_path() -> std::path::PathBuf {
 
 impl App {
     fn new() -> Self {
-        Self::from_opened(load::open(&config_path()))
+        let path = config_path();
+        fresh::clean_stale_tmp(&path, Duration::from_secs(60));
+        let seen = fresh::stamp(&path);
+        Self::from_opened(load::open(&path), seen)
     }
 
-    fn from_opened(l: load::Opened) -> Self {
+    fn from_opened(l: load::Opened, seen: fresh::Stamp) -> Self {
         Self {
             cfg: l.cfg,
             page: Page::Appearance,
@@ -88,17 +95,25 @@ impl App {
             system_dark: system::system_dark(),
             disk: l.disk,
             save_error: None,
-            pins_note: false,
+            merge_note: None,
+            seen,
         }
     }
 
     fn save(&mut self) {
-        match save::save_to(&config_path(), &mut self.cfg, self.save, self.disk.as_deref()) {
-            save::Saved::Done { disk, kept_pins } => {
+        let path = config_path();
+        // Taken before the write: our own write then looks like a change and is re-checked once.
+        self.seen = fresh::stamp(&path);
+        match save::save_to(&path, &mut self.cfg, self.save, self.disk.as_deref()) {
+            save::Saved::Done { disk, outcome } => {
+                let (warning, note) = outcome.messages();
+                if warning.is_some() {
+                    self.warning = warning;
+                }
+                self.merge_note = note;
                 self.disk = Some(disk);
                 self.dirty = false;
                 self.save_error = None;
-                self.pins_note |= kept_pins;
             }
             save::Saved::Off => {}
             save::Saved::Blocked { warning, save, disk } => {
@@ -115,11 +130,26 @@ impl App {
         }
     }
 
-    /// Read the file again (after "Try again"); edits made while blocked are dropped.
+    /// Show the file as it is now: the pages keep their place, edits made while saving was
+    /// off or since the last save are dropped.
+    fn reload(&mut self) {
+        let path = config_path();
+        let seen = fresh::stamp(&path);
+        let l = load::open(&path);
+        self.cfg = l.cfg;
+        self.warning = l.warning;
+        self.save = l.save;
+        self.dirty = l.dirty;
+        self.last_change = Instant::now().checked_sub(QUIET).unwrap_or_else(Instant::now);
+        self.disk = l.disk;
+        self.save_error = None;
+        self.merge_note = None;
+        self.seen = seen;
+    }
+
+    /// Read the file again (after "Try again").
     fn retry(&mut self) {
-        let page = self.page;
-        *self = Self::from_opened(load::open(&config_path()));
-        self.page = page;
+        self.reload();
     }
 
     /// The user chose to discard the unreadable original (already backed up). Only when the
@@ -139,6 +169,10 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // Nothing unsaved: show what was changed in the file outside settings.
+        if !self.dirty && fresh::changed_outside(&config_path(), &mut self.seen, self.disk.as_deref()) {
+            self.reload();
+        }
         egui::SidePanel::left("nav").exact_width(150.0).show(ctx, |ui| {
             ui.heading("tessera");
             ui.separator();
@@ -178,8 +212,8 @@ impl eframe::App for App {
                 let text = format!("Could not save config.json: {e}");
                 ui.label(egui::RichText::new(text).weak().color(egui::Color32::RED));
             }
-            if self.pins_note {
-                ui.weak("Pins changed by the taskbar were kept.");
+            if let Some(n) = &self.merge_note {
+                ui.weak(n);
             }
             // While saving is off an edit could never be written, so none can be made.
             let editable = self.save == load::SaveState::Allowed;

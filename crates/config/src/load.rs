@@ -58,18 +58,24 @@ pub(crate) fn blocked_unreadable(p: &Path, bytes: Option<&[u8]>) -> (String, Sav
     }
 }
 
+/// What to tell the user after a file that needed cleaning (`clean` false) or converting
+/// (UTF-16) was backed up as `backup`.
+pub(crate) fn cleaned_warning(clean: bool, backup: &Path) -> String {
+    let what = if clean {
+        "config.json was saved in another text format and has been converted."
+    } else {
+        "Some values in config.json could not be read, were out of range or not recognised, and were reset."
+    };
+    format!("{what} The original was saved as {}.", file_name(backup))
+}
+
 pub fn open(p: &Path) -> Opened {
     match load_file(p) {
         Loaded::Missing => Opened::plain(Config::default(), None),
         Loaded::Parsed { cfg, clean: true, utf16: false, bytes } => Opened::plain(cfg, Some(bytes)),
         Loaded::Parsed { cfg, clean, bytes, .. } => match backup(p, &bytes) {
             Ok(b) => {
-                let what = if clean {
-                    "config.json was saved in another text format and has been converted."
-                } else {
-                    "Some values in config.json could not be read, were out of range or not recognised, and were reset."
-                };
-                let warning = format!("{what} The original was saved as {}.", file_name(&b));
+                let warning = cleaned_warning(clean, &b);
                 Opened { cfg, warning: Some(warning), save: SaveState::Allowed, dirty: true, disk: Some(bytes) }
             }
             Err(_) => Opened {

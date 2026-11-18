@@ -47,8 +47,11 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
         changed |= section(ui, "Grid", |ui| {
             let mut c = row(ui, "Name", |ui| ui.text_edit_singleline(&mut g.name).changed());
             c |= row(ui, "Placement", |ui| placement_combo(ui, "placement", &mut g.placement));
-            resized |= row(ui, "Columns", |ui| ui.add(egui::Slider::new(&mut g.columns, 1..=12)).changed());
-            resized |= row(ui, "Rows", |ui| ui.add(egui::Slider::new(&mut g.rows, 1..=6)).changed());
+            // Never clamp: a grid saved with more than 12 columns must not shrink by being viewed.
+            let never = egui::SliderClamping::Never;
+            resized |=
+                row(ui, "Columns", |ui| ui.add(egui::Slider::new(&mut g.columns, 1..=12).clamping(never)).changed());
+            resized |= row(ui, "Rows", |ui| ui.add(egui::Slider::new(&mut g.rows, 1..=6).clamping(never)).changed());
             c |= resized;
             row(ui, "", |ui| {
                 delete = ui.button("Delete grid").clicked();
@@ -57,7 +60,10 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
             c
         });
         if resized {
-            g.slots.resize(g.columns as usize * g.rows as usize, Slot::Empty);
+            g.columns = g.columns.max(1);
+            g.rows = g.rows.max(1);
+            let len = slots_len(&g.slots, g.columns, g.rows);
+            g.slots.resize(len, Slot::Empty);
         }
         slots_section(ui, st, g, &mut changed);
     }
@@ -67,6 +73,13 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
         changed = true;
     }
     changed
+}
+
+/// How many slots a grid of this size keeps: the cells it shows, but never fewer than up to
+/// the last filled slot, so shrinking the grid hides pins instead of deleting them.
+fn slots_len(slots: &[Slot], columns: u8, rows: u8) -> usize {
+    let used = slots.iter().rposition(|s| *s != Slot::Empty).map_or(0, |i| i + 1);
+    (columns as usize * rows as usize).max(used)
 }
 
 fn slots_section(ui: &mut egui::Ui, st: &mut GridsState, g: &mut Grid, changed: &mut bool) {
@@ -116,4 +129,20 @@ fn slots_section(ui: &mut egui::Ui, st: &mut GridsState, g: &mut Grid, changed: 
     });
     let sel = st.selected_slot.unwrap_or(si);
     *changed |= slot_editor(ui, &mut g.slots[sel], true, "kind");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrinking_never_drops_filled_slots() {
+        let app = Slot::App { path: "a".into(), label: None };
+        let mut slots = vec![Slot::Empty; 15];
+        slots[13] = app;
+        assert_eq!(slots_len(&slots, 3, 1), 14);
+        assert_eq!(slots_len(&slots, 15, 1), 15);
+        assert_eq!(slots_len(&vec![Slot::Empty; 4], 2, 1), 2);
+        assert_eq!(slots_len(&[], 3, 2), 6);
+    }
 }
