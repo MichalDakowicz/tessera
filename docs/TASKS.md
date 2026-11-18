@@ -3,8 +3,8 @@
 Ticked only after build, checks, test and audit passed. Evidence and commit after the dash.
 
 ## 0. Groundwork (`chore/shell-split`)
-- [ ] format the workspace and clear clippy warnings
-- [ ] split `shell/src/main.rs` by area with no behaviour change
+- [x] format the workspace and clear clippy warnings — fmt clean, clippy 0 (c1dc17b)
+- [x] split `shell/src/main.rs` by area with no behaviour change — token diff shows only mod/use lines, bar screenshot unchanged, 7.3 MB / GDI 67 (f3f7946, PR #9)
 
 ## 1. Theme and palette (`feat/visual-settings`)
 - [ ] core: new appearance and taskbar settings with defaults, palette resolver, tests

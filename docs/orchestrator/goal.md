@@ -16,7 +16,7 @@ hook, on-disk search index.
 ## Done when
 
 ### Works
-- [ ] Unit zero: `cargo fmt --all -- --check` clean, clippy has no warnings, `main.rs` split by area with no behaviour change · proof: checks output, tester before/after screenshots
+- [x] Unit zero: `cargo fmt --all -- --check` clean, clippy has no warnings, `main.rs` split by area with no behaviour change · proof: checks green; old main.rs token multiset equals new modules plus mod/use lines only; bar screenshot before/after identical (PR #9)
 - [ ] Theme mode System follows the Windows light/dark setting, and switches live when Windows switches · proof: unit test of the palette, tester run toggling the registry value
 - [ ] Accent is a custom colour or the Windows accent, and colours the active indicator, Start selection and focus marks · proof: tester screenshots with two accents
 - [ ] Bar background colour override, opacity (transparency) and backdrop Solid / Acrylic / Mica all work on the bar, group popups and Start menu · proof: tester screenshots of each backdrop at 100 % and 60 % opacity
