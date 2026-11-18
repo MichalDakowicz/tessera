@@ -114,7 +114,7 @@ impl Config {
     /// BOM is stripped. `theme`, `taskbar` and `search` are read key by key: a key
     /// whose value does not fit is dropped and takes its default, the rest is kept.
     /// Each grid is read on its own: a bad slot is dropped from its grid (a group
-    /// with a bad item is dropped whole), and a grid that still fails is dropped.
+    /// keeps its good items), and a bad grid scalar takes its default, and a grid with no slots list is dropped.
     /// Unparseable text or a non-object root gives the defaults. The bool is true
     /// only when nothing was dropped or defaulted because of a bad value.
     pub fn load_checked(text: &str) -> (Config, bool) {
@@ -172,16 +172,60 @@ fn lenient_grids(value: Option<&serde_json::Value>, clean: &mut bool) -> Vec<Gri
             continue;
         }
         *clean = false;
-        // Retry with only the slots that parse.
-        let mut item = item.clone();
-        if let Some(Value::Array(slots)) = item.get_mut("slots") {
-            slots.retain(|s| serde_json::from_value::<Slot>(s.clone()).is_ok());
-            if let Ok(g) = serde_json::from_value::<Grid>(item) {
-                out.push(g);
-            }
-        }
+        out.extend(lenient_grid(item));
     }
     out
+}
+
+/// Read a grid whose strict parse failed: keep every slot that parses (and the good
+/// items of a group) and default any scalar field that does not fit. A grid without
+/// a `slots` array is dropped.
+fn lenient_grid(item: &serde_json::Value) -> Option<Grid> {
+    let obj = item.as_object()?;
+    let slots: Vec<Slot> = obj.get("slots")?.as_array()?.iter().filter_map(lenient_slot).collect();
+    fn field<T: serde::de::DeserializeOwned>(o: &serde_json::Map<String, serde_json::Value>, k: &str) -> Option<T> {
+        o.get(k).and_then(|v| serde_json::from_value(v.clone()).ok())
+    }
+    Some(Grid {
+        name: field(obj, "name").unwrap_or_else(|| "Grid".to_string()),
+        placement: field(obj, "placement").unwrap_or(Placement::InTaskbar),
+        columns: field(obj, "columns").unwrap_or_else(|| slots.len().clamp(1, 255) as u8),
+        rows: field(obj, "rows").unwrap_or(1),
+        slots,
+    })
+}
+
+/// A slot, or for a group the group with only its readable items. None if unreadable.
+fn lenient_slot(v: &serde_json::Value) -> Option<Slot> {
+    if let Ok(s) = serde_json::from_value::<Slot>(v.clone()) {
+        return Some(s);
+    }
+    let obj = v.as_object()?;
+    if obj.get("kind")?.as_str()? != "group" {
+        return None;
+    }
+    let label = obj.get("label")?.as_str()?.to_string();
+    let items = obj.get("items")?.as_array()?.iter().filter_map(lenient_slot).collect();
+    Some(Slot::Group { label, items })
+}
+
+/// Decode the bytes of a config file to text: UTF-8 (BOM stripped) or UTF-16 LE with a
+/// BOM (what PowerShell 5 `Out-File` writes). None when the bytes are neither.
+pub fn decode_config_bytes(bytes: &[u8]) -> Option<String> {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        if rest.len() % 2 != 0 {
+            return None;
+        }
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        return String::from_utf16(&units).ok();
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    Some(text.strip_prefix('\u{feff}').unwrap_or(text).to_string())
+}
+
+/// True when the bytes are UTF-16 (readable, but the next save should rewrite them as UTF-8).
+pub fn is_utf16_config(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xFE])
 }
 
 #[cfg(test)]
@@ -410,5 +454,39 @@ mod tests {
     fn garbage_is_unclean_default() {
         assert_eq!(Config::load_checked("{ nope"), (Config::default(), false));
         assert!(!Config::load_checked("[]").1);
+    }
+
+    #[test]
+    fn decode_bytes() {
+        assert_eq!(decode_config_bytes(b"{}").as_deref(), Some("{}"));
+        assert_eq!(decode_config_bytes(b"\xEF\xBB\xBF{}").as_deref(), Some("{}"));
+        let mut u = vec![0xFF, 0xFE];
+        u.extend("{\"a\":\"\u{e9}\"}".encode_utf16().flat_map(|c| c.to_le_bytes()));
+        assert_eq!(decode_config_bytes(&u).as_deref(), Some("{\"a\":\"\u{e9}\"}"));
+        assert!(is_utf16_config(&u) && !is_utf16_config(b"{}"));
+        assert_eq!(decode_config_bytes(b"{\"p\":\"caf\xE9\"}"), None);
+        assert_eq!(decode_config_bytes(&[0xFF, 0xFE, 0x41]), None);
+    }
+
+    #[test]
+    fn group_keeps_good_items() {
+        let t = r#"{"grids":[{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[
+            {"kind":"group","label":"G","items":[{"kind":"widget"},{"kind":"empty"},
+              {"kind":"group","label":"in","items":[{"kind":"x"},{"kind":"empty"}]}]}]}]}"#;
+        let (c, clean) = Config::load_checked(t);
+        assert!(!clean);
+        let inner = Slot::Group { label: "in".into(), items: vec![Slot::Empty] };
+        assert_eq!(c.grids[0].slots, vec![Slot::Group { label: "G".into(), items: vec![Slot::Empty, inner] }]);
+    }
+
+    #[test]
+    fn bad_grid_scalar_keeps_slots() {
+        let t = r#"{"grids":[{"name":7,"placement":"nowhere","columns":300,"rows":1,
+            "slots":[{"kind":"empty"},{"kind":"empty"}]}]}"#;
+        let (c, clean) = Config::load_checked(t);
+        assert!(!clean);
+        let g = &c.grids[0];
+        assert_eq!((g.name.as_str(), g.placement, g.columns, g.rows), ("Grid", Placement::InTaskbar, 2, 1));
+        assert_eq!(g.slots.len(), 2);
     }
 }
