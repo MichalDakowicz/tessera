@@ -1,3 +1,4 @@
 target/
 *.png
 !crates/shell/assets/*.png
+.claude/worktrees/
