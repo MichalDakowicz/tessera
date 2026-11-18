@@ -42,11 +42,58 @@ impl Drop for RunKey {
     }
 }
 
-/// Whether the `tessera` Run value exists.
-pub fn is_enabled() -> bool {
-    let Ok(key) = RunKey::open() else { return false };
-    // SAFETY: valid handle; every optional out pointer is None, which only probes existence.
-    unsafe { RegQueryValueExW(key.0, VALUE, None, None, None, None) }.is_ok()
+/// What the Run value says about this copy of tessera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Startup {
+    /// No value.
+    Off,
+    /// The value launches this copy.
+    On,
+    /// A value exists but launches something else.
+    Elsewhere,
+}
+
+/// Pure comparison: `value` is the stored command, `exe` this copy's shell.
+pub fn classify(value: Option<&str>, exe: Option<&Path>) -> Startup {
+    match (value, exe) {
+        (None, _) => Startup::Off,
+        (Some(v), Some(e)) if v.eq_ignore_ascii_case(&command_for(e)) => Startup::On,
+        _ => Startup::Elsewhere,
+    }
+}
+
+/// Current state of the `tessera` Run value relative to `exe`.
+pub fn status(exe: Option<&Path>) -> Startup {
+    classify(read_value().as_deref(), exe)
+}
+
+/// The `tessera` Run value as a string, or None when missing or not REG_SZ.
+fn read_value() -> Option<String> {
+    let mut bytes = 0u32;
+    // SAFETY: static subkey and value names; only the size out pointer is given, which probes the length.
+    let probe = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, VALUE, RRF_RT_REG_SZ, None, None, Some(&mut bytes)) };
+    if probe.is_err() || bytes == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; bytes as usize / 2 + 1];
+    let mut cap = (buf.len() * 2) as u32;
+    // SAFETY: `buf` is valid for `cap` bytes and outlives the call; `cap` is updated to the bytes written.
+    let got = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut cap),
+        )
+    };
+    if got.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..len]))
 }
 
 /// Write the Run value (`on`) or delete it (`!on`; a missing value is fine).
@@ -75,6 +122,18 @@ mod tests {
     #[test]
     fn command_is_quoted() {
         assert_eq!(command_for(Path::new(r"C:\a\tessera.exe")), r#""C:\a\tessera.exe""#);
+    }
+
+    #[test]
+    fn classify_compares_command_case_insensitively() {
+        let exe = Path::new(r"C:\Apps\tessera.exe");
+        assert_eq!(classify(None, Some(exe)), Startup::Off);
+        assert_eq!(classify(Some(r#""C:\Apps\tessera.exe""#), Some(exe)), Startup::On);
+        assert_eq!(classify(Some(r#""c:\apps\TESSERA.EXE""#), Some(exe)), Startup::On);
+        assert_eq!(classify(Some(r#""C:\Other\tessera.exe""#), Some(exe)), Startup::Elsewhere);
+        assert_eq!(classify(Some(r"C:\Apps\tessera.exe"), Some(exe)), Startup::Elsewhere);
+        assert_eq!(classify(Some(r#""C:\Apps\tessera.exe""#), None), Startup::Elsewhere);
+        assert_eq!(classify(None, None), Startup::Off);
     }
 
     #[test]

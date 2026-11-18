@@ -5,7 +5,7 @@ use tessera_core::*;
 
 use crate::widgets::*;
 
-pub fn appearance(ui: &mut egui::Ui, t: &mut Theme) -> bool {
+pub fn appearance(ui: &mut egui::Ui, t: &mut Theme, system_dark: bool) -> bool {
     let mut c = false;
     c |= section(ui, "Theme", |ui| {
         let mut c = row(ui, "Theme", |ui| combo(ui, "theme", &mut t.mode, THEMES));
@@ -23,7 +23,7 @@ pub fn appearance(ui: &mut egui::Ui, t: &mut Theme) -> bool {
         });
         c
     });
-    let pal = palette(t, t.mode != ThemeMode::Light, None);
+    let pal = palette(t, system_dark, None);
     c |= section(ui, "Colours", |ui| {
         let mut c = row(ui, "Bar colour", |ui| colour_override(ui, &mut t.background, pal.bar_bg));
         c |= row(ui, "Text colour", |ui| colour_override(ui, &mut t.foreground, pal.text));
@@ -43,7 +43,8 @@ pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar) -> bool {
     let mut c = false;
     c |= section(ui, "Position", |ui| {
         let mut c = row(ui, "Position", |ui| combo(ui, "position", &mut t.position, EDGES));
-        c |= row(ui, "Start button", |ui| combo(ui, "start_button", &mut t.start_button, ANCHORS));
+        c |= row(ui, "Button alignment", |ui| combo(ui, "start_button", &mut t.start_button, ANCHORS));
+        hint(ui, "Top and bottom bars only");
         c |= row(ui, "Floating bar", |ui| ui.checkbox(&mut t.floating, "Leave a gap around the bar").changed());
         let floating = t.floating;
         c |= row(ui, "Margin", |ui| ui.add_enabled(floating, egui::Slider::new(&mut t.margin, 0..=32)).changed());
@@ -67,6 +68,7 @@ pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar) -> bool {
     });
     c |= section(ui, "Show", |ui| {
         let mut c = row(ui, "Start button", |ui| ui.checkbox(&mut t.show_start, "Show").changed());
+        hint(ui, "Hiding the Start button also hides the Start menu");
         c |= row(ui, "Clock", |ui| ui.checkbox(&mut t.show_clock, "Show").changed());
         let clock = t.show_clock;
         c |= row(ui, "24-hour clock", |ui| {

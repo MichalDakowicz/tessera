@@ -10,7 +10,7 @@ use crate::widgets::*;
 
 pub struct General {
     shell: Option<PathBuf>,
-    enabled: bool,
+    state: autostart::Startup,
     error: Option<String>,
     confirm_reset: bool,
 }
@@ -18,7 +18,9 @@ pub struct General {
 impl General {
     /// Reads the Run value once; it is re-read after each write.
     pub fn new() -> Self {
-        Self { shell: autostart::shell_exe(), enabled: autostart::is_enabled(), error: None, confirm_reset: false }
+        let shell = autostart::shell_exe();
+        let state = autostart::status(shell.as_deref());
+        Self { shell, state, error: None, confirm_reset: false }
     }
 
     /// Draw the page. Returns true when `cfg` was reset and must be saved.
@@ -27,17 +29,19 @@ impl General {
         section(ui, "Startup", |ui| {
             let found = self.shell.is_some();
             row(ui, "Windows startup", |ui| {
-                let mut on = self.enabled;
+                let mut on = self.state == autostart::Startup::On;
                 if ui.add_enabled(found, egui::Checkbox::new(&mut on, "Start tessera with Windows")).changed() {
                     if let Some(exe) = &self.shell {
                         self.error = autostart::set_enabled(on, exe).err();
                     }
-                    self.enabled = autostart::is_enabled();
+                    self.state = autostart::status(self.shell.as_deref());
                 }
                 false
             });
             if !found {
                 hint(ui, "tessera.exe was not found next to this app");
+            } else if self.state == autostart::Startup::Elsewhere {
+                hint(ui, "Startup points to another copy of tessera; tick to use this one");
             }
             if let Some(e) = &self.error {
                 ui.label("");

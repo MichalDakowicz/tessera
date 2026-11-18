@@ -1,15 +1,18 @@
 //! tessera-config: on-demand settings and grid editor.
 //!
 //! Runs only while open, so its RAM cost does not count against the resident
-//! shell. Edits `Config` and writes `%APPDATA%\tessera\config.json` on every
-//! change; the shell reloads on file change, so edits show up live.
+//! shell. Edits `Config` and writes `%APPDATA%\tessera\config.json` after each
+//! finished edit (not while dragging); the shell reloads on file change.
 
 mod autostart;
 mod general;
 mod grids;
 mod pages;
 mod slots;
+mod system;
 mod widgets;
+
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use tessera_core::Config;
@@ -37,6 +40,19 @@ struct App {
     grids: grids::GridsState,
     general: general::General,
     dirty: bool,
+    /// When `cfg` last changed; a save waits for [`QUIET`] after this.
+    last_change: Instant,
+    /// The file had values tessera could not read (a copy was kept).
+    unreadable: bool,
+    system_dark: bool,
+}
+
+/// Quiet period after the last edit before the file is written.
+const QUIET: Duration = Duration::from_millis(250);
+
+/// Whether a pending edit should be written now: nothing is being held down and the quiet period passed.
+fn should_save(dirty: bool, pointer_down: bool, since_change: Duration) -> bool {
+    dirty && !pointer_down && since_change >= QUIET
 }
 
 fn config_path() -> std::path::PathBuf {
@@ -45,8 +61,30 @@ fn config_path() -> std::path::PathBuf {
 
 impl App {
     fn new() -> Self {
-        let cfg = std::fs::read_to_string(config_path()).map(|s| Config::load_lenient(&s)).unwrap_or_default();
-        Self { cfg, page: Page::Appearance, grids: Default::default(), general: general::General::new(), dirty: false }
+        let p = config_path();
+        let mut unreadable = false;
+        let cfg = match std::fs::read_to_string(&p) {
+            Ok(text) => {
+                let (cfg, clean) = Config::load_checked(&text);
+                if !clean {
+                    // Keep the original before any save can replace it.
+                    unreadable = true;
+                    let _ = std::fs::copy(&p, p.with_extension("json.bad"));
+                }
+                cfg
+            }
+            Err(_) => Config::default(),
+        };
+        Self {
+            cfg,
+            page: Page::Appearance,
+            grids: Default::default(),
+            general: general::General::new(),
+            dirty: false,
+            last_change: Instant::now(),
+            unreadable,
+            system_dark: system::system_dark(),
+        }
     }
 
     fn save(&mut self) {
@@ -77,17 +115,40 @@ impl eframe::App for App {
             });
         });
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.unreadable {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "config.json had values tessera could not read. A copy was saved as config.json.bad.",
+                );
+                ui.separator();
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let c = &mut self.cfg;
-                self.dirty |= match self.page {
+                let changed = match self.page {
                     Page::Grids => grids::grids(ui, &mut self.grids, &mut c.grids),
-                    Page::Appearance => pages::appearance(ui, &mut c.theme),
+                    Page::Appearance => pages::appearance(ui, &mut c.theme, self.system_dark),
                     Page::Taskbar => pages::taskbar(ui, &mut c.taskbar),
                     Page::Search => pages::search(ui, &mut c.search),
                     Page::General => self.general.ui(ui, c),
                 };
+                if changed {
+                    self.dirty = true;
+                    self.last_change = Instant::now();
+                }
             });
         });
+        if self.dirty {
+            let since = self.last_change.elapsed();
+            let down = ctx.input(|i| i.pointer.any_down());
+            if should_save(true, down, since) {
+                self.save();
+            } else if !down {
+                ctx.request_repaint_after(QUIET.saturating_sub(since));
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if self.dirty {
             self.save();
         }
@@ -100,4 +161,18 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("tessera settings", opts, Box::new(|_| Ok(Box::new(App::new()))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_only_after_release_and_quiet() {
+        let q = QUIET;
+        assert!(!should_save(false, false, q));
+        assert!(!should_save(true, true, q * 4));
+        assert!(!should_save(true, false, q / 2));
+        assert!(should_save(true, false, q));
+    }
 }
