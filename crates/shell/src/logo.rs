@@ -89,7 +89,8 @@ unsafe fn scale(src: *mut GpBitmap, px: i32) -> Option<Img> {
     };
     let mut dst: *mut GpBitmap = std::ptr::null_mut();
     let mut g: *mut GpGraphics = std::ptr::null_mut();
-    let ok = GdipCreateBitmapFromScan0(px, px, px * 4, PIXEL_FORMAT_32BPP_PARGB, Some(bits as *const u8), &mut dst) == Status(0)
+    let ok = GdipCreateBitmapFromScan0(px, px, px * 4, PIXEL_FORMAT_32BPP_PARGB, Some(bits as *const u8), &mut dst)
+        == Status(0)
         && GdipGetImageGraphicsContext(dst as *mut GpImage, &mut g) == Status(0)
         && GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic) == Status(0)
         && GdipSetPixelOffsetMode(g, PixelOffsetModeHalf) == Status(0)
@@ -153,10 +154,10 @@ pub unsafe fn draw_hicon(hdc: HDC, icon: HICON, x: i32, y: i32, px: i32) -> bool
             c.clear();
         }
         let key = (icon.0 as isize, px);
-        if !c.contains_key(&key) {
+        if let std::collections::hash_map::Entry::Vacant(e) = c.entry(key) {
             match from_hicon(icon, px) {
                 Some(img) => {
-                    c.insert(key, img);
+                    e.insert(img);
                 }
                 None => return false,
             }
@@ -185,7 +186,9 @@ pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radi
     GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
     let mut path: *mut GpPath = std::ptr::null_mut();
     let mut brush: *mut GpSolidFill = std::ptr::null_mut();
-    if GdipCreatePath(FillModeWinding, &mut path) == Status(0) && GdipCreateSolidFill(argb(rgb), &mut brush) == Status(0) {
+    if GdipCreatePath(FillModeWinding, &mut path) == Status(0)
+        && GdipCreateSolidFill(argb(rgb), &mut brush) == Status(0)
+    {
         // Inset by half a pixel so the 1 px border stays inside `r`.
         let (x, y) = (r.left as f32 + 0.5, r.top as f32 + 0.5);
         let (w, h) = ((r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
@@ -221,7 +224,12 @@ pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radi
 pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
     let src = CreateCompatibleDC(Some(hdc));
     let old = SelectObject(src, img.bmp.into());
-    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
     let _ = AlphaBlend(hdc, x, y, img.px, img.px, src, 0, 0, img.px, img.px, blend);
     SelectObject(src, old);
     let _ = DeleteDC(src);
@@ -236,7 +244,9 @@ pub unsafe fn from_argb(bits: &[u8], w: i32, h: i32, px: i32) -> Option<Img> {
         return None;
     }
     let mut src: *mut GpBitmap = std::ptr::null_mut();
-    if GdipCreateBitmapFromScan0(w, h, w * 4, PIXEL_FORMAT_32BPP_ARGB, Some(bits.as_ptr()), &mut src) != Status(0) || src.is_null() {
+    if GdipCreateBitmapFromScan0(w, h, w * 4, PIXEL_FORMAT_32BPP_ARGB, Some(bits.as_ptr()), &mut src) != Status(0)
+        || src.is_null()
+    {
         return None;
     }
     scale(src, px)
