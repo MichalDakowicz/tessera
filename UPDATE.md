@@ -26,3 +26,6 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Shows changes made to the settings file outside the settings app while it is open
 - Keeps edits made elsewhere when you save, and saves a copy of the other version on a clash
 - Keeps filled slots when you make a grid smaller
+- Sets how see-through the bar, popups and Start menu are with the opacity setting
+- Adds Acrylic and Mica backdrops behind the bar, popups and Start menu
+- Floats the bar off the screen edge with rounded corners and an adjustable margin

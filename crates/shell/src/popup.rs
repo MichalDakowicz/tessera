@@ -122,6 +122,7 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
         return;
     };
     STATE.with(|s| s.borrow_mut().popup_hwnd = p);
+    material::apply(p, false);
     let _ = SetForegroundWindow(p);
 }
 
@@ -146,6 +147,10 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let c = client_rect(hwnd);
+    let spec = STATE.with(|s| material::spec(&s.borrow(), false));
+    let frame = surface::begin(surface::Slot::Popup, hdc, c.right, c.bottom, spec);
+    let hdc_win = hdc;
+    let hdc = frame.mem;
     STATE.with(|s| {
         let s = s.borrow();
         let Some((pin, hover)) = s.popup else { return };
@@ -203,6 +208,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
         }
         SelectObject(hdc, old);
     });
+    surface::end(frame, hdc_win);
     let _ = EndPaint(hwnd, &ps);
 }
 
@@ -261,6 +267,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            surface::release(surface::Slot::Popup);
             clear_popup_state(hwnd);
             LRESULT(0)
         }

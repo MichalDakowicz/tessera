@@ -64,6 +64,13 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
+/// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
+pub unsafe fn apply_material() {
+    if let Ok(h) = FindWindowW(START_CLASS, None) {
+        material::apply(h, false);
+    }
+}
+
 /// The palette changed: give the edit control a brush in the new colour and repaint.
 pub unsafe fn retheme() {
     let bg = STATE.with(|s| rgb(s.borrow().pal.menu_bg));
@@ -367,6 +374,7 @@ pub unsafe fn show(bar: HWND, button: RECT) {
             }
         });
     }
+    material::apply(win, false);
     let _ = ShowWindow(win, SW_SHOW);
     let _ = SetForegroundWindow(win);
     let _ = SetFocus(Some(edit));
@@ -399,9 +407,9 @@ unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let c = client_rect(hwnd);
-    let mem = CreateCompatibleDC(Some(hdc));
-    let bmp = CreateCompatibleBitmap(hdc, c.right, c.bottom);
-    let old_bmp = SelectObject(mem, bmp.into());
+    let spec = STATE.with(|s| material::spec(&s.borrow(), false));
+    let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
+    let mem = frame.mem;
 
     STATE.with(|s| {
         let s = s.borrow();
@@ -501,10 +509,7 @@ unsafe fn paint(hwnd: HWND) {
             SelectObject(mem, old);
         });
     });
-    let _ = BitBlt(hdc, 0, 0, c.right, c.bottom, Some(mem), 0, 0, SRCCOPY);
-    SelectObject(mem, old_bmp);
-    let _ = DeleteObject(bmp.into());
-    let _ = DeleteDC(mem);
+    surface::end(frame, hdc);
     let _ = EndPaint(hwnd, &ps);
 }
 
@@ -657,6 +662,7 @@ unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_DESTROY => {
+            surface::release(surface::Slot::Start);
             START.with(|st| {
                 if let Some(mut st) = st.borrow_mut().take() {
                     for (_, h) in st.icons.drain() {

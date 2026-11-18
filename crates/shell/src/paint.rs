@@ -42,9 +42,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let client = client_rect(hwnd);
     let (cw, ch) = (client.right, client.bottom);
 
-    let mem = CreateCompatibleDC(Some(hdc));
-    let bmp = CreateCompatibleBitmap(hdc, cw, ch);
-    let old_bmp = SelectObject(mem, bmp.into());
+    let spec = STATE.with(|s| material::spec(&s.borrow(), true));
+    let frame = surface::begin(surface::Slot::Bar, hdc, cw, ch, spec);
+    let mem = frame.mem;
 
     STATE.with(|s| {
         let s = s.borrow();
@@ -62,7 +62,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             Edge::Left => RECT { left: client.right - 1, ..client },
             Edge::Right => RECT { right: 1, ..client },
         };
-        fill(mem, &line, rgb(p.bar_edge));
+        // A floating bar gets its own outline from the alpha pass instead.
+        if !s.cfg.taskbar.floating {
+            fill(mem, &line, rgb(p.bar_edge));
+        }
 
         let px = icon_px(&s);
         let horiz = is_horizontal(edge);
@@ -196,9 +199,6 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         SelectObject(mem, old_font);
     });
 
-    let _ = BitBlt(hdc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY);
-    SelectObject(mem, old_bmp);
-    let _ = DeleteObject(bmp.into());
-    let _ = DeleteDC(mem);
+    surface::end(frame, hdc);
     let _ = EndPaint(hwnd, &ps);
 }

@@ -2,10 +2,27 @@
 
 use super::*;
 
+/// The strip of `thick` px along `edge` of `rc`: what the app bar reserves.
+pub(crate) fn reserve(edge: Edge, mut rc: RECT, thick: i32) -> RECT {
+    match edge {
+        Edge::Left => rc.right = rc.left + thick,
+        Edge::Right => rc.left = rc.right - thick,
+        Edge::Top => rc.bottom = rc.top + thick,
+        Edge::Bottom => rc.top = rc.bottom - thick,
+    }
+    rc
+}
+
+/// `rc` shrunk by `m` on every side: a floating bar inside its reservation.
+pub(crate) fn inset(rc: RECT, m: i32) -> RECT {
+    RECT { left: rc.left + m, top: rc.top + m, right: rc.right - m, bottom: rc.bottom - m }
+}
+
 pub(crate) unsafe fn dock(hwnd: HWND, register: bool) {
-    let (edge, thick) = STATE.with(|s| {
+    let (edge, thick, margin) = STATE.with(|s| {
         let s = s.borrow();
-        (s.cfg.taskbar.position, cell_size(&s))
+        let t = &s.cfg.taskbar;
+        (t.position, cell_size(&s), if t.floating { sc(&s, t.margin as i32) } else { 0 })
     });
     let sw = GetSystemMetrics(SM_CXSCREEN);
     let sh = GetSystemMetrics(SM_CYSCREEN);
@@ -26,14 +43,10 @@ pub(crate) unsafe fn dock(hwnd: HWND, register: bool) {
     };
     abd.rc = RECT { left: 0, top: 0, right: sw, bottom: sh };
     SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-    match edge {
-        Edge::Left => abd.rc.right = abd.rc.left + thick,
-        Edge::Right => abd.rc.left = abd.rc.right - thick,
-        Edge::Top => abd.rc.bottom = abd.rc.top + thick,
-        Edge::Bottom => abd.rc.top = abd.rc.bottom - thick,
-    }
+    abd.rc = reserve(edge, abd.rc, thick + 2 * margin);
     SHAppBarMessage(ABM_SETPOS, &mut abd);
-    let r = abd.rc;
+    // The reservation keeps the margin on every side; the window sits inside it.
+    let r = inset(abd.rc, margin);
     let _ = MoveWindow(hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top, true);
 }
 
@@ -88,6 +101,8 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Stay "active" to DWM so Mica and Acrylic do not fall back to their inactive solid colour.
+        WM_NCACTIVATE => DefWindowProcW(hwnd, msg, WPARAM(1), LPARAM(-1)),
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
             sync_clock(hwnd);
             if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
@@ -188,5 +203,21 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floating_reserves_margin_on_both_sides() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let band = reserve(Edge::Bottom, screen, 48 + 2 * 8);
+        assert_eq!((band.top, band.bottom), (1080 - 64, 1080));
+        let win = inset(band, 8);
+        assert_eq!((win.left, win.top, win.right, win.bottom), (8, 1080 - 56, 1912, 1072));
+        let side = inset(reserve(Edge::Left, screen, 48), 0);
+        assert_eq!((side.left, side.right, side.bottom), (0, 48, 1080));
     }
 }

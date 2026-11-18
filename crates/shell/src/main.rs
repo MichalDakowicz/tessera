@@ -33,6 +33,7 @@ mod clock;
 mod input;
 mod layout;
 mod logo;
+mod material;
 mod menu;
 mod paint;
 mod pins;
@@ -40,6 +41,7 @@ mod popup;
 mod reload;
 mod shellimg;
 mod start;
+mod surface;
 mod theme;
 mod winpins;
 mod wins;
@@ -228,6 +230,7 @@ fn main() -> Result<()> {
         });
         apply_config(hwnd, load_config().unwrap_or_default(), true);
         dock(hwnd, true);
+        material::apply(hwnd, true);
 
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
         let _ = RegisterShellHookWindow(hwnd);
