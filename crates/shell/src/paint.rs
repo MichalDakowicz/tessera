@@ -67,7 +67,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         let px = icon_px(&s);
         let horiz = is_horizontal(edge);
         let radius = sc(&s, s.cfg.theme.corner_radius as i32);
-        let inset = sc(&s, 2);
+        let inset = sc(&s, 4);
         let pill = sc(&s, 4);
         let grp = groups(&s);
         for b in layout(&client, &s) {
@@ -138,15 +138,15 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let ir = if horiz {
                     RECT {
                         left: cx - len / 2,
-                        top: rr.bottom - pill - sc(&s, 3),
+                        top: rr.bottom - pill - sc(&s, 6),
                         right: cx + len / 2,
-                        bottom: rr.bottom - sc(&s, 3),
+                        bottom: rr.bottom - sc(&s, 6),
                     }
                 } else {
                     RECT {
-                        left: rr.left + sc(&s, 3),
+                        left: rr.left + sc(&s, 6),
                         top: cy - len / 2,
-                        right: rr.left + sc(&s, 3) + pill,
+                        right: rr.left + sc(&s, 6) + pill,
                         bottom: cy + len / 2,
                     }
                 };
