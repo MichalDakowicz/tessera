@@ -1,0 +1,85 @@
+//! "Start tessera with Windows": one REG_SZ value under HKCU `...\Run`.
+
+use std::path::{Path, PathBuf};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::System::Registry::*;
+
+const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const VALUE: PCWSTR = w!("tessera");
+
+/// The `tessera.exe` sitting next to the running config app, if it exists.
+pub fn shell_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.parent()?.join("tessera.exe");
+    exe.is_file().then_some(exe)
+}
+
+/// The command stored in the Run value: the full path in double quotes.
+pub fn command_for(exe: &Path) -> String {
+    format!("\"{}\"", exe.display())
+}
+
+/// An open Run key. Invariant: `0` is a valid key handle until `Drop`.
+struct RunKey(HKEY);
+
+impl RunKey {
+    fn open() -> Result<Self, String> {
+        let mut key = HKEY::default();
+        // SAFETY: `key` is a valid out pointer; the subkey is a static wide string.
+        let err = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_QUERY_VALUE | KEY_SET_VALUE, &mut key) };
+        err.ok().map_err(|e| e.message())?;
+        Ok(Self(key))
+    }
+}
+
+impl Drop for RunKey {
+    fn drop(&mut self) {
+        // SAFETY: the handle is valid per the struct invariant and closed once.
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
+    }
+}
+
+/// Whether the `tessera` Run value exists.
+pub fn is_enabled() -> bool {
+    let Ok(key) = RunKey::open() else { return false };
+    // SAFETY: valid handle; every optional out pointer is None, which only probes existence.
+    unsafe { RegQueryValueExW(key.0, VALUE, None, None, None, None) }.is_ok()
+}
+
+/// Write the Run value (`on`) or delete it (`!on`; a missing value is fine).
+pub fn set_enabled(on: bool, exe: &Path) -> Result<(), String> {
+    let key = RunKey::open()?;
+    if on {
+        let wide: Vec<u16> = command_for(exe).encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: the byte view covers exactly the u16 buffer, which outlives the call.
+        let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2) };
+        // SAFETY: valid handle and static value name.
+        unsafe { RegSetValueExW(key.0, VALUE, None, REG_SZ, Some(bytes)) }.ok().map_err(|e| e.message())
+    } else {
+        // SAFETY: valid handle and static value name.
+        let err = unsafe { RegDeleteValueW(key.0, VALUE) };
+        if err == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        err.ok().map_err(|e| e.message())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_is_quoted() {
+        assert_eq!(command_for(Path::new(r"C:\a\tessera.exe")), r#""C:\a\tessera.exe""#);
+    }
+
+    #[test]
+    fn command_keeps_spaces_in_one_quoted_token() {
+        let p = Path::new(r"C:\Program Files\tessera app\tessera.exe");
+        assert_eq!(command_for(p), r#""C:\Program Files\tessera app\tessera.exe""#);
+    }
+}
