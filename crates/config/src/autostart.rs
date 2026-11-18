@@ -57,9 +57,19 @@ pub enum Startup {
 pub fn classify(value: Option<&str>, exe: Option<&Path>) -> Startup {
     match (value, exe) {
         (None, _) => Startup::Off,
-        (Some(v), Some(e)) if v.eq_ignore_ascii_case(&command_for(e)) => Startup::On,
+        (Some(v), Some(e)) if same_command(v, e) => Startup::On,
         _ => Startup::Elsewhere,
     }
+}
+
+/// The stored command launches `exe`: ignoring surrounding whitespace, optional quotes and
+/// letter case in the path.
+fn same_command(value: &str, exe: &Path) -> bool {
+    let norm = |s: &str| {
+        let s = s.trim();
+        s.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(s).trim().to_lowercase()
+    };
+    norm(value) == norm(&exe.to_string_lossy())
 }
 
 /// Current state of the `tessera` Run value relative to `exe`.
@@ -131,7 +141,12 @@ mod tests {
         assert_eq!(classify(Some(r#""C:\Apps\tessera.exe""#), Some(exe)), Startup::On);
         assert_eq!(classify(Some(r#""c:\apps\TESSERA.EXE""#), Some(exe)), Startup::On);
         assert_eq!(classify(Some(r#""C:\Other\tessera.exe""#), Some(exe)), Startup::Elsewhere);
-        assert_eq!(classify(Some(r"C:\Apps\tessera.exe"), Some(exe)), Startup::Elsewhere);
+        assert_eq!(classify(Some(r"C:\Apps\tessera.exe"), Some(exe)), Startup::On);
+        assert_eq!(classify(Some(r#"  "C:\Apps\tessera.exe"  "#), Some(exe)), Startup::On);
+        assert_eq!(classify(Some(r"C:\Apps\Tessera.EXE "), Some(exe)), Startup::On);
+        assert_eq!(classify(Some(r#""C:\Apps\tessera.exe" --x"#), Some(exe)), Startup::Elsewhere);
+        let u = Path::new("C:\\Apps\\\u{c9}t\u{e9}\\tessera.exe");
+        assert_eq!(classify(Some("\"c:\\apps\\\u{e9}t\u{c9}\\TESSERA.exe\""), Some(u)), Startup::On);
         assert_eq!(classify(Some(r#""C:\Apps\tessera.exe""#), None), Startup::Elsewhere);
         assert_eq!(classify(None, None), Startup::Off);
     }

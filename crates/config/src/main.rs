@@ -7,6 +7,7 @@
 mod autostart;
 mod general;
 mod grids;
+mod load;
 mod pages;
 mod slots;
 mod system;
@@ -42,8 +43,10 @@ struct App {
     dirty: bool,
     /// When `cfg` last changed; a save waits for [`QUIET`] after this.
     last_change: Instant,
-    /// The file had values tessera could not read (a copy was kept).
-    unreadable: bool,
+    /// Warning about the file on disk, shown above the settings.
+    warning: Option<String>,
+    /// While set, nothing is saved; the button with this label lifts the block.
+    blocked: Option<&'static str>,
     system_dark: bool,
 }
 
@@ -61,33 +64,25 @@ fn config_path() -> std::path::PathBuf {
 
 impl App {
     fn new() -> Self {
-        let p = config_path();
-        let mut unreadable = false;
-        let cfg = match std::fs::read_to_string(&p) {
-            Ok(text) => {
-                let (cfg, clean) = Config::load_checked(&text);
-                if !clean {
-                    // Keep the original before any save can replace it.
-                    unreadable = true;
-                    let _ = std::fs::copy(&p, p.with_extension("json.bad"));
-                }
-                cfg
-            }
-            Err(_) => Config::default(),
-        };
+        let l = load::load(&config_path());
         Self {
-            cfg,
+            cfg: l.cfg,
             page: Page::Appearance,
             grids: Default::default(),
             general: general::General::new(),
-            dirty: false,
-            last_change: Instant::now(),
-            unreadable,
+            dirty: l.dirty,
+            // Already quiet, so a cleanup save goes out on the first frame.
+            last_change: Instant::now().checked_sub(QUIET).unwrap_or_else(Instant::now),
+            warning: l.warning,
+            blocked: l.blocked,
             system_dark: system::system_dark(),
         }
     }
 
     fn save(&mut self) {
+        if self.blocked.is_some() {
+            return;
+        }
         let p = config_path();
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -115,11 +110,15 @@ impl eframe::App for App {
             });
         });
         egui::CentralPanel::default().show(ctx, |ui| {
-            if self.unreadable {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "config.json had values tessera could not read. A copy was saved as config.json.bad.",
-                );
+            if let Some(w) = &self.warning {
+                ui.colored_label(ui.visuals().warn_fg_color, w);
+                if let Some(label) = self.blocked {
+                    if ui.button(label).clicked() {
+                        self.blocked = None;
+                        self.dirty = true;
+                        self.last_change = Instant::now();
+                    }
+                }
                 ui.separator();
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -137,7 +136,7 @@ impl eframe::App for App {
                 }
             });
         });
-        if self.dirty {
+        if self.dirty && self.blocked.is_none() {
             let since = self.last_change.elapsed();
             let down = ctx.input(|i| i.pointer.any_down());
             if should_save(true, down, since) {
@@ -149,7 +148,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        if self.dirty {
+        if self.dirty && self.blocked.is_none() {
             self.save();
         }
     }

@@ -19,3 +19,6 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Hides the Start button or the clock, and shows 12 or 24 hour time with or without the date
 - Shows settings in plain words, grouped into sections, with a reset for appearance and taskbar
 - Starts tessera with Windows from the new General page in settings
+- Shows the clock date and time in your Windows region format
+- Keeps a copy of a settings file it cannot read as config.json.bad instead of losing it
+- Tells you when Start with Windows points to another copy of tessera
