@@ -7,10 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 
+mod file;
 mod palette;
 mod taskbar;
 mod theme;
 
+pub use file::*;
 pub use palette::*;
 pub use taskbar::*;
 pub use theme::*;
