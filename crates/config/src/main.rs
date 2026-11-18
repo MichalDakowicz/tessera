@@ -9,6 +9,7 @@ mod general;
 mod grids;
 mod load;
 mod pages;
+mod save;
 mod slots;
 mod system;
 mod widgets;
@@ -48,6 +49,12 @@ struct App {
     /// Every save goes through this; while blocked nothing is written.
     save: load::SaveState,
     system_dark: bool,
+    /// config.json as last read or written (None: missing); a save checks the file still is this.
+    disk: Option<Vec<u8>>,
+    /// Why the last save failed; cleared by the next one that works.
+    save_error: Option<String>,
+    /// Set once a save kept the taskbar's own pin edits.
+    pins_note: bool,
 }
 
 /// Quiet period after the last edit before the file is written.
@@ -79,12 +86,32 @@ impl App {
             warning: l.warning,
             save: l.save,
             system_dark: system::system_dark(),
+            disk: l.disk,
+            save_error: None,
+            pins_note: false,
         }
     }
 
     fn save(&mut self) {
-        if load::save_to(&config_path(), &self.cfg, self.save) {
-            self.dirty = false;
+        match save::save_to(&config_path(), &mut self.cfg, self.save, self.disk.as_deref()) {
+            save::Saved::Done { disk, kept_pins } => {
+                self.disk = Some(disk);
+                self.dirty = false;
+                self.save_error = None;
+                self.pins_note |= kept_pins;
+            }
+            save::Saved::Off => {}
+            save::Saved::Blocked { warning, save, disk } => {
+                self.warning = Some(warning);
+                self.save = save;
+                self.disk = disk;
+                self.save_error = None;
+            }
+            save::Saved::Failed(e) => {
+                self.save_error = Some(e);
+                // Try again after the quiet period, not on every frame.
+                self.last_change = Instant::now();
+            }
         }
     }
 
@@ -95,8 +122,15 @@ impl App {
         self.page = page;
     }
 
-    /// The user chose to discard the unreadable original (already backed up).
+    /// The user chose to discard the unreadable original (already backed up). Only when the
+    /// file is still that original; if it changed meanwhile, open it again instead.
     fn start_from_defaults(&mut self) {
+        if !save::unchanged_on_disk(&config_path(), self.disk.as_deref()) {
+            self.retry();
+            return;
+        }
+        self.cfg = Config::default();
+        self.warning = None;
         self.save = load::SaveState::Allowed;
         self.dirty = true;
         self.last_change = Instant::now();
@@ -112,7 +146,13 @@ impl eframe::App for App {
                 ui.selectable_value(&mut self.page, p, name);
             }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.weak("changes save automatically");
+                if self.save_error.is_some() {
+                    ui.label(egui::RichText::new("could not save changes").weak().color(egui::Color32::RED));
+                } else if self.save != load::SaveState::Allowed {
+                    ui.weak("saving is off");
+                } else {
+                    ui.weak("changes save automatically");
+                }
             });
         });
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -134,19 +174,30 @@ impl eframe::App for App {
                     self.start_from_defaults();
                 }
             }
+            if let Some(e) = &self.save_error {
+                let text = format!("Could not save config.json: {e}");
+                ui.label(egui::RichText::new(text).weak().color(egui::Color32::RED));
+            }
+            if self.pins_note {
+                ui.weak("Pins changed by the taskbar were kept.");
+            }
+            // While saving is off an edit could never be written, so none can be made.
+            let editable = self.save == load::SaveState::Allowed;
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let c = &mut self.cfg;
-                let changed = match self.page {
-                    Page::Grids => grids::grids(ui, &mut self.grids, &mut c.grids),
-                    Page::Appearance => pages::appearance(ui, &mut c.theme, self.system_dark),
-                    Page::Taskbar => pages::taskbar(ui, &mut c.taskbar),
-                    Page::Search => pages::search(ui, &mut c.search),
-                    Page::General => self.general.ui(ui, c),
-                };
-                if changed {
-                    self.dirty = true;
-                    self.last_change = Instant::now();
-                }
+                ui.add_enabled_ui(editable, |ui| {
+                    let c = &mut self.cfg;
+                    let changed = match self.page {
+                        Page::Grids => grids::grids(ui, &mut self.grids, &mut c.grids),
+                        Page::Appearance => pages::appearance(ui, &mut c.theme, self.system_dark),
+                        Page::Taskbar => pages::taskbar(ui, &mut c.taskbar),
+                        Page::Search => pages::search(ui, &mut c.search),
+                        Page::General => self.general.ui(ui, c),
+                    };
+                    if changed {
+                        self.dirty = true;
+                        self.last_change = Instant::now();
+                    }
+                });
             });
         });
         if self.dirty && self.save == load::SaveState::Allowed {

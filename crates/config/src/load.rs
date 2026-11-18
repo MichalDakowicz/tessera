@@ -31,57 +31,60 @@ pub struct Opened {
     pub save: SaveState,
     /// The cleaned config should be written once so the next launch is clean.
     pub dirty: bool,
+    /// The file's bytes as read (None: it did not exist). Saves compare against this.
+    pub disk: Option<Vec<u8>>,
 }
 
 impl Opened {
-    fn plain(cfg: Config) -> Self {
-        Self { cfg, warning: None, save: SaveState::Allowed, dirty: false }
+    fn plain(cfg: Config, disk: Option<Vec<u8>>) -> Self {
+        Self { cfg, warning: None, save: SaveState::Allowed, dirty: false, disk }
     }
 }
 
-fn file_name(p: &Path) -> String {
+pub(crate) fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Back up an unreadable file and say saving is off. With the copy made the user may also
+/// start from defaults; without bytes (locked) or a copy, only retrying can help.
+pub(crate) fn blocked_unreadable(p: &Path, bytes: Option<&[u8]>) -> (String, SaveState) {
+    let mut warning = "config.json could not be read. Saving is off so it is not overwritten.".to_string();
+    match bytes.and_then(|b| backup(p, b).ok()) {
+        Some(b) => {
+            warning.push_str(&format!(" The original was saved as {}.", file_name(&b)));
+            (warning, SaveState::Blocked(Unblock::StartFromDefaults))
+        }
+        None => (warning, SaveState::Blocked(Unblock::TryAgain)),
+    }
 }
 
 pub fn open(p: &Path) -> Opened {
     match load_file(p) {
-        Loaded::Missing => Opened::plain(Config::default()),
-        Loaded::Parsed { cfg, clean: true, utf16: false, .. } => Opened::plain(cfg),
+        Loaded::Missing => Opened::plain(Config::default(), None),
+        Loaded::Parsed { cfg, clean: true, utf16: false, bytes } => Opened::plain(cfg, Some(bytes)),
         Loaded::Parsed { cfg, clean, bytes, .. } => match backup(p, &bytes) {
             Ok(b) => {
                 let what = if clean {
                     "config.json was saved in another text format and has been converted."
                 } else {
-                    "Some values in config.json could not be read and were reset."
+                    "Some values in config.json could not be read, were out of range or not recognised, and were reset."
                 };
                 let warning = format!("{what} The original was saved as {}.", file_name(&b));
-                Opened { cfg, warning: Some(warning), save: SaveState::Allowed, dirty: true }
+                Opened { cfg, warning: Some(warning), save: SaveState::Allowed, dirty: true, disk: Some(bytes) }
             }
             Err(_) => Opened {
                 cfg,
                 warning: Some("config.json could not be backed up, so saving is off to keep it safe.".into()),
                 save: SaveState::Blocked(Unblock::TryAgain),
                 dirty: false,
+                disk: Some(bytes),
             },
         },
         Loaded::Unreadable { bytes, .. } => {
-            let mut warning = "config.json could not be read. Saving is off so it is not overwritten.".to_string();
-            let saved = bytes.and_then(|b| backup(p, &b).ok());
-            let save = match &saved {
-                Some(b) => {
-                    warning.push_str(&format!(" The original was saved as {}.", file_name(b)));
-                    SaveState::Blocked(Unblock::StartFromDefaults)
-                }
-                None => SaveState::Blocked(Unblock::TryAgain),
-            };
-            Opened { cfg: Config::default(), warning: Some(warning), save, dirty: false }
+            let (warning, save) = blocked_unreadable(p, bytes.as_deref());
+            Opened { cfg: Config::default(), warning: Some(warning), save, dirty: false, disk: bytes }
         }
     }
-}
-
-/// Write `cfg` to `path` unless saving is blocked. True when the file was written.
-pub fn save_to(path: &Path, cfg: &Config, state: SaveState) -> bool {
-    state == SaveState::Allowed && tessera_core::write_atomic(path, cfg).is_ok()
 }
 
 #[cfg(test)]
@@ -113,7 +116,6 @@ mod tests {
         assert!(!o.dirty);
         assert!(o.warning.unwrap().contains("config.json.bad"));
         assert_eq!(std::fs::read(d.join("config.json.bad")).unwrap(), b"{\"a\":1,}");
-        assert!(!save_to(&p, &o.cfg, o.save));
         assert_eq!(std::fs::read(&p).unwrap(), b"{\"a\":1,}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -137,7 +139,7 @@ mod tests {
         let o = open(&p);
         assert!(o.dirty && o.save == SaveState::Allowed);
         let w = o.warning.unwrap();
-        assert!(w.starts_with("Some values in config.json could not be read and were reset."));
+        assert!(w.starts_with("Some values in config.json could not be read"));
         assert!(w.ends_with("config.json.bad."));
         // A different later copy goes to the next free name.
         std::fs::write(&p, r#"{"taskbar":{"position":"nowhere"}}"#).unwrap();
@@ -174,20 +176,6 @@ mod tests {
         assert_eq!(o.save, SaveState::Blocked(Unblock::TryAgain));
         assert!(!o.dirty);
         assert!(o.warning.unwrap().contains("could not be backed up"));
-        assert!(!save_to(&p, &o.cfg, o.save));
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn save_writes_only_when_allowed() {
-        let d = dir("save");
-        let p = d.join("config.json");
-        let cfg = Config::default();
-        assert!(!save_to(&p, &cfg, SaveState::Blocked(Unblock::TryAgain)));
-        assert!(!save_to(&p, &cfg, SaveState::Blocked(Unblock::StartFromDefaults)));
-        assert!(!p.exists());
-        assert!(save_to(&p, &cfg, SaveState::Allowed));
-        assert!(p.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
