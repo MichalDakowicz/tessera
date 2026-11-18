@@ -1,4 +1,4 @@
-//! Config loading and small helpers shared by the shell: paths, strings, colours, icons.
+//! Config loading and small helpers shared by the shell: paths, strings, icons.
 
 use super::*;
 
@@ -7,22 +7,11 @@ pub(crate) fn config_dir() -> PathBuf {
 }
 
 pub(crate) fn load_config() -> Config {
-    std::fs::read_to_string(config_dir().join("config.json"))
-        .ok()
-        .and_then(|s| Config::from_json(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(config_dir().join("config.json")).ok().map(|s| Config::load_lenient(&s)).unwrap_or_default()
 }
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-pub(crate) fn colorref(hex: &str, fallback: u32) -> COLORREF {
-    let h = hex.trim_start_matches('#');
-    match u32::from_str_radix(h, 16) {
-        Ok(v) if h.len() == 6 => COLORREF(((v & 0xFF) << 16) | (v & 0xFF00) | (v >> 16)),
-        _ => COLORREF(fallback),
-    }
 }
 
 /// Resolve a bare name like `notepad.exe` through PATH so its icon can load.

@@ -8,6 +8,18 @@ pub(crate) fn popup_row(s: &State) -> i32 {
     sc(s, 36)
 }
 
+/// Popup rows keep a fixed icon size whatever the bar icon size is.
+fn popup_icon_px(s: &State) -> i32 {
+    sc(s, 24)
+}
+
+/// Repaint the open popup, if any (after a colour change).
+pub(crate) unsafe fn repaint() {
+    if let Ok(h) = FindWindowW(POPUP_CLASS, None) {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
 /// Rows in the open popup: a group's items, or the listed windows.
 pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
     if s.popup_wins.is_empty() {
@@ -64,16 +76,14 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     STATE.with(|s| {
         let s = s.borrow();
         let Some((pin, hover)) = s.popup else { return };
-        let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
-        let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
-        let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-        let hov = if dark { COLORREF(0x00404040) } else { COLORREF(0x00D0D0D0) };
+        let p = s.pal;
+        let (bg, fg, hov) = (rgb(p.menu_bg), rgb(p.menu_text), rgb(p.menu_hover));
         fill(hdc, &c, bg);
         let old = SelectObject(hdc, s.font.into());
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, fg);
         let row = popup_row(&s);
-        let px = icon_px(&s);
+        let px = popup_icon_px(&s);
         let pad = sc(&s, 4);
         let text_x = sc(&s, 10) + px + sc(&s, 10);
         if popup_len(&s, pin) == 0 {
@@ -103,7 +113,8 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 if hover == Some(i) {
                     fill(hdc, &r, hov);
                 }
-                match &w.img {
+                // The bar's image may be a different size; only use it when it fits the row.
+                match w.img.as_ref().filter(|i| i.px == px) {
                     Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - img.px) / 2),
                     None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
                 }

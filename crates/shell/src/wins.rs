@@ -107,21 +107,41 @@ pub(crate) unsafe extern "system" fn enum_cb(h: HWND, lparam: LPARAM) -> BOOL {
     TRUE
 }
 
+/// The window's shell image at `px`, from its AppUserModelID, else its exe.
+/// The UWP frame host's own exe icon would be wrong, so those keep the window icon.
+pub(crate) unsafe fn win_img(path: &str, exe: &str, aumid: Option<&str>, px: i32) -> Option<logo::Img> {
+    aumid.and_then(|a| shellimg::from_aumid(a, px)).or_else(|| {
+        if path.is_empty() || exe == "applicationframehost.exe" {
+            None
+        } else {
+            shellimg::from_path(Path::new(path), px)
+        }
+    })
+}
+
 pub(crate) unsafe fn make_win(h: HWND) -> Win {
     let path = window_exe_path(h);
     let exe = file_name_lower(Path::new(&path));
     let px = STATE.with(|s| icon_px(&s.borrow()));
     // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
-    // The UWP frame host's own exe icon would be wrong, so those keep the window icon.
     let aumid = shellimg::window_aumid(h).or_else(|| shellimg::process_aumid(h));
-    let img = aumid.as_deref().and_then(|a| shellimg::from_aumid(a, px)).or_else(|| {
-        if path.is_empty() || exe == "applicationframehost.exe" {
-            None
-        } else {
-            shellimg::from_path(Path::new(&path), px)
-        }
-    });
+    let img = win_img(&path, &exe, aumid.as_deref(), px);
     Win { hwnd: h, title: window_title(h), exe, icon: window_icon(h), img, aumid, path }
+}
+
+/// Re-render the images of the open windows at `px`; the old bitmaps are freed
+/// when replaced. The state is not borrowed while the shell is asked for images.
+pub(crate) unsafe fn reimage_wins(px: i32) {
+    let todo: Vec<(HWND, String, String, Option<String>)> = STATE
+        .with(|s| s.borrow().wins.iter().map(|w| (w.hwnd, w.path.clone(), w.exe.clone(), w.aumid.clone())).collect());
+    for (h, path, exe, aumid) in todo {
+        let img = win_img(&path, &exe, aumid.as_deref(), px);
+        STATE.with(|s| {
+            if let Some(w) = s.borrow_mut().wins.iter_mut().find(|w| w.hwnd == h) {
+                w.img = img;
+            }
+        });
+    }
 }
 
 /// Re-sync the window list, keeping existing buttons in place.

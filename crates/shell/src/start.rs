@@ -64,6 +64,24 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
+/// The palette changed: give the edit control a brush in the new colour and repaint.
+pub unsafe fn retheme() {
+    let bg = STATE.with(|s| rgb(s.borrow().pal.menu_bg));
+    let edit = START.with(|st| {
+        st.borrow_mut().as_mut().map(|st| {
+            let old = std::mem::replace(&mut st.brush, CreateSolidBrush(bg));
+            let _ = DeleteObject(old.into());
+            st.edit
+        })
+    });
+    if let Some(edit) = edit {
+        let _ = InvalidateRect(Some(edit), None, true);
+        if let Ok(win) = GetParent(edit) {
+            let _ = InvalidateRect(Some(win), None, false);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- indexing
 
 fn entry(path: &Path, is_app: bool) -> Option<Entry> {
@@ -263,7 +281,7 @@ pub unsafe fn show(bar: HWND, button: RECT) {
     if is_open() {
         return;
     }
-    let (w, h, edge, sort, paths, font, dark) = STATE.with(|s| {
+    let (w, h, edge, sort, paths, font, bg) = STATE.with(|s| {
         let s = s.borrow();
         (
             sc(&s, 560),
@@ -272,7 +290,7 @@ pub unsafe fn show(bar: HWND, button: RECT) {
             s.cfg.search.sort,
             if s.cfg.search.enabled { s.cfg.search.index_paths.clone() } else { vec![] },
             s.font,
-            !matches!(s.cfg.theme.mode, ThemeMode::Light),
+            rgb(s.pal.menu_bg),
         )
     });
     let sw = GetSystemMetrics(SM_CXSCREEN);
@@ -325,7 +343,6 @@ pub unsafe fn show(bar: HWND, button: RECT) {
     SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
     let _ = SetWindowSubclass(edit, Some(edit_proc), 1, win.0 as usize);
 
-    let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
     let scanning = !paths.is_empty();
     START.with(|st| {
         *st.borrow_mut() = Some(Start {
@@ -391,12 +408,9 @@ unsafe fn paint(hwnd: HWND) {
         START.with(|st| {
             let mut st = st.borrow_mut();
             let Some(st) = st.as_mut() else { return };
-            let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
-            let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
-            let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-            let dim = if dark { COLORREF(0x00A0A0A0) } else { COLORREF(0x00606060) };
-            let sel_bg = if dark { COLORREF(0x00383838) } else { COLORREF(0x00DCDCDC) };
-            let accent = colorref(&s.cfg.theme.accent, 0x00D3D322);
+            let p = s.pal;
+            let (bg, fg, dim, sel_bg, accent) =
+                (rgb(p.menu_bg), rgb(p.menu_text), rgb(p.menu_text_dim), rgb(p.menu_sel), rgb(p.accent));
             fill(mem, &c, bg);
             let old = SelectObject(mem, s.font.into());
             SetBkMode(mem, TRANSPARENT);
@@ -569,10 +583,10 @@ unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_CTLCOLOREDIT => {
-            let dark = STATE.with(|s| !matches!(s.borrow().cfg.theme.mode, ThemeMode::Light));
+            let p = STATE.with(|s| s.borrow().pal);
             let hdc = HDC(wparam.0 as *mut c_void);
-            SetTextColor(hdc, if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0) });
-            SetBkColor(hdc, if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) });
+            SetTextColor(hdc, rgb(p.menu_text));
+            SetBkColor(hdc, rgb(p.menu_bg));
             LRESULT(START.with(|st| st.borrow().as_ref().map_or(0, |s| s.brush.0 as isize)))
         }
         WM_START_KEY => {

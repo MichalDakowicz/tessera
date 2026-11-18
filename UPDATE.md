@@ -12,3 +12,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Sorts search results by relevance, name, date modified or size
 - Adds a settings app for theme, taskbar position and size, grids and search folders
 - Reloads the taskbar as soon as you change a setting
+- Follows the Windows light or dark mode and accent colour when the theme is set to System
+- Lets you pick your own accent, bar colour and text colour
+- Scales icons, buttons and the bar together with the icon size setting
+- Sets the corner roundness of buttons and the spacing between them
+- Hides the Start button or the clock, and shows 12 or 24 hour time with or without the date

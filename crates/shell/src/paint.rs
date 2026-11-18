@@ -31,6 +31,11 @@ pub(crate) unsafe fn round_fill(hdc: HDC, r: &RECT, c: COLORREF, radius: i32) {
     logo::fill_round(hdc, r, c.0, None, radius);
 }
 
+/// Corner radius limited to half the shorter side of `r`, so large radii stay a valid shape.
+fn face_radius(radius: i32, r: &RECT) -> i32 {
+    radius.min((r.right - r.left).min(r.bottom - r.top) / 2).max(0)
+}
+
 pub(crate) unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
@@ -43,16 +48,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
 
     STATE.with(|s| {
         let s = s.borrow();
-        let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
-        let bg = if dark { COLORREF(0x001C1C1C) } else { COLORREF(0x00F0F0F0) };
-        let edge_line = if dark { COLORREF(0x002D2D2D) } else { COLORREF(0x00D5D5D5) };
-        let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-        let hover_bg = if dark { COLORREF(0x00242424) } else { COLORREF(0x00E3E3E3) };
-        let active_bg = if dark { COLORREF(0x00282828) } else { COLORREF(0x00FFFFFF) };
-        let face_edge = if dark { COLORREF(0x00363636) } else { COLORREF(0x00D0D0D0) };
-        let dim = if dark { COLORREF(0x008E8E8E) } else { COLORREF(0x00707070) };
-        let lit = if dark { COLORREF(0x00D0D0D0) } else { COLORREF(0x00303030) };
-
+        let p = s.pal;
+        let (bg, fg) = (rgb(p.bar_bg), rgb(p.text));
         fill(mem, &client, bg);
         let old_font = SelectObject(mem, s.font.into());
         SetBkMode(mem, TRANSPARENT);
@@ -65,11 +62,11 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             Edge::Left => RECT { left: client.right - 1, ..client },
             Edge::Right => RECT { right: 1, ..client },
         };
-        fill(mem, &line, edge_line);
+        fill(mem, &line, rgb(p.bar_edge));
 
         let px = icon_px(&s);
         let horiz = is_horizontal(edge);
-        let radius = sc(&s, (s.cfg.theme.corner_radius as i32).min(8));
+        let radius = sc(&s, s.cfg.theme.corner_radius as i32);
         let inset = sc(&s, 4);
         let pill = sc(&s, 3);
         let grp = groups(&s);
@@ -106,8 +103,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                     top: face.top + fh * 14 / 100,
                     bottom: face.bottom - fh * 14 / 100,
                 };
-                let (back_fill, back_edge) = if dark { (0x00242424, 0x00363636) } else { (0x00E6E6E6, 0x00C8C8C8) };
-                logo::fill_round(mem, &back, back_fill, Some(back_edge), radius);
+                logo::fill_round(
+                    mem,
+                    &back,
+                    rgb(p.back_card).0,
+                    Some(rgb(p.back_card_edge).0),
+                    face_radius(radius, &back),
+                );
                 // A 1 px gap in the bar colour splits the two cards.
                 let gap = RECT {
                     left: front.right,
@@ -121,9 +123,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             }
             // Faces carry a faint lighter border, like the default taskbar.
             if is_active {
-                logo::fill_round(mem, &front, active_bg.0, Some(face_edge.0), radius);
+                logo::fill_round(mem, &front, rgb(p.active).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
             } else if hovered {
-                logo::fill_round(mem, &front, hover_bg.0, Some(face_edge.0), radius);
+                logo::fill_round(mem, &front, rgb(p.hover).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
             }
             // Running indicator: short dim pill, long accent pill when active.
             let rr = r;
@@ -148,7 +150,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                         bottom: cy + len / 2,
                     }
                 };
-                round_fill(mem, &ir, if active { lit } else { dim }, pill / 2);
+                round_fill(mem, &ir, rgb(if active { p.indicator_active } else { p.indicator }), pill / 2);
             };
             match b.kind {
                 Kind::Start => {
@@ -187,9 +189,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 }
                 Kind::Clock => {
                     let t = GetLocalTime();
-                    let s1 = format!("{:02}:{:02}\n{:02}.{:02}.{}", t.wHour, t.wMinute, t.wDay, t.wMonth, t.wYear);
-                    let mut tr = RECT { right: r.right - sc(&s, 10), ..r };
-                    text(mem, &s1, &mut tr, DT_RIGHT | DT_VCENTER);
+                    clock::draw(mem, &r, &t, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }));
                 }
             }
         }

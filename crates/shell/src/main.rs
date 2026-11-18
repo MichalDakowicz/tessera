@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Anchor, Config, Edge, Grid, Placement, Slot, ThemeMode};
+use tessera_core::{Anchor, Config, Edge, Grid, Palette, Placement, Slot};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod bar;
 mod cfg;
+mod clock;
 mod input;
 mod layout;
 mod logo;
@@ -38,6 +39,7 @@ mod pins;
 mod popup;
 mod shellimg;
 mod start;
+mod theme;
 mod winpins;
 mod wins;
 
@@ -49,6 +51,7 @@ use menu::*;
 use paint::*;
 use pins::*;
 use popup::*;
+use theme::*;
 use wins::*;
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -93,6 +96,8 @@ struct Pin {
 
 struct State {
     cfg: Config,
+    /// Colours resolved from `cfg.theme`, the Windows theme and accent.
+    pal: Palette,
     pins: Vec<Pin>,
     /// Tiles of the Start menu grids, with groups flattened.
     start_tiles: Vec<Pin>,
@@ -109,9 +114,11 @@ struct State {
     font: HFONT,
     /// The Windows logo, rendered from the system SVG at the drawn size.
     start_logo: Option<logo::Logo>,
+    /// Icon size in px that `start_logo` and the window images were made at.
+    img_px: i32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Start,
     Pin(usize),
@@ -127,6 +134,7 @@ struct Btn {
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
         cfg: Config::default(),
+        pal: tessera_core::palette(&Config::default().theme, true, None),
         pins: vec![],
         start_tiles: vec![],
         wins: vec![],
@@ -138,6 +146,7 @@ thread_local! {
         dpi: 96,
         font: HFONT::default(),
         start_logo: None,
+        img_px: 0,
     });
 }
 
@@ -199,12 +208,10 @@ fn main() -> Result<()> {
             w!("Segoe UI"),
         );
         logo::startup();
-        let start_logo = logo::render(22 * dpi as i32 / 96);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);
             s.font = font;
-            s.start_logo = start_logo;
             s.active = GetForegroundWindow();
         });
         apply_config(hwnd, load_config());
