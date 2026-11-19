@@ -173,6 +173,13 @@ pub(crate) unsafe fn unextend(hwnd: HWND) {
     }
 }
 
+/// Extend the frame again after `unextend`, once the alpha DIBs can be made again.
+pub(crate) unsafe fn reextend(hwnd: HWND) {
+    if !hwnd.0.is_null() {
+        extend(hwnd, -1);
+    }
+}
+
 /// Everything `apply` needs from STATE, copied out so no borrow is held across DWM calls.
 struct Inputs {
     cfg_backdrop: Backdrop,

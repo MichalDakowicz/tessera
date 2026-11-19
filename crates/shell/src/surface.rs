@@ -7,6 +7,7 @@
 
 use super::alpha::finish_pair;
 use super::*;
+use std::cell::Cell;
 use windows::Win32::Graphics::Gdi::GdiFlush;
 
 /// What the alpha pass needs to know. Colours are 0xRRGGBB.
@@ -39,6 +40,15 @@ struct Surf {
 
 thread_local! {
     static SURFS: RefCell<[Option<Surf>; 3]> = const { RefCell::new([None, None, None]) };
+    /// Slots whose frame was un-extended after a DIB failure and must be extended again on the
+    /// next successful alpha frame.
+    static UNEXTENDED: Cell<[bool; 3]> = const { Cell::new([false; 3]) };
+}
+
+fn set_unextended(slot: Slot, v: bool) {
+    let mut a = UNEXTENDED.get();
+    a[slot as usize] = v;
+    UNEXTENDED.set(a);
 }
 
 /// Free the cached DIBs of `slot` (window closed, or the path went back to opaque).
@@ -118,7 +128,7 @@ impl Frame {
         }
     }
 
-    /// True on the alpha path: text is then drawn without ClearType.
+    /// True on the alpha path: text is then drawn with `State::font_aa`.
     pub(crate) fn alpha(&self) -> bool {
         self.spec.is_some()
     }
@@ -143,18 +153,27 @@ impl Frame {
 
 /// Start a frame of `w` by `h` for the window DC `hdc`. `spec` None is the opaque path, with no
 /// cached DIB kept; Some is the alpha path, falling back to opaque if the DIBs cannot be made
-/// (the extended frame is then undone so the opaque bitmap does not go out with alpha 0).
+/// (the extended frame is then undone so the opaque bitmap does not go out with alpha 0, and
+/// extended again by the next frame whose DIBs can be made). An empty size changes nothing.
 pub(crate) unsafe fn begin(slot: Slot, hdc: HDC, w: i32, h: i32, spec: Option<Spec>) -> Frame {
     let mem = CreateCompatibleDC(Some(hdc));
+    let sized = w > 0 && h > 0;
     let dib = match spec {
-        Some(_) if w > 0 && h > 0 => surf(slot, w, h),
+        Some(_) if sized => surf(slot, w, h),
         _ => None,
     };
     let (bmps, owned, bits, spec) = match dib {
-        Some((b, bits)) => (b, None, bits, spec),
+        Some((b, bits)) => {
+            if UNEXTENDED.get()[slot as usize] {
+                set_unextended(slot, false);
+                material::reextend(WindowFromDC(hdc));
+            }
+            (b, None, bits, spec)
+        }
         None => {
             release(slot);
-            if spec.is_some() {
+            if spec.is_some() && sized {
+                set_unextended(slot, true);
                 material::unextend(WindowFromDC(hdc));
             }
             let b = CreateCompatibleBitmap(hdc, w, h);
