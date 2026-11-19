@@ -15,14 +15,16 @@ fn popup_icon_px(s: &State) -> i32 {
 
 /// Repaint the open popup, if any (after a colour change).
 pub(crate) unsafe fn repaint() {
-    if let Ok(h) = FindWindowW(POPUP_CLASS, None) {
+    let h = STATE.with(|s| s.borrow().popup_hwnd);
+    if !h.0.is_null() {
         let _ = InvalidateRect(Some(h), None, false);
     }
 }
 
 /// Close the open popup, if any. `DestroyWindow` pumps messages, so call it with no STATE borrow held.
 pub(crate) unsafe fn close() {
-    if let Ok(h) = FindWindowW(POPUP_CLASS, None) {
+    let h = STATE.with(|s| s.borrow().popup_hwnd);
+    if !h.0.is_null() {
         let _ = DestroyWindow(h);
     }
 }
@@ -41,7 +43,7 @@ pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
 pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
-    let (w, h, edge, px, todo) = STATE.with(|s| {
+    let (w, h, edge, px, todo, border) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
         // Scale the bar's window images to the row icon size once, not on every paint.
@@ -64,7 +66,9 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
         };
         let n = popup_len(&s, pin).max(1) as i32;
         let width = if s.popup_wins.is_empty() { 240 } else { 300 };
-        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position, px, todo)
+        // Under glass the border is drawn into the frame instead (see `material::spec`).
+        let border = if material::alpha_on(&s, false) { WINDOW_STYLE(0) } else { WS_BORDER };
+        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position, px, todo, border)
     });
     if !todo.is_empty() {
         // Shell calls run with no borrow held; the images live until the popup closes.
@@ -108,7 +112,7 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         POPUP_CLASS,
         w!(""),
-        WS_POPUP | WS_VISIBLE | WS_BORDER,
+        WS_POPUP | WS_VISIBLE | border,
         x,
         y,
         w,
@@ -133,13 +137,17 @@ fn clear_popup_state(hwnd: HWND) {
     let imgs = STATE.with(|s| {
         let mut s = s.borrow_mut();
         if s.popup_hwnd != hwnd && !hwnd.0.is_null() {
-            return vec![];
+            return None;
         }
         s.popup = None;
         s.popup_hwnd = HWND::default();
         s.popup_wins.clear();
-        std::mem::take(&mut s.popup_imgs)
+        Some(std::mem::take(&mut s.popup_imgs))
     });
+    // Only the current popup owns the cached frame; a stale one must leave the new one's alone.
+    if imgs.is_some() {
+        surface::release(surface::Slot::Popup);
+    }
     drop(imgs);
 }
 
@@ -151,63 +159,79 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let frame = surface::begin(surface::Slot::Popup, hdc, c.right, c.bottom, spec);
     let hdc_win = hdc;
     let hdc = frame.mem;
-    STATE.with(|s| {
-        let s = s.borrow();
-        let Some((pin, hover)) = s.popup else { return };
-        let p = s.pal;
-        let (bg, fg, hov) = (rgb(p.menu_bg), rgb(p.menu_text), rgb(p.menu_hover));
-        fill(hdc, &c, bg);
-        let old = SelectObject(hdc, s.font.into());
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, fg);
-        let row = popup_row(&s);
-        let px = popup_icon_px(&s);
-        let pad = sc(&s, 4);
-        let text_x = sc(&s, 10) + px + sc(&s, 10);
-        if popup_len(&s, pin) == 0 {
-            let mut r = c;
-            text(hdc, "Empty group. Add items in tessera settings.", &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-        let row_rect = |i: usize| RECT {
-            left: pad,
-            top: pad + i as i32 * row,
-            right: c.right - pad,
-            bottom: pad + (i as i32 + 1) * row,
-        };
-        if s.popup_wins.is_empty() {
-            let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
-            for (i, it) in items.iter().enumerate() {
-                let r = row_rect(i);
-                if hover == Some(i) {
-                    fill(hdc, &r, hov);
-                }
-                match s.popup_imgs.get(i).and_then(|x| x.as_ref()) {
-                    Some(img) if it.icon.is_invalid() => {
-                        logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2)
+    // Nothing to draw (the popup state is already gone): leave the window as it is.
+    if STATE.with(|s| s.borrow().popup.is_none()) {
+        surface::cancel(frame);
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
+    for pass in 0..frame.passes() {
+        frame.select(pass);
+        STATE.with(|s| {
+            let s = s.borrow();
+            let Some((pin, hover)) = s.popup else { return };
+            let p = s.pal;
+            let (bg, fg, hov) = (frame.bg(pass, rgb(p.menu_bg)), rgb(p.menu_text), rgb(p.menu_hover));
+            fill(hdc, &c, bg);
+            let old = SelectObject(hdc, if frame.alpha() { s.font_aa } else { s.font }.into());
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, fg);
+            let row = popup_row(&s);
+            let px = popup_icon_px(&s);
+            let pad = sc(&s, 4);
+            let text_x = sc(&s, 10) + px + sc(&s, 10);
+            if popup_len(&s, pin) == 0 {
+                let mut r = c;
+                text(
+                    hdc,
+                    "Empty group. Add items in tessera settings.",
+                    &mut r,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
+            let row_rect = |i: usize| RECT {
+                left: pad,
+                top: pad + i as i32 * row,
+                right: c.right - pad,
+                bottom: pad + (i as i32 + 1) * row,
+            };
+            if s.popup_wins.is_empty() {
+                let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
+                for (i, it) in items.iter().enumerate() {
+                    let r = row_rect(i);
+                    if hover == Some(i) {
+                        fill(hdc, &r, hov);
                     }
-                    _ => draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10))),
+                    match s.popup_imgs.get(i).and_then(|x| x.as_ref()) {
+                        Some(img) if it.icon.is_invalid() => {
+                            logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2)
+                        }
+                        _ => draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10))),
+                    }
+                    let mut tr =
+                        RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                    text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
-                let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
-                text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            } else {
+                for (i, h) in s.popup_wins.iter().enumerate() {
+                    let Some(w) = s.wins.iter().find(|w| w.hwnd == *h) else { continue };
+                    let r = row_rect(i);
+                    if hover == Some(i) {
+                        fill(hdc, &r, hov);
+                    }
+                    // The bar's image may be a different size; use the copy scaled when the popup opened.
+                    match s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(w.img.as_ref()) {
+                        Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2),
+                        None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
+                    }
+                    let mut tr =
+                        RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                    text(hdc, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
             }
-        } else {
-            for (i, h) in s.popup_wins.iter().enumerate() {
-                let Some(w) = s.wins.iter().find(|w| w.hwnd == *h) else { continue };
-                let r = row_rect(i);
-                if hover == Some(i) {
-                    fill(hdc, &r, hov);
-                }
-                // The bar's image may be a different size; use the copy scaled when the popup opened.
-                match s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(w.img.as_ref()) {
-                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2),
-                    None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
-                }
-                let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
-                text(hdc, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            }
-        }
-        SelectObject(hdc, old);
-    });
+            SelectObject(hdc, old);
+        });
+    }
     surface::end(frame, hdc_win);
     let _ = EndPaint(hwnd, &ps);
 }
@@ -267,7 +291,6 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
-            surface::release(surface::Slot::Popup);
             clear_popup_state(hwnd);
             LRESULT(0)
         }

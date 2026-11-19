@@ -31,6 +31,7 @@ struct Entry {
 }
 
 struct Start {
+    win: HWND,
     edit: HWND,
     index: Vec<Entry>,
     results: Vec<usize>,
@@ -66,7 +67,8 @@ pub fn is_open() -> bool {
 
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
 pub unsafe fn apply_material() {
-    if let Ok(h) = FindWindowW(START_CLASS, None) {
+    let h = START.with(|st| st.borrow().as_ref().map(|st| st.win));
+    if let Some(h) = h {
         material::apply(h, false);
     }
 }
@@ -288,7 +290,7 @@ pub unsafe fn show(bar: HWND, button: RECT) {
     if is_open() {
         return;
     }
-    let (w, h, edge, sort, paths, font, bg) = STATE.with(|s| {
+    let (w, h, edge, sort, paths, font, bg, border) = STATE.with(|s| {
         let s = s.borrow();
         (
             sc(&s, 560),
@@ -298,6 +300,8 @@ pub unsafe fn show(bar: HWND, button: RECT) {
             if s.cfg.search.enabled { s.cfg.search.index_paths.clone() } else { vec![] },
             s.font,
             rgb(s.pal.menu_bg),
+            // Under glass the border is drawn into the frame instead (see `material::spec`).
+            if material::alpha_on(&s, false) { WINDOW_STYLE(0) } else { WS_BORDER },
         )
     });
     let sw = GetSystemMetrics(SM_CXSCREEN);
@@ -314,7 +318,7 @@ pub unsafe fn show(bar: HWND, button: RECT) {
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         START_CLASS,
         w!(""),
-        WS_POPUP | WS_BORDER,
+        WS_POPUP | WS_CLIPCHILDREN | border,
         x,
         y,
         w,
@@ -349,10 +353,12 @@ pub unsafe fn show(bar: HWND, button: RECT) {
     let cue = wide("Search apps, files and folders");
     SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
     let _ = SetWindowSubclass(edit, Some(edit_proc), 1, win.0 as usize);
+    start_edit::init();
 
     let scanning = !paths.is_empty();
     START.with(|st| {
         *st.borrow_mut() = Some(Start {
+            win,
             edit,
             index: scan_apps(),
             results: vec![],
@@ -390,6 +396,10 @@ unsafe extern "system" fn edit_proc(
 ) -> LRESULT {
     let parent = HWND(parent as *mut c_void);
     match msg {
+        WM_PAINT if start_edit::wanted() => {
+            start_edit::paint(hwnd);
+            return LRESULT(0);
+        }
         WM_KEYDOWN if matches!(wparam.0 as u16, 0x26 | 0x28 | 0x0D | 0x1B) => {
             SendMessageW(parent, WM_START_KEY, Some(wparam), Some(LPARAM(0)));
             return LRESULT(0);
@@ -410,105 +420,120 @@ unsafe fn paint(hwnd: HWND) {
     let spec = STATE.with(|s| material::spec(&s.borrow(), false));
     let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
     let mem = frame.mem;
+    // Nothing to draw (the menu is already closed): leave the window as it is.
+    if !is_open() {
+        surface::cancel(frame);
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
 
-    STATE.with(|s| {
-        let s = s.borrow();
-        START.with(|st| {
-            let mut st = st.borrow_mut();
-            let Some(st) = st.as_mut() else { return };
-            let p = s.pal;
-            let (bg, fg, dim, sel_bg, accent) =
-                (rgb(p.menu_bg), rgb(p.menu_text), rgb(p.menu_text_dim), rgb(p.menu_sel), rgb(p.accent));
-            fill(mem, &c, bg);
-            let old = SelectObject(mem, s.font.into());
-            SetBkMode(mem, TRANSPARENT);
-            let m = metrics(&s);
-            let searching = is_searching(st.edit);
-            let px = sc(&s, 28);
-
-            if searching {
-                let shown = st.results.len().min(max_rows(&c, &m));
-                if shown == 0 {
-                    let mut r = RECT { left: 0, top: m.top, right: c.right, bottom: m.top + m.row * 2 };
-                    SetTextColor(mem, dim);
-                    let msg = if st.scanning { "Searching…" } else { "No results" };
-                    text(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                }
-                for i in 0..shown {
-                    let (name, path, is_app) = {
-                        let e = &st.index[st.results[i]];
-                        (e.name.clone(), e.path.clone(), e.is_app)
-                    };
-                    let r = row_rect(i, &c, &m);
-                    if st.sel == i || st.hover == Some(i) {
-                        fill(mem, &r, sel_bg);
-                        if st.sel == i {
-                            let bar = RECT {
-                                left: r.left,
-                                top: r.top + sc(&s, 8),
-                                right: r.left + sc(&s, 3),
-                                bottom: r.bottom - sc(&s, 8),
-                            };
-                            fill(mem, &bar, accent);
-                        }
-                    }
-                    let icon = icon_for(st, &path);
-                    draw_icon(mem, icon, &r, px, Some(sc(&s, 14)));
-                    let tx = r.left + sc(&s, 14) + px + sc(&s, 12);
-                    let mut nr = RECT {
-                        left: tx,
-                        top: r.top + sc(&s, 6),
-                        right: r.right - sc(&s, 12),
-                        bottom: r.top + m.row / 2 + sc(&s, 2),
-                    };
-                    SetTextColor(mem, fg);
-                    text(mem, &name, &mut nr, DT_SINGLELINE | DT_END_ELLIPSIS);
-                    let mut pr = RECT {
-                        left: tx,
-                        top: r.top + m.row / 2,
-                        right: r.right - sc(&s, 12),
-                        bottom: r.bottom - sc(&s, 4),
-                    };
-                    SetTextColor(mem, dim);
-                    let sub = if is_app { format!("App · {path}") } else { path.clone() };
-                    text(mem, &sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS);
-                }
-            } else {
-                let mut hr = RECT { left: m.pad, top: m.top - sc(&s, 4), right: c.right, bottom: m.top + sc(&s, 16) };
-                SetTextColor(mem, dim);
-                text(
-                    mem,
-                    if s.start_tiles.is_empty() {
-                        "Pin items with a Start menu grid in tessera settings"
-                    } else {
-                        "Pinned"
-                    },
-                    &mut hr,
-                    DT_SINGLELINE,
+    for pass in 0..frame.passes() {
+        frame.select(pass);
+        STATE.with(|s| {
+            let s = s.borrow();
+            START.with(|st| {
+                let mut st = st.borrow_mut();
+                let Some(st) = st.as_mut() else { return };
+                let p = s.pal;
+                let (bg, fg, dim, sel_bg, accent) = (
+                    frame.bg(pass, rgb(p.menu_bg)),
+                    rgb(p.menu_text),
+                    rgb(p.menu_text_dim),
+                    rgb(p.menu_sel),
+                    rgb(p.accent),
                 );
-                for (i, t) in s.start_tiles.iter().enumerate() {
-                    let r = tile_rect(i, &c, &m);
-                    let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
-                    if st.hover == Some(i) {
-                        let mut inner = r;
-                        let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));
-                        fill(mem, &inner, sel_bg);
+                fill(mem, &c, bg);
+                let old = SelectObject(mem, if frame.alpha() { s.font_aa } else { s.font }.into());
+                SetBkMode(mem, TRANSPARENT);
+                let m = metrics(&s);
+                let searching = is_searching(st.edit);
+                let px = sc(&s, 28);
+
+                if searching {
+                    let shown = st.results.len().min(max_rows(&c, &m));
+                    if shown == 0 {
+                        let mut r = RECT { left: 0, top: m.top, right: c.right, bottom: m.top + m.row * 2 };
+                        SetTextColor(mem, dim);
+                        let msg = if st.scanning { "Searching…" } else { "No results" };
+                        text(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     }
-                    let icon_r = RECT { bottom: r.top + sc(&s, 56), ..r };
-                    draw_icon(mem, t.icon, &icon_r, sc(&s, 32), None);
-                    let mut lr = RECT {
-                        left: r.left + sc(&s, 4),
-                        top: r.top + sc(&s, 56),
-                        right: r.right - sc(&s, 4),
-                        bottom: r.bottom - sc(&s, 4),
-                    };
-                    SetTextColor(mem, fg);
-                    text(mem, &t.label, &mut lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    for i in 0..shown {
+                        let (name, path, is_app) = {
+                            let e = &st.index[st.results[i]];
+                            (e.name.clone(), e.path.clone(), e.is_app)
+                        };
+                        let r = row_rect(i, &c, &m);
+                        if st.sel == i || st.hover == Some(i) {
+                            fill(mem, &r, sel_bg);
+                            if st.sel == i {
+                                let bar = RECT {
+                                    left: r.left,
+                                    top: r.top + sc(&s, 8),
+                                    right: r.left + sc(&s, 3),
+                                    bottom: r.bottom - sc(&s, 8),
+                                };
+                                fill(mem, &bar, accent);
+                            }
+                        }
+                        let icon = icon_for(st, &path);
+                        draw_icon(mem, icon, &r, px, Some(sc(&s, 14)));
+                        let tx = r.left + sc(&s, 14) + px + sc(&s, 12);
+                        let mut nr = RECT {
+                            left: tx,
+                            top: r.top + sc(&s, 6),
+                            right: r.right - sc(&s, 12),
+                            bottom: r.top + m.row / 2 + sc(&s, 2),
+                        };
+                        SetTextColor(mem, fg);
+                        text(mem, &name, &mut nr, DT_SINGLELINE | DT_END_ELLIPSIS);
+                        let mut pr = RECT {
+                            left: tx,
+                            top: r.top + m.row / 2,
+                            right: r.right - sc(&s, 12),
+                            bottom: r.bottom - sc(&s, 4),
+                        };
+                        SetTextColor(mem, dim);
+                        let sub = if is_app { format!("App · {path}") } else { path.clone() };
+                        text(mem, &sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS);
+                    }
+                } else {
+                    let mut hr =
+                        RECT { left: m.pad, top: m.top - sc(&s, 4), right: c.right, bottom: m.top + sc(&s, 16) };
+                    SetTextColor(mem, dim);
+                    text(
+                        mem,
+                        if s.start_tiles.is_empty() {
+                            "Pin items with a Start menu grid in tessera settings"
+                        } else {
+                            "Pinned"
+                        },
+                        &mut hr,
+                        DT_SINGLELINE,
+                    );
+                    for (i, t) in s.start_tiles.iter().enumerate() {
+                        let r = tile_rect(i, &c, &m);
+                        let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
+                        if st.hover == Some(i) {
+                            let mut inner = r;
+                            let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));
+                            fill(mem, &inner, sel_bg);
+                        }
+                        let icon_r = RECT { bottom: r.top + sc(&s, 56), ..r };
+                        draw_icon(mem, t.icon, &icon_r, sc(&s, 32), None);
+                        let mut lr = RECT {
+                            left: r.left + sc(&s, 4),
+                            top: r.top + sc(&s, 56),
+                            right: r.right - sc(&s, 4),
+                            bottom: r.bottom - sc(&s, 4),
+                        };
+                        SetTextColor(mem, fg);
+                        text(mem, &t.label, &mut lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
                 }
-            }
-            SelectObject(mem, old);
+                SelectObject(mem, old);
+            });
         });
-    });
+    }
     surface::end(frame, hdc);
     let _ = EndPaint(hwnd, &ps);
 }
@@ -662,6 +687,7 @@ unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_DESTROY => {
+            start_edit::exit();
             surface::release(surface::Slot::Start);
             START.with(|st| {
                 if let Some(mut st) = st.borrow_mut().take() {
