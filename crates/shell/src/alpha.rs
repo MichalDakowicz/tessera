@@ -36,23 +36,21 @@ fn recover(black: u32, white: u32, spec: &Spec) -> u32 {
 }
 
 /// Premultiplied colour (R, G, B order) of a pixel with per-channel coverage `cov` (B, G, R order,
-/// as the DIB packs it) averaged to `a`. The text colour is the over-black value divided by the
-/// coverage, from the channels covered enough to trust; the rest take the mean of those.
+/// as the DIB packs it) folded to the single alpha `a`. The straight text colour is the over-black
+/// value divided by the coverage, per channel, for the channels covered enough to trust (>= 32).
+/// A channel too faint to trust takes one grey estimate, `sum(black) * 255 / sum(cov)`, which is
+/// the coverage weighted mean and so is not pulled around by any one noisy channel. The result is
+/// that straight colour times the one alpha, so no channel can exceed `a`. No allocation.
 fn text_colour(black: u32, cov: &[u32; 3], a: u32) -> [u32; 3] {
     let sh = |i: usize| (i as u32) * 8;
-    let straight: [Option<u32>; 3] = std::array::from_fn(|i| {
-        (cov[i] >= 32).then(|| ((((black >> sh(i)) & 0xFF) * 255 + cov[i] / 2) / cov[i]).min(255))
-    });
-    let known: Vec<u32> = straight.iter().flatten().copied().collect();
-    let mean = (!known.is_empty()).then(|| known.iter().sum::<u32>() / known.len() as u32);
+    let chan = |i: usize| (black >> sh(i)) & 0xFF;
+    let (sum_b, sum_c) = (0..3).fold((0, 0), |(b, c), i| (b + chan(i), c + cov[i]));
+    let grey = if sum_c == 0 { 0 } else { ((sum_b * 255 + sum_c / 2) / sum_c).min(255) };
     // `i` indexes B, G, R; the result is R, G, B.
     std::array::from_fn(|k| {
         let i = 2 - k;
-        let s = straight[i].or(mean);
-        match s {
-            Some(s) => ((s * a + 127) / 255).min(a),
-            None => ((black >> sh(i)) & 0xFF).min(a),
-        }
+        let s = if cov[i] >= 32 { ((chan(i) * 255 + cov[i] / 2) / cov[i]).min(255) } else { grey };
+        ((s * a + 127) / 255).min(a)
     })
 }
 
@@ -161,6 +159,55 @@ mod tests {
         let p = one(0, 0x0040_80BD, &spec(0, None));
         assert_eq!(p >> 24, 128);
         assert_eq!(p & 0xFF_FFFF, 0);
+    }
+
+    /// The (over black, over white) DIB pixels of text colour `rgb` with per-channel coverage
+    /// `cov` (B, G, R), as GDI would produce them.
+    fn text_pair(rgb: u32, cov: [u32; 3]) -> (u32, u32) {
+        let (mut b, mut w) = (0, 0);
+        for i in 0..3 {
+            let s = (rgb >> (8 * i)) & 0xFF; // i = 0 is B, as in the DIB
+            let black = (s * cov[i] + 127) / 255;
+            b |= black << (8 * i);
+            w |= (black + 255 - cov[i]) << (8 * i);
+        }
+        (b, w)
+    }
+
+    /// Straight colour of a premultiplied pixel; asserts no channel exceeds alpha.
+    fn straight_of(p: u32) -> [i32; 3] {
+        let a = p >> 24;
+        [16, 8, 0].map(|s| {
+            let c = (p >> s) & 0xFF;
+            assert!(c <= a, "{p:08X}");
+            ((c * 255 + a / 2) / a) as i32
+        })
+    }
+
+    fn near(got: [i32; 3], rgb: u32) {
+        for (k, s) in [16, 8, 0].into_iter().enumerate() {
+            let want = ((rgb >> s) & 0xFF) as i32;
+            assert!((got[k] - want).abs() <= 4, "{got:?} vs {rgb:06X}");
+        }
+    }
+
+    #[test]
+    fn coloured_cleartype_text_keeps_its_colour() {
+        for (rgb, cov) in [(0x22D3EE, [200, 120, 60]), (0xFF8800, [60, 150, 230]), (0x22D3EE, [250, 100, 40])] {
+            let (b, w) = text_pair(rgb, cov);
+            near(straight_of(one(b, w, &spec(0, None))), rgb);
+        }
+    }
+
+    #[test]
+    fn faint_white_text_has_no_tint() {
+        let (b, w) = text_pair(0xFFFFFF, [10, 20, 30]);
+        let p = one(b, w, &spec(0, None));
+        let c = straight_of(p);
+        assert_eq!(c, [255, 255, 255], "{p:08X}");
+        // Partly trusted channels too.
+        let (b, w) = text_pair(0xFFFFFF, [10, 100, 200]);
+        assert_eq!(straight_of(one(b, w, &spec(0, None))), [255, 255, 255]);
     }
 
     #[test]
