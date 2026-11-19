@@ -26,8 +26,8 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] a popup row whose path no longer exists shows no icon and no placeholder
 - [ ] if config.json is briefly locked at startup the bar shows defaults until the next config change (needs a one-shot retry)
 
-- [ ] settings: selecting an empty grid cell adds Empty slots without marking a change (can cause a false merge conflict); fix with the next settings change
-- [ ] settings: columns and rows accept up to 255 through the number box (65k buttons); clamp edits
+- [x] settings: selecting an empty grid cell adds Empty slots without marking a change — slots grow only on a real edit, test slots_grow_only_on_real_change (33ede53)
+- [x] settings: columns and rows accept up to 255 through the number box — SliderClamping::Edits (33ede53)
 - [ ] config writes: compare-then-rename is two steps, a simultaneous shell + settings write can still lose one change; consider a short lock file
 - [ ] settings: a reload after an outside change clears the conflict / cleaned-file warning
 - [ ] settings merge: a grid renamed differently on both sides becomes two grids with no conflict; a reorder on the other side is dropped; the kept-note is hidden when there is a conflict
