@@ -12,7 +12,8 @@ pub(crate) struct Diff {
     pub rebuild_pins: bool,
     /// The bar must be docked again (edge or thickness).
     pub redock: bool,
-    /// Backdrop, opacity or the floating shape changed: the window attributes must be set again.
+    /// Backdrop, opacity, colours, light/dark or the floating shape changed: the window
+    /// attributes (and the Acrylic tint, which is the whole visible background) must be set again.
     pub material: bool,
 }
 
@@ -30,10 +31,7 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
             || a.icon_size != b.icon_size
             || a.floating != b.floating
             || (b.floating && a.margin != b.margin),
-        material: old.theme.backdrop != new.theme.backdrop
-            || old.theme.opacity != new.theme.opacity
-            || old.theme.corner_radius != new.theme.corner_radius
-            || a.floating != b.floating,
+        material: old.theme != new.theme || a.floating != b.floating,
     }
 }
 
@@ -179,6 +177,16 @@ mod tests {
         let mut c = a.clone();
         c.theme.backdrop = tessera_core::Backdrop::Mica;
         assert!(diff(&a, &c).material && !diff(&a, &c).redock);
+        // Colours and light/dark feed the Acrylic tint and the immersive dark attribute.
+        let mut d = a.clone();
+        d.theme.mode = tessera_core::ThemeMode::Light;
+        assert!(diff(&a, &d).material && !diff(&a, &d).redock);
+        let mut e = a.clone();
+        e.theme.background = Some("#102030".into());
+        assert!(diff(&a, &e).material);
+        e.theme.foreground = Some("#FFFFFF".into());
+        e.theme.accent = "#FF0000".into();
+        assert!(diff(&a, &e).material);
         let mut f = a.clone();
         f.taskbar.floating = true;
         assert_eq!(diff(&a, &f), Diff { changed: true, rebuild_pins: false, redock: true, material: true });

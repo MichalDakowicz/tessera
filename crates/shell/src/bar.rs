@@ -101,8 +101,11 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
-        // Stay "active" to DWM so Mica and Acrylic do not fall back to their inactive solid colour.
-        WM_NCACTIVATE => DefWindowProcW(hwnd, msg, WPARAM(1), LPARAM(-1)),
+        // On the material path stay "active" to DWM so Mica and Acrylic do not fall back to their
+        // inactive solid colour; the default keeps the normal activation.
+        WM_NCACTIVATE if STATE.with(|s| material::alpha_on(&s.borrow(), true)) => {
+            DefWindowProcW(hwnd, msg, WPARAM(1), LPARAM(-1))
+        }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
             sync_clock(hwnd);
             if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
