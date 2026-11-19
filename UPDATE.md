@@ -29,3 +29,6 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Sets how see-through the bar, popups and Start menu are with the opacity setting
 - Adds Acrylic and Mica backdrops behind the bar, popups and Start menu
 - Floats the bar off the screen edge with rounded corners and an adjustable margin
+- Picks readable white or black text automatically when you set your own bar colour
+- Outlines the Start search box and keeps typing in it visible on a translucent menu
+- Draws text on translucent bars and menus with natural, evenly spaced letters

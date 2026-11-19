@@ -38,7 +38,7 @@ pub(crate) fn wanted() -> bool {
 /// Paint the edit control `hwnd` fully opaque. The control is asked to render into the buffer
 /// with `WM_PRINTCLIENT`; no STATE borrow is held across that message.
 pub(crate) unsafe fn paint(hwnd: HWND) {
-    let bg = STATE.with(|s| rgb(s.borrow().pal.menu_bg));
+    let bg = STATE.with(|s| rgb(super::start::field_bg(&s.borrow().pal)));
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let rc = client_rect(hwnd);
@@ -55,4 +55,55 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         let _ = EndBufferedPaint(pb, true);
     }
     let _ = EndPaint(hwnd, &ps);
+}
+
+/// Messages after which the control has drawn something itself, outside WM_PAINT: typing, edits,
+/// selection (keys, mouse, drag), focus and IME composition. `wparam` is the mouse key state for
+/// WM_MOUSEMOVE, which only counts with the left button held (MK_LBUTTON). The caret blink uses
+/// the caret API and is not in this list.
+pub(crate) fn redraws(msg: u32, wparam: WPARAM) -> bool {
+    const WM_CUT: u32 = 0x0300;
+    const WM_PASTE: u32 = 0x0302;
+    const WM_CLEAR: u32 = 0x0303;
+    const WM_UNDO: u32 = 0x0304;
+    const EM_SETSEL: u32 = 0x00B1;
+    const EM_REPLACESEL: u32 = 0x00C2;
+    const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
+    const WM_IME_COMPOSITION: u32 = 0x010F;
+    match msg {
+        WM_MOUSEMOVE => wparam.0 & 1 != 0,
+        WM_CHAR
+        | WM_KEYDOWN
+        | WM_SETTEXT
+        | WM_SETFOCUS
+        | WM_KILLFOCUS
+        | WM_LBUTTONDOWN
+        | WM_LBUTTONUP
+        | WM_LBUTTONDBLCLK
+        | WM_CUT
+        | WM_PASTE
+        | WM_CLEAR
+        | WM_UNDO
+        | EM_SETSEL
+        | EM_REPLACESEL
+        | WM_IME_COMPOSITION
+        | WM_IME_ENDCOMPOSITION => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redraw_list() {
+        assert!(redraws(WM_CHAR, WPARAM(0x61)));
+        assert!(redraws(WM_KILLFOCUS, WPARAM(0)));
+        assert!(redraws(0x00B1, WPARAM(0)));
+        assert!(redraws(WM_MOUSEMOVE, WPARAM(1)));
+        assert!(!redraws(WM_MOUSEMOVE, WPARAM(0)));
+        assert!(!redraws(WM_PAINT, WPARAM(0)));
+        assert!(!redraws(WM_TIMER, WPARAM(0)));
+    }
 }
