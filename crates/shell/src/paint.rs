@@ -45,6 +45,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let spec = STATE.with(|s| material::spec(&s.borrow(), true));
     let frame = surface::begin(surface::Slot::Bar, hdc, cw, ch, spec);
     let mem = frame.mem;
+    // Per-frame values are taken once, so both passes show the same minute and text.
+    let now = GetLocalTime();
+    let mut clock_lines: Option<Vec<String>> = None;
 
     for pass in 0..frame.passes() {
         frame.select(pass);
@@ -210,8 +213,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                         indicator(true, is_active);
                     }
                     Kind::Clock => {
-                        let t = GetLocalTime();
-                        clock::draw(mem, &r, &t, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }));
+                        clock::draw(mem, &r, &now, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }), &mut clock_lines);
                     }
                 }
             }

@@ -70,11 +70,22 @@ pub(crate) unsafe fn text_width(hdc: HDC, s: &str) -> i32 {
 }
 
 /// Draw the clock in `r`, lines stacked and centred vertically, aligned right
-/// on horizontal bars and centred on vertical ones.
-pub(crate) unsafe fn draw(hdc: HDC, r: &RECT, t: &SYSTEMTIME, cfg: &Config, horiz: bool, pad: i32) {
+/// on horizontal bars and centred on vertical ones. `cache` keeps the formatted lines, so a
+/// second pass of the same frame reuses them instead of formatting again.
+pub(crate) unsafe fn draw(
+    hdc: HDC,
+    r: &RECT,
+    t: &SYSTEMTIME,
+    cfg: &Config,
+    horiz: bool,
+    pad: i32,
+    cache: &mut Option<Vec<String>>,
+) {
     let inner = RECT { left: r.left + pad, right: r.right - pad, ..*r };
     let avail = inner.right - inner.left;
-    let ls = lines(t, cfg.taskbar.clock.hour24, cfg.taskbar.clock.show_date, avail, |s| text_width(hdc, s));
+    let ls = cache.get_or_insert_with(|| {
+        lines(t, cfg.taskbar.clock.hour24, cfg.taskbar.clock.show_date, avail, |s| text_width(hdc, s))
+    });
     let lh = line_height(hdc);
     let top = r.top + (r.bottom - r.top - lh * ls.len() as i32) / 2;
     let align = if horiz { DT_RIGHT } else { DT_CENTER };
