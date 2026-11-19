@@ -46,158 +46,178 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let frame = surface::begin(surface::Slot::Bar, hdc, cw, ch, spec);
     let mem = frame.mem;
 
-    STATE.with(|s| {
-        let s = s.borrow();
-        let p = s.pal;
-        let (bg, fg) = (rgb(p.bar_bg), rgb(p.text));
-        fill(mem, &client, bg);
-        let old_font = SelectObject(mem, s.font.into());
-        SetBkMode(mem, TRANSPARENT);
-        SetTextColor(mem, fg);
+    for pass in 0..frame.passes() {
+        frame.select(pass);
+        STATE.with(|s| {
+            let s = s.borrow();
+            let p = s.pal;
+            let (bg, fg) = (frame.bg(pass, rgb(p.bar_bg)), rgb(p.text));
+            fill(mem, &client, bg);
+            let old_font = SelectObject(mem, if frame.alpha() { s.font_aa } else { s.font }.into());
+            SetBkMode(mem, TRANSPARENT);
+            SetTextColor(mem, fg);
 
-        let edge = s.cfg.taskbar.position;
-        let line = match edge {
-            Edge::Bottom => RECT { bottom: 1, ..client },
-            Edge::Top => RECT { top: client.bottom - 1, ..client },
-            Edge::Left => RECT { left: client.right - 1, ..client },
-            Edge::Right => RECT { right: 1, ..client },
-        };
-        // A floating bar gets its own outline from the alpha pass instead.
-        if !s.cfg.taskbar.floating {
-            fill(mem, &line, rgb(p.bar_edge));
-        }
+            let edge = s.cfg.taskbar.position;
+            let line = match edge {
+                Edge::Bottom => RECT { bottom: 1, ..client },
+                Edge::Top => RECT { top: client.bottom - 1, ..client },
+                Edge::Left => RECT { left: client.right - 1, ..client },
+                Edge::Right => RECT { right: 1, ..client },
+            };
+            // A floating bar gets its own outline from the alpha pass instead.
+            if !s.cfg.taskbar.floating {
+                fill(mem, &line, rgb(p.bar_edge));
+            }
 
-        let px = icon_px(&s);
-        let horiz = is_horizontal(edge);
-        let radius = sc(&s, s.cfg.theme.corner_radius as i32);
-        let inset = sc(&s, 4);
-        let pill = sc(&s, 4);
-        let grp = groups(&s);
-        for b in layout(&client, &s) {
-            let mut r = b.r;
-            // Full bar height is the hit area; the visible face is inset.
-            let face = if horiz {
-                RECT { top: r.top + inset, bottom: r.bottom - inset, ..r }
-            } else {
-                RECT { left: r.left + inset, right: r.right - inset, ..r }
-            };
-            let hovered = s.hover == Some(b.kind);
-            let is_active = match b.kind {
-                Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.iter().any(|&j| s.wins[j].hwnd == s.active)),
-                Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
-                _ => false,
-            };
-            // A selected or hovered group of several windows is drawn as a stack: the
-            // front face takes 89% of the width and the full height, and a dimmer
-            // card 30% wide and 72% tall peeks out behind it on the right.
-            let many = match b.kind {
-                Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.len() > 1),
-                Kind::Pin(i) => pin_wins(&s, i).len() > 1,
-                _ => false,
-            };
-            let mut front = face;
-            let stacked = many && horiz && (is_active || hovered);
-            if stacked {
-                let (fw, fh) = (face.right - face.left, face.bottom - face.top);
-                front.right = face.left + fw * 89 / 100;
-                let back = RECT {
-                    left: face.right - fw * 30 / 100,
-                    right: face.right,
-                    top: face.top + fh * 14 / 100,
-                    bottom: face.bottom - fh * 14 / 100,
-                };
-                logo::fill_round(
-                    mem,
-                    &back,
-                    rgb(p.back_card).0,
-                    Some(rgb(p.back_card_edge).0),
-                    face_radius(radius, &back),
-                );
-                // A 1 px gap in the bar colour splits the two cards.
-                let gap = RECT {
-                    left: front.right,
-                    right: front.right + sc(&s, 1).max(1),
-                    top: back.top - 1,
-                    bottom: back.bottom + 1,
-                };
-                fill(mem, &gap, bg);
-                // Keep the icon centred on the front face.
-                r.right -= face.right - front.right;
-            }
-            // Faces carry a faint lighter border, like the default taskbar.
-            if is_active {
-                logo::fill_round(mem, &front, rgb(p.active).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
-            } else if hovered {
-                logo::fill_round(mem, &front, rgb(p.hover).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
-            }
-            // Running indicator: short dim pill, long accent pill when active.
-            let rr = r;
-            let indicator = |running: bool, active: bool| {
-                if !running {
-                    return;
-                }
-                let len = if active { sc(&s, 24) } else { sc(&s, 8) };
-                let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
-                let ir = if horiz {
-                    RECT {
-                        left: cx - len / 2,
-                        top: rr.bottom - pill - sc(&s, 6),
-                        right: cx + len / 2,
-                        bottom: rr.bottom - sc(&s, 6),
-                    }
+            let px = icon_px(&s);
+            let horiz = is_horizontal(edge);
+            let radius = sc(&s, s.cfg.theme.corner_radius as i32);
+            let inset = sc(&s, 4);
+            let pill = sc(&s, 4);
+            let grp = groups(&s);
+            for b in layout(&client, &s) {
+                let mut r = b.r;
+                // Full bar height is the hit area; the visible face is inset.
+                let face = if horiz {
+                    RECT { top: r.top + inset, bottom: r.bottom - inset, ..r }
                 } else {
-                    RECT {
-                        left: rr.left + sc(&s, 6),
-                        top: cy - len / 2,
-                        right: rr.left + sc(&s, 6) + pill,
-                        bottom: cy + len / 2,
-                    }
+                    RECT { left: r.left + inset, right: r.right - inset, ..r }
                 };
-                round_fill(mem, &ir, rgb(if active { p.indicator_active } else { p.indicator }), pill / 2);
-            };
-            match b.kind {
-                Kind::Start => {
-                    if let Some(l) = &s.start_logo {
-                        logo::draw(mem, l, (face.left + face.right - l.px) / 2, (face.top + face.bottom - l.px) / 2);
-                    }
+                let hovered = s.hover == Some(b.kind);
+                let is_active = match b.kind {
+                    Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.iter().any(|&j| s.wins[j].hwnd == s.active)),
+                    Kind::Pin(i) => pin_wins(&s, i).iter().any(|&j| s.wins[j].hwnd == s.active),
+                    _ => false,
+                };
+                // A selected or hovered group of several windows is drawn as a stack: the
+                // front face takes 89% of the width and the full height, and a dimmer
+                // card 30% wide and 72% tall peeks out behind it on the right.
+                let many = match b.kind {
+                    Kind::Win(g) => grp.get(g).is_some_and(|ws| ws.len() > 1),
+                    Kind::Pin(i) => pin_wins(&s, i).len() > 1,
+                    _ => false,
+                };
+                let mut front = face;
+                let stacked = many && horiz && (is_active || hovered);
+                if stacked {
+                    let (fw, fh) = (face.right - face.left, face.bottom - face.top);
+                    front.right = face.left + fw * 89 / 100;
+                    let back = RECT {
+                        left: face.right - fw * 30 / 100,
+                        right: face.right,
+                        top: face.top + fh * 14 / 100,
+                        bottom: face.bottom - fh * 14 / 100,
+                    };
+                    logo::fill_round(
+                        mem,
+                        &back,
+                        rgb(p.back_card).0,
+                        Some(rgb(p.back_card_edge).0),
+                        face_radius(radius, &back),
+                    );
+                    // A 1 px gap in the bar colour splits the two cards.
+                    let gap = RECT {
+                        left: front.right,
+                        right: front.right + sc(&s, 1).max(1),
+                        top: back.top - 1,
+                        bottom: back.bottom + 1,
+                    };
+                    fill(mem, &gap, bg);
+                    // Keep the icon centred on the front face.
+                    r.right -= face.right - front.right;
                 }
-                Kind::Pin(i) => {
-                    let p = &s.pins[i];
-                    if let Some(img) = &p.img {
-                        logo::draw(
-                            mem,
-                            img,
-                            r.left + (r.right - r.left - img.px) / 2,
-                            r.top + (r.bottom - r.top - img.px) / 2,
-                        );
-                    } else if p.icon.is_invalid() {
-                        text(mem, &p.label, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                // Faces carry a faint lighter border, like the default taskbar.
+                if is_active {
+                    logo::fill_round(
+                        mem,
+                        &front,
+                        rgb(p.active).0,
+                        Some(rgb(p.face_edge).0),
+                        face_radius(radius, &front),
+                    );
+                } else if hovered {
+                    logo::fill_round(
+                        mem,
+                        &front,
+                        rgb(p.hover).0,
+                        Some(rgb(p.face_edge).0),
+                        face_radius(radius, &front),
+                    );
+                }
+                // Running indicator: short dim pill, long accent pill when active.
+                let rr = r;
+                let indicator = |running: bool, active: bool| {
+                    if !running {
+                        return;
+                    }
+                    let len = if active { sc(&s, 24) } else { sc(&s, 8) };
+                    let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
+                    let ir = if horiz {
+                        RECT {
+                            left: cx - len / 2,
+                            top: rr.bottom - pill - sc(&s, 6),
+                            right: cx + len / 2,
+                            bottom: rr.bottom - sc(&s, 6),
+                        }
                     } else {
-                        draw_icon(mem, p.icon, &r, px, None);
+                        RECT {
+                            left: rr.left + sc(&s, 6),
+                            top: cy - len / 2,
+                            right: rr.left + sc(&s, 6) + pill,
+                            bottom: cy + len / 2,
+                        }
+                    };
+                    round_fill(mem, &ir, rgb(if active { p.indicator_active } else { p.indicator }), pill / 2);
+                };
+                match b.kind {
+                    Kind::Start => {
+                        if let Some(l) = &s.start_logo {
+                            logo::draw(
+                                mem,
+                                l,
+                                (face.left + face.right - l.px) / 2,
+                                (face.top + face.bottom - l.px) / 2,
+                            );
+                        }
                     }
-                    indicator(!pin_wins(&s, i).is_empty(), is_active);
-                }
-                Kind::Win(g) => {
-                    let first = &s.wins[grp[g][0]];
-                    match &first.img {
-                        Some(img) => logo::draw(
-                            mem,
-                            img,
-                            r.left + (r.right - r.left - img.px) / 2,
-                            r.top + (r.bottom - r.top - img.px) / 2,
-                        ),
-                        None => draw_icon(mem, first.icon, &r, px, None),
+                    Kind::Pin(i) => {
+                        let p = &s.pins[i];
+                        if let Some(img) = &p.img {
+                            logo::draw(
+                                mem,
+                                img,
+                                r.left + (r.right - r.left - img.px) / 2,
+                                r.top + (r.bottom - r.top - img.px) / 2,
+                            );
+                        } else if p.icon.is_invalid() {
+                            text(mem, &p.label, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        } else {
+                            draw_icon(mem, p.icon, &r, px, None);
+                        }
+                        indicator(!pin_wins(&s, i).is_empty(), is_active);
                     }
-                    indicator(true, is_active);
-                }
-                Kind::Clock => {
-                    let t = GetLocalTime();
-                    clock::draw(mem, &r, &t, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }));
+                    Kind::Win(g) => {
+                        let first = &s.wins[grp[g][0]];
+                        match &first.img {
+                            Some(img) => logo::draw(
+                                mem,
+                                img,
+                                r.left + (r.right - r.left - img.px) / 2,
+                                r.top + (r.bottom - r.top - img.px) / 2,
+                            ),
+                            None => draw_icon(mem, first.icon, &r, px, None),
+                        }
+                        indicator(true, is_active);
+                    }
+                    Kind::Clock => {
+                        let t = GetLocalTime();
+                        clock::draw(mem, &r, &t, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }));
+                    }
                 }
             }
-        }
-        SelectObject(mem, old_font);
-    });
+            SelectObject(mem, old_font);
+        });
+    }
 
     surface::end(frame, hdc);
     let _ = EndPaint(hwnd, &ps);
