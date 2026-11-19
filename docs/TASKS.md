@@ -36,3 +36,4 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 ## 3. Start menu (`feat/start-menu`)
 - [ ] anchoring on all edges, focus loss, keyboard
 - [ ] power row and tessera settings entry
+- [ ] search finds Store apps without a Start Menu shortcut (typing "cal" does not find Calculator)
