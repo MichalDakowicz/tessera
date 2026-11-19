@@ -125,7 +125,7 @@ struct State {
     popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
     font: HFONT,
-    /// The same face with grayscale antialiasing, for text drawn on the alpha path.
+    /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
     font_aa: HFONT,
     /// The backdrop that actually took effect (None until the material was applied once); it
     /// differs from the configured one when the system could not apply it.
@@ -233,7 +233,7 @@ fn main() -> Result<()> {
             )
         };
         let font = make_font(CLEARTYPE_QUALITY);
-        let font_aa = make_font(ANTIALIASED_QUALITY);
+        let font_aa = make_font(FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8));
         logo::startup();
         STATE.with(|s| {
             let mut s = s.borrow_mut();

@@ -7,22 +7,53 @@ use super::surface::Spec;
 
 /// Premultiplied 0xAARRGGBB of `black` (content over black) and `white` (the same content over
 /// white), with `spec.bg` at `spec.bg_a` laid under it. Pure arithmetic, so it is unit tested.
+///
+/// Most pixels have one coverage in all three channels. ClearType text (the alpha path draws it
+/// with the natural, unhinted metrics) has a coverage per channel; that is folded into one
+/// grayscale coverage so the glyphs get no colour fringes, and the text colour is kept.
 fn recover(black: u32, white: u32, spec: &Spec) -> u32 {
     let ch = |p: u32, s: u32| (p >> s) & 0xFF;
-    // Over white a channel gains 255 * (1 - alpha); take the smallest gain so a noisy channel
-    // can only make the pixel more opaque, never see-through.
-    let gain = (0..3).map(|i| ch(white, i * 8).saturating_sub(ch(black, i * 8))).min().unwrap_or(0);
-    let a = 255 - gain;
+    // Over white a channel gains 255 * (1 - alpha), so its coverage is 255 minus the gain.
+    let cov: [u32; 3] = std::array::from_fn(|i| 255 - ch(white, i as u32 * 8).saturating_sub(ch(black, i as u32 * 8)));
+    let (lo, hi) = (cov.iter().copied().min().unwrap_or(0), cov.iter().copied().max().unwrap_or(0));
+    // Within rounding noise take the largest coverage, so a noisy channel can only make the pixel
+    // more opaque, never see-through. Further apart it is ClearType text: average.
+    let a = if hi - lo < 2 { hi } else { (cov[0] + cov[1] + cov[2] + 1) / 3 };
     let inv = 255 - a;
     let bga = u32::from(spec.bg_a);
     let out_a = a + (bga * inv + 127) / 255;
-    let mix = |s: u32| {
-        // Over black the colour is already premultiplied by the coverage.
-        let c = ch(black, s).min(a);
+    // Colour premultiplied by the coverage. Over black it already is, per channel.
+    let paint: [u32; 3] = if hi - lo < 2 {
+        std::array::from_fn(|i| ch(black, (2 - i as u32) * 8).min(a))
+    } else {
+        text_colour(black, &cov, a)
+    };
+    let mix = |s: u32, c: u32| {
         let bg = (ch(spec.bg & 0xFF_FFFF, s) * bga + 127) / 255;
         (c + (bg * inv + 127) / 255).min(out_a)
     };
-    (out_a << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0)
+    (out_a << 24) | (mix(16, paint[0]) << 16) | (mix(8, paint[1]) << 8) | mix(0, paint[2])
+}
+
+/// Premultiplied colour (R, G, B order) of a pixel with per-channel coverage `cov` (B, G, R order,
+/// as the DIB packs it) averaged to `a`. The text colour is the over-black value divided by the
+/// coverage, from the channels covered enough to trust; the rest take the mean of those.
+fn text_colour(black: u32, cov: &[u32; 3], a: u32) -> [u32; 3] {
+    let sh = |i: usize| (i as u32) * 8;
+    let straight: [Option<u32>; 3] = std::array::from_fn(|i| {
+        (cov[i] >= 32).then(|| ((((black >> sh(i)) & 0xFF) * 255 + cov[i] / 2) / cov[i]).min(255))
+    });
+    let known: Vec<u32> = straight.iter().flatten().copied().collect();
+    let mean = (!known.is_empty()).then(|| known.iter().sum::<u32>() / known.len() as u32);
+    // `i` indexes B, G, R; the result is R, G, B.
+    std::array::from_fn(|k| {
+        let i = 2 - k;
+        let s = straight[i].or(mean);
+        match s {
+            Some(s) => ((s * a + 127) / 255).min(a),
+            None => ((black >> sh(i)) & 0xFF).min(a),
+        }
+    })
 }
 
 /// Un-premultiply to straight colour with alpha in the top byte.
@@ -116,6 +147,20 @@ mod tests {
     fn opaque_content_stays_opaque_and_exact() {
         assert_eq!(one(0x22D3EE, 0x22D3EE, &spec(128, None)), 0xFF22_D3EE);
         assert_eq!(one(0x22D3EE, 0x22D3EE, &spec(0, None)), 0xFF22_D3EE);
+    }
+
+    #[test]
+    fn cleartype_text_folds_to_grayscale_coverage() {
+        // White text, per channel coverage B 64, G 128, R 192 (the DIB packs B in the low byte).
+        let black = 0x00C0_8040;
+        let white = 0x00FF_FFFF;
+        let p = one(black, white, &spec(0, None));
+        // Mean coverage 128, text colour white: premultiplied grey, no fringe.
+        assert_eq!(p, 0x8080_8080);
+        // Black text: nothing over black, the coverage still comes from the white pass.
+        let p = one(0, 0x0040_80BD, &spec(0, None));
+        assert_eq!(p >> 24, 128);
+        assert_eq!(p & 0xFF_FFFF, 0);
     }
 
     #[test]
