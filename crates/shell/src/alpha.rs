@@ -45,7 +45,7 @@ fn text_colour(black: u32, cov: &[u32; 3], a: u32) -> [u32; 3] {
     let sh = |i: usize| (i as u32) * 8;
     let chan = |i: usize| (black >> sh(i)) & 0xFF;
     let (sum_b, sum_c) = (0..3).fold((0, 0), |(b, c), i| (b + chan(i), c + cov[i]));
-    let grey = if sum_c == 0 { 0 } else { ((sum_b * 255 + sum_c / 2) / sum_c).min(255) };
+    let grey = ((sum_b * 255 + sum_c / 2).checked_div(sum_c).unwrap_or(0)).min(255);
     // `i` indexes B, G, R; the result is R, G, B.
     std::array::from_fn(|k| {
         let i = 2 - k;
@@ -165,11 +165,11 @@ mod tests {
     /// `cov` (B, G, R), as GDI would produce them.
     fn text_pair(rgb: u32, cov: [u32; 3]) -> (u32, u32) {
         let (mut b, mut w) = (0, 0);
-        for i in 0..3 {
+        for (i, &c) in cov.iter().enumerate() {
             let s = (rgb >> (8 * i)) & 0xFF; // i = 0 is B, as in the DIB
-            let black = (s * cov[i] + 127) / 255;
+            let black = (s * c + 127) / 255;
             b |= black << (8 * i);
-            w |= (black + 255 - cov[i]) << (8 * i);
+            w |= (black + 255 - c) << (8 * i);
         }
         (b, w)
     }

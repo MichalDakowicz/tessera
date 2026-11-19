@@ -51,10 +51,36 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     } else {
         fill(buf, &rc, bg);
         DefSubclassProc(hwnd, WM_PRINTCLIENT, WPARAM(buf.0 as usize), LPARAM(PRF_CLIENT));
+        hint(buf, hwnd);
         let _ = BufferedPaintSetAlpha(pb, None, 255);
         let _ = EndBufferedPaint(pb, true);
     }
     let _ = EndPaint(hwnd, &ps);
+}
+
+/// Draw the search hint into `hdc` (the edit's client area) when the box is empty, in the dim menu
+/// colour. The system cue banner is not used: its colour cannot be set and it vanishes on focus.
+pub(crate) unsafe fn hint(hdc: HDC, hwnd: HWND) {
+    if GetWindowTextLengthW(hwnd) > 0 {
+        return;
+    }
+    let dim = STATE.with(|s| rgb(s.borrow().pal.menu_text_dim));
+    let mut r = RECT::default();
+    // SAFETY: EM_GETRECT fills the RECT the LPARAM points at; `r` outlives the call.
+    SendMessageW(hwnd, 0x00B2, None, Some(LPARAM(&mut r as *mut RECT as isize)));
+    let font = SendMessageW(hwnd, WM_GETFONT, None, None).0;
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut c_void));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, dim);
+    text(hdc, super::start::SEARCH_HINT, &mut r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(hdc, old);
+}
+
+/// `hint` straight onto the window, for the opaque default path.
+pub(crate) unsafe fn hint_on_window(hwnd: HWND) {
+    let dc = GetDC(Some(hwnd));
+    hint(dc, hwnd);
+    ReleaseDC(Some(hwnd), dc);
 }
 
 /// Messages after which the control has drawn something itself, outside WM_PAINT: typing, edits,

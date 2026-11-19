@@ -1,4 +1,4 @@
-//! Start menu painting: the search box outline, the pinned tiles and the result rows. Drawn once
+//! Start menu painting: the search box, the pinned tiles and the result rows. Drawn once
 //! per pass (twice on the alpha path), from data prepared once per frame.
 
 use super::*;
@@ -50,10 +50,10 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let m = metrics(&s);
             let searching = is_searching(st.edit);
             let list = if searching { rows(st, &c, &m) } else { vec![] };
-            Some((searching, list, edit_rect(hwnd, st.edit)))
+            Some((searching, list))
         })
     });
-    let Some((searching, list, field)) = prep else {
+    let Some((searching, list)) = prep else {
         surface::cancel(frame);
         let _ = EndPaint(hwnd, &ps);
         return;
@@ -75,10 +75,13 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     rgb(p.accent),
                 );
                 fill(mem, &c, bg);
-                // The search box: a 1 px outline around the field the edit control fills itself.
-                let mut edge = field;
-                let _ = InflateRect(&mut edge, 1, 1);
-                fill(mem, &edge, rgb(p.face_edge));
+                // The search box: a 1 px outline and the fill, drawn here; the edit control sits
+                // inside it on the same fill.
+                let field = field_rect(&c, &metrics(&s));
+                fill(mem, &field, rgb(p.face_edge));
+                let mut inner = field;
+                let _ = InflateRect(&mut inner, -1, -1);
+                fill(mem, &inner, rgb(field_bg(&p)));
                 let old = SelectObject(mem, if frame.alpha() { s.font_aa } else { s.font }.into());
                 SetBkMode(mem, TRANSPARENT);
                 let m = metrics(&s);

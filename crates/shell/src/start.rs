@@ -24,7 +24,7 @@ const WM_START_FILES: u32 = WM_APP + 2;
 const WM_START_KEY: u32 = WM_APP + 3;
 const WM_CTLCOLOREDIT: u32 = 0x0133;
 const EN_CHANGE: usize = 0x0300;
-const EM_SETCUEBANNER: u32 = 0x1501;
+pub(crate) const SEARCH_HINT: &str = "Search apps, files and folders";
 
 struct Start {
     win: HWND,
@@ -75,16 +75,6 @@ pub(crate) fn field_bg(p: &Palette) -> u32 {
     p.active
 }
 
-/// The edit control's rectangle in the client coordinates of the Start window `win`.
-unsafe fn edit_rect(win: HWND, edit: HWND) -> RECT {
-    let mut r = RECT::default();
-    let _ = GetWindowRect(edit, &mut r);
-    let (mut a, mut b) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
-    let _ = ScreenToClient(win, &mut a);
-    let _ = ScreenToClient(win, &mut b);
-    RECT { left: a.x, top: a.y, right: b.x, bottom: b.y }
-}
-
 /// The palette changed: give the edit control a brush in the new colour and repaint.
 pub unsafe fn retheme() {
     let bg = STATE.with(|s| rgb(field_bg(&s.borrow().pal)));
@@ -118,6 +108,29 @@ fn metrics(s: &State) -> Metrics {
     let pad = sc(s, 16);
     let edit_h = sc(s, 36);
     Metrics { pad, edit_h, top: pad * 2 + edit_h, row: sc(s, 52), tile_w: sc(s, 104), tile_h: sc(s, 92) }
+}
+
+/// The search field: the full `edit_h` box, painted by the parent (fill plus 1 px outline). The
+/// edit control sits inside it at its own line height, see `edit_pos`.
+fn field_rect(c: &RECT, m: &Metrics) -> RECT {
+    RECT { left: m.pad, top: m.pad, right: c.right - m.pad, bottom: m.pad + m.edit_h }
+}
+
+/// Where the edit control goes inside `field`: horizontal padding, `line_h` tall, centred.
+fn edit_pos(field: &RECT, line_h: i32, pad_x: i32) -> RECT {
+    let top = field.top + ((field.bottom - field.top - line_h) / 2).max(0);
+    RECT { left: field.left + pad_x, top, right: field.right - pad_x, bottom: top + line_h }
+}
+
+/// Line height of `font` in pixels.
+unsafe fn line_height(font: HFONT) -> i32 {
+    let dc = GetDC(None);
+    let old = SelectObject(dc, font.into());
+    let mut tm = TEXTMETRICW::default();
+    let _ = GetTextMetricsW(dc, &mut tm);
+    SelectObject(dc, old);
+    ReleaseDC(None, dc);
+    tm.tmHeight.max(1)
 }
 
 fn max_rows(c: &RECT, m: &Metrics) -> usize {
@@ -230,16 +243,20 @@ pub unsafe fn show(bar: HWND, button: RECT) {
         return;
     };
 
-    let m = STATE.with(|s| metrics(&s.borrow()));
+    let (m, pad_x) = STATE.with(|s| {
+        let s = s.borrow();
+        (metrics(&s), sc(&s, 10))
+    });
+    let at = edit_pos(&field_rect(&client_rect(win), &m), line_height(font), pad_x);
     let Ok(edit) = CreateWindowExW(
         WINDOW_EX_STYLE(0),
         w!("EDIT"),
         w!(""),
         WS_CHILD | WS_VISIBLE | WINDOW_STYLE(0x80), // ES_AUTOHSCROLL
-        m.pad,
-        m.pad,
-        w - m.pad * 2 - 2,
-        m.edit_h,
+        at.left,
+        at.top,
+        at.right - at.left,
+        at.bottom - at.top,
         Some(win),
         None,
         Some(hinst.into()),
@@ -249,8 +266,6 @@ pub unsafe fn show(bar: HWND, button: RECT) {
         return;
     };
     SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-    let cue = wide("Search apps, files and folders");
-    SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
     // Always open on an empty box, before the subclass can react to it.
     let _ = SetWindowTextW(edit, w!(""));
     let _ = SetWindowSubclass(edit, Some(edit_proc), 1, win.0 as usize);
@@ -301,6 +316,14 @@ unsafe extern "system" fn edit_proc(
             start_edit::paint(hwnd);
             return LRESULT(0);
         }
+        WM_PAINT => {
+            // Opaque default: the control paints itself, then the hint goes over an empty box.
+            let _ = HideCaret(Some(hwnd));
+            let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+            start_edit::hint_on_window(hwnd);
+            let _ = ShowCaret(Some(hwnd));
+            return r;
+        }
         WM_KEYDOWN if matches!(wparam.0 as u16, 0x26 | 0x28 | 0x0D | 0x1B) => {
             SendMessageW(parent, WM_START_KEY, Some(wparam), Some(LPARAM(0)));
             return LRESULT(0);
@@ -335,7 +358,7 @@ unsafe fn recompute(hwnd: HWND) {
             st.edit
         })
     });
-    if let Some(edit) = edit {
+    if let Some(edit) = edit.filter(|_| start_edit::wanted()) {
         let _ = InvalidateRect(Some(edit), None, false);
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
