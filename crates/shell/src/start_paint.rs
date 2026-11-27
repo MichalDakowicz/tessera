@@ -3,45 +3,6 @@
 
 use super::*;
 
-/// One result row, resolved once per frame so both passes draw the same thing.
-struct Row {
-    name: String,
-    sub: String,
-    icon: Option<Rc<start_icons::Icon>>,
-}
-
-/// The rows to draw in `c`, with their icons loaded. Done once per frame, before the passes.
-unsafe fn rows(hwnd: HWND, shown: usize, px: i32) -> Vec<Row> {
-    let paths: Vec<_> = START.with(|st| {
-        let mut st = st.borrow_mut();
-        let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return vec![] };
-        let shown = st.results.len().min(shown);
-        start_icons::trim(st, shown);
-        st.results[..shown]
-            .iter()
-            .map(|&i| {
-                let e = &st.index[i];
-                (e.name.clone(), e.path.clone(), e.is_app)
-            })
-            .collect()
-    });
-    // Shell icon extraction may dispatch messages. No menu or bar state is borrowed.
-    paths
-        .into_iter()
-        .map(|(name, path, is_app)| {
-            let icon = start_icons::get(hwnd, &path, px);
-            let sub = if path.starts_with(start_search::APPS_FOLDER) {
-                "App".to_string()
-            } else if is_app {
-                format!("App · {path}")
-            } else {
-                path
-            };
-            Row { name, sub, icon }
-        })
-        .collect()
-}
-
 pub(super) unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
@@ -60,7 +21,17 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         let top = tile_top(raw_top, s.start_tiles.len(), &c, &m);
         (top, max_rows(&c, &m), view(false, s.start_tiles.len(), top, &c, &m), sc(&s, 28))
     });
-    let list = if searching { rows(hwnd, rows_shown, px) } else { vec![] };
+    if searching {
+        START.with(|st| {
+            if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd && !st.closing) {
+                if start_icons::rows_missing(st, rows_shown, px) {
+                    start_icons::request_tiles(hwnd, st);
+                }
+            }
+        });
+    }
+    let mut subtitle =
+        START.with(|st| st.borrow_mut().as_mut().map(|st| std::mem::take(&mut st.row_subtitle)).unwrap_or_default());
     if !searching {
         STATE.with(|s| {
             let s = s.borrow();
@@ -112,13 +83,14 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let sel = st.sel.filter(|_| st.foot_sel.is_none());
 
                 if searching {
-                    if list.is_empty() && rows_shown > 0 {
+                    if st.results.is_empty() && rows_shown > 0 {
                         let mut r = RECT { left: 0, top: m.top, right: c.right, bottom: m.top + m.row * 2 };
                         SetTextColor(mem, dim);
                         let msg = if st.scanning { "Searching…" } else { "No results" };
                         text(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     }
-                    for (i, row) in list.iter().enumerate() {
+                    for (i, &index) in st.results.iter().take(rows_shown).enumerate() {
+                        let row = &st.index[index];
                         let r = row_rect(i, &c, &m);
                         if sel == Some(i) || st.hover == Some(i) {
                             fill(mem, &r, sel_bg);
@@ -132,7 +104,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                                 fill(mem, &bar, accent);
                             }
                         }
-                        if let Some(icon) = &row.icon {
+                        if let Some(icon) = start_icons::row_icon(st, &row.path, px) {
                             icon.draw(mem, &r, px, sc(&s, 14));
                         }
                         let tx = r.left + sc(&s, 14) + px + sc(&s, 12);
@@ -151,7 +123,14 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                             bottom: r.bottom - sc(&s, 4),
                         };
                         SetTextColor(mem, dim);
-                        text(mem, &row.sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS);
+                        let sub = if row.path.starts_with(start_search::APPS_FOLDER) {
+                            "App"
+                        } else if row.is_app {
+                            app_subtitle(&mut subtitle, &row.path)
+                        } else {
+                            &row.path
+                        };
+                        text(mem, sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS);
                     }
                 } else {
                     let mut hr =
@@ -199,6 +178,32 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             });
         });
     }
+    START.with(|st| {
+        if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd) {
+            st.row_subtitle = subtitle;
+        }
+    });
     surface::end(frame, hdc);
     let _ = EndPaint(hwnd, &ps);
+}
+
+fn app_subtitle<'a>(buffer: &'a mut String, path: &str) -> &'a str {
+    buffer.clear();
+    buffer.push_str("App · ");
+    buffer.push_str(path);
+    buffer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subtitle_reuses_capacity() {
+        let mut buffer = String::with_capacity(128);
+        let ptr = buffer.as_ptr();
+        assert_eq!(app_subtitle(&mut buffer, "first"), "App · first");
+        assert_eq!(app_subtitle(&mut buffer, "second"), "App · second");
+        assert_eq!(buffer.as_ptr(), ptr);
+    }
 }

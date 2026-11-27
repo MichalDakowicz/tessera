@@ -26,6 +26,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             foot_sel: None,
             glyph: STATE.with(|s| start_footer::glyph_font(sc(&s.borrow(), 16))),
             icons: Default::default(),
+            row_subtitle: String::new(),
             icons_pending: false,
             brush: CreateSolidBrush(bg),
             sort,
