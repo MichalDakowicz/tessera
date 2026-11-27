@@ -145,13 +145,19 @@ pub(super) fn request_tiles(hwnd: HWND, st: &mut Start) {
 
 /// Load the shell images of the tiles on screen that the cache lacks, then repaint. Runs from
 /// a posted message, never from `WM_PAINT`, so a slow shell lookup does not stall a frame.
+/// The request stays pending for the whole pass: a paint the shell dispatches meanwhile posts
+/// no duplicate, and the repaint after it asks again for anything still missing.
 pub(super) unsafe fn load_tiles(hwnd: HWND) {
-    let Some(edit) = menu_edit(hwnd) else { return };
+    load_missing(hwnd);
     START.with(|st| {
-        if let Some(st) = st.borrow_mut().as_mut() {
+        if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd) {
             st.icons_pending = false;
         }
     });
+}
+
+unsafe fn load_missing(hwnd: HWND) {
+    let Some(edit) = menu_edit(hwnd) else { return };
     if is_searching(edit) {
         return;
     }
