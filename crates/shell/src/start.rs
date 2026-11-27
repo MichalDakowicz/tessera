@@ -7,15 +7,18 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use super::*;
 use tessera_core::SearchSort;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Shell::SetWindowSubclass;
 
+#[path = "start_apps.rs"]
+mod start_apps;
+#[path = "start_icons.rs"]
+mod start_icons;
 #[path = "start_keys.rs"]
 mod start_keys;
 #[path = "start_layout.rs"]
@@ -24,14 +27,16 @@ mod start_layout;
 mod start_open;
 #[path = "start_paint.rs"]
 mod start_paint;
+#[path = "start_scan.rs"]
+mod start_scan;
 #[path = "start_search.rs"]
 mod start_search;
 #[path = "start_window.rs"]
 mod start_window;
 
 use start_layout::*;
-use start_search::{scan_apps, scan_files, Entry};
-use start_window::{edit_proc, start_proc};
+use start_search::Entry;
+use start_window::start_proc;
 
 const START_CLASS: PCWSTR = w!("TesseraStart");
 pub(crate) const WM_START_FILES: u32 = WM_APP + 2;
@@ -48,15 +53,13 @@ struct Start {
     results: Vec<usize>,
     sel: Option<usize>,
     hover: Option<usize>,
-    icons: HashMap<String, HICON>,
+    icons: HashMap<String, Rc<start_icons::Icon>>,
     brush: HBRUSH,
     sort: SearchSort,
     scanning: bool,
     closing: bool,
-    /// Where the folder scan leaves its result before posting `WM_START_FILES`. Shared with the
-    /// scan thread, so the list is freed with whichever side lets go last, even if the menu
-    /// closes before the notice arrives.
-    files: Arc<Mutex<Option<Vec<Entry>>>>,
+    /// Batches are only retained while the menu or its scan worker is alive.
+    scan: start_scan::Results,
     cancel: Arc<AtomicBool>,
 }
 
@@ -94,7 +97,7 @@ pub unsafe fn toggle_menu(bar: HWND, button: RECT) {
     if let Some(win) = open {
         dismiss(win, false);
     } else if !just_lost_focus(closed_at, GetTickCount64()) {
-        show(bar, button);
+        start_open::show(bar, button);
     }
 }
 
@@ -150,24 +153,6 @@ pub unsafe fn retheme() {
     }
 }
 
-/// Drop the icon cache when `extra` more icons would push it past its bound. Done before a frame
-/// loads its rows, so an icon already loaded for the frame is never destroyed under it.
-unsafe fn trim_icons(st: &mut Start, extra: usize) {
-    if st.icons.len() + extra > 96 {
-        for (_, h) in st.icons.drain() {
-            if !h.is_invalid() {
-                let _ = DestroyIcon(h);
-            }
-        }
-        logo::clear_cache();
-    }
-}
-
-unsafe fn icon_for(st: &mut Start, path: &str) -> HICON {
-    trim_icons(st, 0);
-    *st.icons.entry(path.to_string()).or_insert_with(|| file_icon(Path::new(path)))
-}
-
 fn is_searching(edit: HWND) -> bool {
     unsafe { GetWindowTextLengthW(edit) > 0 }
 }
@@ -182,56 +167,9 @@ fn edit_text(edit: HWND) -> String {
     }
 }
 
-// ---------------------------------------------------------------- show
-
-unsafe fn show(bar: HWND, button: RECT) {
-    if is_open() {
-        return;
-    }
-    let Some((win, edit, sort, paths, bg)) = start_open::create(bar, button) else { return };
-    let scanning = !paths.is_empty();
-    let files = Arc::new(Mutex::new(None));
-    let cancel = Arc::new(AtomicBool::new(false));
-    START.with(|st| {
-        *st.borrow_mut() = Some(Start {
-            win,
-            edit,
-            index: scan_apps(),
-            results: Vec::new(),
-            sel: None,
-            hover: None,
-            icons: HashMap::new(),
-            brush: CreateSolidBrush(bg),
-            sort,
-            scanning,
-            closing: false,
-            files: files.clone(),
-            cancel: cancel.clone(),
-        });
-    });
-    if scanning {
-        let h = bar.0 as isize;
-        std::thread::spawn(move || {
-            let Some(found) = scan_files(paths, &cancel) else { return };
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            if let Ok(mut slot) = files.lock() {
-                *slot = Some(found);
-            }
-            // The resident bar forwards the notice to the current menu, if any.
-            let _ = PostMessageW(Some(HWND(h as *mut c_void)), WM_START_FILES, WPARAM(0), LPARAM(0));
-        });
-    }
-    material::apply(win, false);
-    let _ = ShowWindow(win, SW_SHOW);
-    let _ = SetForegroundWindow(win);
-    let _ = SetFocus(Some(edit));
-}
-
 /// Forward a scan notice from the resident bar, without holding a Start borrow.
 pub(crate) unsafe fn files_ready() {
-    let win = START.with(|st| st.borrow().as_ref().map(|st| st.win));
+    let win = START.with(|st| st.borrow().as_ref().filter(|st| !st.closing).map(|st| st.win));
     if let Some(win) = win {
         SendMessageW(win, WM_START_FILES, None, None);
     }

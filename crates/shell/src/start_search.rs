@@ -8,6 +8,7 @@ use std::time::UNIX_EPOCH;
 use tessera_core::SearchSort;
 
 const MAX_FILES: usize = 150_000;
+pub(super) const APPS_FOLDER: &str = r"shell:AppsFolder\";
 
 pub(super) struct Entry {
     pub(super) name: String,
@@ -16,6 +17,23 @@ pub(super) struct Entry {
     pub(super) is_app: bool,
     pub(super) mtime: u64,
     pub(super) size: u64,
+}
+
+impl Entry {
+    pub(super) fn shell_app(name: String, aumid: &str) -> Self {
+        Self {
+            lname: name.to_lowercase(),
+            name,
+            path: format!("{APPS_FOLDER}{aumid}"),
+            is_app: true,
+            mtime: 0,
+            size: 0,
+        }
+    }
+
+    pub(super) fn aumid(&self) -> Option<&str> {
+        self.path.strip_prefix(APPS_FOLDER)
+    }
 }
 
 // ---------------------------------------------------------------- indexing
@@ -31,7 +49,7 @@ pub(super) fn entry(path: &Path, is_app: bool) -> Option<Entry> {
     Some(Entry { lname: name.to_lowercase(), name, path: path.to_string_lossy().into_owned(), is_app, mtime, size })
 }
 
-pub(super) fn scan_apps() -> Vec<Entry> {
+pub(super) fn scan_apps(cancel: &AtomicBool) -> Option<Vec<Entry>> {
     let mut roots = vec![];
     if let Some(p) = std::env::var_os("ProgramData") {
         roots.push(PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs"));
@@ -42,8 +60,14 @@ pub(super) fn scan_apps() -> Vec<Entry> {
     let mut out = vec![];
     let mut stack: Vec<(PathBuf, u32)> = roots.into_iter().map(|r| (r, 0)).collect();
     while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             let p = e.path();
             if p.is_dir() {
                 if depth < 5 {
@@ -59,7 +83,7 @@ pub(super) fn scan_apps() -> Vec<Entry> {
             }
         }
     }
-    out
+    Some(out)
 }
 
 pub(super) fn scan_files(roots: Vec<String>, cancel: &AtomicBool) -> Option<Vec<Entry>> {
@@ -116,7 +140,14 @@ fn score_word(e: &Entry, q: &str) -> Option<i32> {
     } else if q.len() >= 3 && subsequence(n, q) {
         200
     } else {
-        return None;
+        // A packaged app's name is localized, but its package name can match English queries.
+        let (family, _) = e.aumid()?.split_once('!')?;
+        let (package, _) = family.rsplit_once('_')?;
+        let alias = package.rsplit('.').next()?;
+        if !alias.as_bytes().windows(q.len()).any(|part| part.eq_ignore_ascii_case(q.as_bytes())) {
+            return None;
+        }
+        300
     };
     Some(base)
 }
@@ -171,5 +202,13 @@ mod tests {
     #[test]
     fn empty_query_matches_nothing() {
         assert!(search(&[app("a")], "  ", SearchSort::Relevance, 5).is_empty());
+    }
+
+    #[test]
+    fn finds_localized_calculator_by_package_name() {
+        let idx =
+            [Entry::shell_app("Kalkulator".into(), "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), app("Calendar")];
+        assert_eq!(search(&idx, "cal", SearchSort::Relevance, 10), vec![1, 0]);
+        assert!(search(&idx, "microsoft", SearchSort::Relevance, 10).is_empty());
     }
 }

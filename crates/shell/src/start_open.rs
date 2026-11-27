@@ -1,8 +1,40 @@
 //! Create the Start window and its edit control.
 use super::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+
+pub(super) unsafe fn show(bar: HWND, button: RECT) {
+    if is_open() {
+        return;
+    }
+    let Some((win, edit, sort, paths, bg)) = create(bar, button) else { return };
+    let scan = Arc::new(Mutex::new(Vec::new()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    START.with(|st| {
+        *st.borrow_mut() = Some(Start {
+            win,
+            edit,
+            index: Vec::new(),
+            results: Vec::new(),
+            sel: None,
+            hover: None,
+            icons: HashMap::new(),
+            brush: CreateSolidBrush(bg),
+            sort,
+            scanning: true,
+            closing: false,
+            scan: Arc::clone(&scan),
+            cancel: Arc::clone(&cancel),
+        });
+    });
+    start_scan::spawn(bar, paths, scan, cancel);
+    material::apply(win, false);
+    let _ = ShowWindow(win, SW_SHOW);
+    let _ = SetForegroundWindow(win);
+    let _ = SetFocus(Some(edit));
+}
 
 /// The bar is a live owner on the UI thread.
-pub(super) unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, COLORREF)> {
+unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, COLORREF)> {
     let (w, h, edge, anchor, sort, paths, font, bg, border) = STATE.with(|s| {
         let s = s.borrow();
         (
@@ -67,4 +99,54 @@ pub(super) unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, Sear
     start_edit::init();
 
     Some((win, edit, sort, paths, bg))
+}
+
+unsafe extern "system" fn edit_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    parent: usize,
+) -> LRESULT {
+    let parent = HWND(parent as *mut c_void);
+    match msg {
+        WM_PAINT if start_edit::wanted() => {
+            start_edit::paint(hwnd);
+            return LRESULT(0);
+        }
+        WM_PAINT => return start_edit::paint_opaque(hwnd, wparam, lparam),
+        WM_IME_STARTCOMPOSITION => start_edit::set_composing(hwnd, true),
+        WM_IME_ENDCOMPOSITION => start_edit::set_composing(hwnd, false),
+        WM_KEYDOWN => {
+            let key = VIRTUAL_KEY(wparam.0 as u16);
+            match key {
+                VK_TAB => return LRESULT(0),
+                VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE => {}
+                VK_LEFT | VK_RIGHT if !is_searching(hwnd) => {}
+                _ => return redraw_edit(hwnd, msg, wparam, lparam),
+            }
+            // No state borrow is held while forwarding the key to the parent.
+            SendMessageW(parent, WM_START_KEY, Some(wparam), None);
+            return LRESULT(0);
+        }
+        // TranslateMessage also queues WM_CHAR for these keys.
+        WM_CHAR if matches!(wparam.0, 0x09 | 0x0D | 0x1B) => return LRESULT(0),
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(hwnd, Some(edit_proc), 1);
+        }
+        _ => {}
+    }
+    redraw_edit(hwnd, msg, wparam, lparam)
+}
+
+unsafe fn redraw_edit(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: called by the live edit subclass with the original message parameters.
+    let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+    // The control draws typing, selection, focus and scrolling itself, outside WM_PAINT, which
+    // leaves alpha 0 on the alpha path. Repaint through our own paint right away.
+    if start_edit::redraws(msg, wparam) && start_edit::wanted() {
+        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+    r
 }

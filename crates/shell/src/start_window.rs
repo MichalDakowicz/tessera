@@ -1,60 +1,8 @@
-//! Start menu window procedures: the menu wndproc (keys, mouse, results, teardown) and the
-//! search box subclass, plus the actions they trigger (recompute, launch, hit testing).
+//! Start menu window procedure and actions for keys, mouse, results and teardown.
 
 use super::start_keys::move_selection;
 use super::start_search::search;
 use super::*;
-use windows::Win32::UI::Shell::DefSubclassProc;
-
-pub(super) unsafe extern "system" fn edit_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    parent: usize,
-) -> LRESULT {
-    let parent = HWND(parent as *mut c_void);
-    match msg {
-        WM_PAINT if start_edit::wanted() => {
-            start_edit::paint(hwnd);
-            return LRESULT(0);
-        }
-        WM_PAINT => return start_edit::paint_opaque(hwnd, wparam, lparam),
-        WM_IME_STARTCOMPOSITION => start_edit::set_composing(hwnd, true),
-        WM_IME_ENDCOMPOSITION => start_edit::set_composing(hwnd, false),
-        WM_KEYDOWN => {
-            let key = VIRTUAL_KEY(wparam.0 as u16);
-            match key {
-                VK_TAB => return LRESULT(0),
-                VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE => {}
-                VK_LEFT | VK_RIGHT if !is_searching(hwnd) => {}
-                _ => return redraw_edit(hwnd, msg, wparam, lparam),
-            }
-            // No state borrow is held while forwarding the key to the parent.
-            SendMessageW(parent, WM_START_KEY, Some(wparam), None);
-            return LRESULT(0);
-        }
-        // TranslateMessage also queues WM_CHAR for these keys.
-        WM_CHAR if matches!(wparam.0, 0x09 | 0x0D | 0x1B) => return LRESULT(0),
-        WM_NCDESTROY => {
-            let _ = RemoveWindowSubclass(hwnd, Some(edit_proc), 1);
-        }
-        _ => {}
-    }
-    redraw_edit(hwnd, msg, wparam, lparam)
-}
-
-unsafe fn redraw_edit(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // SAFETY: called by the live edit subclass with the original message parameters.
-    let r = DefSubclassProc(hwnd, msg, wparam, lparam);
-    // The control draws typing, selection, focus and scrolling itself, outside WM_PAINT, which
-    // leaves alpha 0 on the alpha path. Repaint through our own paint right away.
-    if start_edit::redraws(msg, wparam) && start_edit::wanted() {
-        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
-    }
-    r
-}
 
 unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
     let Some(edit) = menu_edit(hwnd) else { return };
@@ -183,16 +131,17 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_START_FILES => {
-            // The scan left its result in the slot this window owns; a stale notice finds it empty.
+            // The worker may have posted both batches before this notice is dispatched.
             let got = START.with(|st| {
                 let mut st = st.borrow_mut();
-                let Some(st) = st.as_mut() else { return false };
-                let files = st.files.lock().ok().and_then(|mut slot| slot.take());
-                files.is_some_and(|files| {
-                    st.index.extend(files);
-                    st.scanning = false;
-                    true
-                })
+                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
+                let batches = st.scan.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
+                let got = !batches.is_empty();
+                for batch in batches {
+                    st.index.extend(batch.entries);
+                    st.scanning = !batch.done;
+                }
+                got
             });
             if got {
                 recompute(hwnd, false);
@@ -232,14 +181,10 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         WM_DESTROY => {
             let closed = START.with(|st| st.borrow_mut().take_if(|st| st.win == hwnd));
             if let Some(st) = closed {
-                st.cancel.store(true, Ordering::Relaxed);
+                start_scan::cancel(&st.scan, &st.cancel);
                 start_edit::exit();
                 surface::release(surface::Slot::Start);
-                for h in st.icons.into_values() {
-                    if !h.is_invalid() {
-                        let _ = DestroyIcon(h);
-                    }
-                }
+                drop(st.icons);
                 logo::clear_cache();
                 let _ = DeleteObject(st.brush.into());
             }

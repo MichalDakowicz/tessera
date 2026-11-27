@@ -38,3 +38,4 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Start opens next to its button on every screen edge and stays in the monitor work area
 - Clicking the Start button again closes the menu
 - Moves through Start tiles and search results with the arrow keys and opens them with Enter
+- Finds Store apps such as Calculator in Start search, even without a shortcut
