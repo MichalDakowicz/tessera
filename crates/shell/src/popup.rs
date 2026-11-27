@@ -1,0 +1,183 @@
+//! Group and window-list popup: sizing, show, paint and window procedure.
+
+use super::*;
+
+pub(crate) const POPUP_CLASS: PCWSTR = w!("TesseraPopup");
+
+pub(crate) fn popup_row(s: &State) -> i32 {
+    sc(s, 36)
+}
+
+/// Rows in the open popup: a group's items, or the listed windows.
+pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
+    if s.popup_wins.is_empty() {
+        s.pins.get(pin).map_or(0, |p| p.items.len())
+    } else {
+        s.popup_wins.len()
+    }
+}
+
+/// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
+/// anchored to the button's screen rect.
+pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
+    let (w, h, edge) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.popup_wins = wins;
+        let n = popup_len(&s, pin).max(1) as i32;
+        let width = if s.popup_wins.is_empty() { 240 } else { 300 };
+        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position)
+    });
+    let (x, y) = match edge {
+        Edge::Bottom => (button.left, button.top - h),
+        Edge::Top => (button.left, button.bottom),
+        Edge::Left => (button.right, button.top),
+        Edge::Right => (button.left - w, button.top),
+    };
+    let sw = GetSystemMetrics(SM_CXSCREEN);
+    let sh = GetSystemMetrics(SM_CYSCREEN);
+    let (x, y) = (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)));
+    STATE.with(|s| s.borrow_mut().popup = Some((pin, None)));
+    let Ok(hinst) = GetModuleHandleW(None) else { return };
+    let Ok(p) = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        POPUP_CLASS,
+        w!(""),
+        WS_POPUP | WS_VISIBLE | WS_BORDER,
+        x,
+        y,
+        w,
+        h,
+        Some(bar),
+        None,
+        Some(hinst.into()),
+        None,
+    ) else {
+        return;
+    };
+    let _ = SetForegroundWindow(p);
+}
+
+pub(crate) unsafe fn paint_popup(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let c = client_rect(hwnd);
+    STATE.with(|s| {
+        let s = s.borrow();
+        let Some((pin, hover)) = s.popup else { return };
+        let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
+        let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
+        let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
+        let hov = if dark { COLORREF(0x00404040) } else { COLORREF(0x00D0D0D0) };
+        fill(hdc, &c, bg);
+        let old = SelectObject(hdc, s.font.into());
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, fg);
+        let row = popup_row(&s);
+        let px = icon_px(&s);
+        let pad = sc(&s, 4);
+        let text_x = sc(&s, 10) + px + sc(&s, 10);
+        if popup_len(&s, pin) == 0 {
+            let mut r = c;
+            text(hdc, "Empty group. Add items in tessera settings.", &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        let row_rect = |i: usize| RECT {
+            left: pad,
+            top: pad + i as i32 * row,
+            right: c.right - pad,
+            bottom: pad + (i as i32 + 1) * row,
+        };
+        if s.popup_wins.is_empty() {
+            for (i, it) in s.pins[pin].items.iter().enumerate() {
+                let r = row_rect(i);
+                if hover == Some(i) {
+                    fill(hdc, &r, hov);
+                }
+                draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10)));
+                let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+        } else {
+            for (i, h) in s.popup_wins.iter().enumerate() {
+                let Some(w) = s.wins.iter().find(|w| w.hwnd == *h) else { continue };
+                let r = row_rect(i);
+                if hover == Some(i) {
+                    fill(hdc, &r, hov);
+                }
+                match &w.img {
+                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - img.px) / 2),
+                    None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
+                }
+                let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
+                text(hdc, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+        }
+        SelectObject(hdc, old);
+    });
+    let _ = EndPaint(hwnd, &ps);
+}
+
+pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            paint_popup(hwnd);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_MOUSEMOVE => {
+            let p = point(lparam);
+            let row = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let r = popup_row(&s);
+                let pad = sc(&s, 4);
+                let Some((pin, old)) = s.popup else { return false };
+                let i = ((p.y - pad) / r) as usize;
+                let new = (p.y >= pad && i < popup_len(&s, pin)).then_some(i);
+                s.popup = Some((pin, new));
+                old != new
+            });
+            if row {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            // A window row focuses that window; a group row launches its item.
+            let (win, target) = STATE.with(|s| {
+                let s = s.borrow();
+                let Some((pin, Some(i))) = s.popup else { return (None, None) };
+                if s.popup_wins.is_empty() {
+                    (None, s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone()))
+                } else {
+                    (s.popup_wins.get(i).copied(), None)
+                }
+            });
+            let _ = DestroyWindow(hwnd);
+            if let Some(h) = win {
+                toggle(h, HWND::default());
+            }
+            if let Some(t) = target {
+                let t = wide(&t);
+                ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        // Losing focus (click elsewhere) dismisses the popup.
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) == 0 => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.popup = None;
+                s.popup_wins.clear();
+            });
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}

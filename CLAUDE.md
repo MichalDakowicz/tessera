@@ -12,7 +12,16 @@ this repo is run; the rules below are adapted from it.
 ```
 crates/core    shared config schema (serde). The contract between the two apps.
 crates/shell   tessera.exe, the resident process.
-  main.rs        app bar, window tracking, layout, paint, context menu, group popups, main loop
+  main.rs        module list, State/Kind/Btn, the STATE thread_local, the main loop
+  bar.rs         bar window: wndproc, docking, config apply, clock timer
+  cfg.rs         config loading and small helpers (paths, strings, colours, icons)
+  pins.rs        Pin building and freeing, pin editing in the local Pinned grid
+  wins.rs        open-window tracking, rescans, grouping windows under pins
+  layout.rs      bar metrics and button layout
+  paint.rs       bar painting, double buffered
+  input.rs       hit testing and left clicks
+  menu.rs        bar context menu
+  popup.rs       group and window-list popup
   start.rs       Start menu: search box, pinned tiles, ranked results, folder scan
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
@@ -149,9 +158,9 @@ not there either, say so and stop before claiming a build passed.
 
 ## 10. Code shape
 
-- Roughly 200 lines per file as a soft cap. `shell/src/main.rs` is about 1,400 lines and
-  `start.rs` about 600. Split `main.rs` by area (bar, layout, paint, popup, windows, pins)
-  the next time it is touched, in its own `chore/` commit before the feature change.
+- Roughly 200 lines per file as a soft cap. `shell/src/main.rs` has been split by area (see
+  section 0); `start.rs` is about 600 and should be split the next time it is touched, in its
+  own `chore/` commit before the feature change.
 - Keep `unsafe` Win32 calls in small functions with the invariant stated. Never hold a
   `STATE` borrow across a call that can pump messages (`ShellExecute`, `SetForegroundWindow`,
   `SendMessage`, `DestroyWindow`, `TrackPopupMenu`).

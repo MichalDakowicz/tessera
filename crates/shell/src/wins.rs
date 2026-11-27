@@ -1,0 +1,167 @@
+//! Open-window tracking: icons, titles, eligibility, rescans, and grouping under pins.
+
+use super::*;
+
+/// Whether a window belongs to a pin: same exe, or same packaged-app id.
+pub(crate) fn same_app(p: &Pin, w: &Win) -> bool {
+    (!p.exe.is_empty() && p.exe == w.exe)
+        || p.aumid.as_deref().zip(w.aumid.as_deref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
+pub(crate) fn pin_wins(s: &State, pin: usize) -> Vec<usize> {
+    (0..s.wins.len()).filter(|&i| same_app(&s.pins[pin], &s.wins[i])).collect()
+}
+
+pub(crate) fn pinned_exe(s: &State, w: &Win) -> bool {
+    s.pins.iter().any(|p| same_app(p, w))
+}
+
+/// Key that makes windows share one button: the packaged-app id, else the exe.
+pub(crate) fn app_key(w: &Win) -> String {
+    match (&w.aumid, w.exe.is_empty()) {
+        (Some(a), _) => a.to_lowercase(),
+        (None, false) => w.exe.clone(),
+        (None, true) => format!("hwnd:{}", w.hwnd.0 as usize),
+    }
+}
+
+/// Windows that are not under a pin, grouped by app in order of first appearance.
+/// Each group is the indices into `s.wins`.
+pub(crate) fn groups(s: &State) -> Vec<Vec<usize>> {
+    let mut keys: Vec<String> = vec![];
+    let mut out: Vec<Vec<usize>> = vec![];
+    for (i, w) in s.wins.iter().enumerate() {
+        if pinned_exe(s, w) {
+            continue;
+        }
+        let k = app_key(w);
+        match keys.iter().position(|x| *x == k) {
+            Some(g) => out[g].push(i),
+            None => {
+                keys.push(k);
+                out.push(vec![i]);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) unsafe fn window_icon(h: HWND) -> HICON {
+    for kind in [1usize, 2, 0] {
+        let mut r = 0usize;
+        let ok = SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut r));
+        if ok.0 != 0 && r != 0 {
+            return HICON(r as *mut c_void);
+        }
+    }
+    for idx in [GCLP_HICONSM, GCLP_HICON] {
+        let c = GetClassLongPtrW(h, idx);
+        if c != 0 {
+            return HICON(c as *mut c_void);
+        }
+    }
+    LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+}
+
+pub(crate) unsafe fn window_title(h: HWND) -> String {
+    let mut buf = [0u16; 256];
+    let n = GetWindowTextW(h, &mut buf);
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+pub(crate) unsafe fn window_exe_path(h: HWND) -> String {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(h, Some(&mut pid));
+    let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        return String::new();
+    };
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+    let _ = CloseHandle(proc);
+    if ok {
+        String::from_utf16_lossy(&buf[..len as usize])
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) unsafe fn eligible(h: HWND, own: HWND) -> bool {
+    if h == own || !IsWindowVisible(h).as_bool() {
+        return false;
+    }
+    let no_owner = GetWindow(h, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true);
+    let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+    let tool = ex & WS_EX_TOOLWINDOW.0 != 0;
+    let app = ex & WS_EX_APPWINDOW.0 != 0;
+    if tool && !app || (!no_owner && !app) {
+        return false;
+    }
+    let mut cloaked = 0u32;
+    let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4);
+    cloaked == 0 && GetWindowTextLengthW(h) > 0
+}
+
+pub(crate) unsafe extern "system" fn enum_cb(h: HWND, lparam: LPARAM) -> BOOL {
+    (*(lparam.0 as *mut Vec<HWND>)).push(h);
+    TRUE
+}
+
+pub(crate) unsafe fn make_win(h: HWND) -> Win {
+    let path = window_exe_path(h);
+    let exe = file_name_lower(Path::new(&path));
+    let px = STATE.with(|s| icon_px(&s.borrow()));
+    // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
+    // The UWP frame host's own exe icon would be wrong, so those keep the window icon.
+    let aumid = shellimg::window_aumid(h).or_else(|| shellimg::process_aumid(h));
+    let img = aumid.as_deref().and_then(|a| shellimg::from_aumid(a, px)).or_else(|| {
+        if path.is_empty() || exe == "applicationframehost.exe" {
+            None
+        } else {
+            shellimg::from_path(Path::new(&path), px)
+        }
+    });
+    Win { hwnd: h, title: window_title(h), exe, icon: window_icon(h), img, aumid, path }
+}
+
+/// Re-sync the window list, keeping existing buttons in place.
+pub(crate) unsafe fn rescan(own: HWND) {
+    logo::clear_cache();
+    let mut all: Vec<HWND> = vec![];
+    let _ = EnumWindows(Some(enum_cb), LPARAM(&mut all as *mut Vec<HWND> as isize));
+    let found: Vec<HWND> = all.into_iter().filter(|&h| eligible(h, own)).collect();
+    let old = STATE.with(|s| std::mem::take(&mut s.borrow_mut().wins));
+    let mut new: Vec<Win> = old.into_iter().filter(|w| found.contains(&w.hwnd)).collect();
+    for h in found {
+        if !new.iter().any(|w| w.hwnd == h) {
+            new.push(make_win(h));
+        }
+    }
+    STATE.with(|s| s.borrow_mut().wins = new);
+    let _ = InvalidateRect(Some(own), None, false);
+}
+
+pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
+    let (title, icon) = (window_title(h), window_icon(h));
+    let changed = STATE.with(|s| {
+        s.borrow_mut().wins.iter_mut().find(|w| w.hwnd == h).is_some_and(|w| {
+            w.title = title;
+            std::mem::replace(&mut w.icon, icon) != icon
+        })
+    });
+    if changed {
+        logo::clear_cache();
+    }
+    let _ = InvalidateRect(Some(own), None, false);
+}
+
+pub(crate) unsafe fn toggle(h: HWND, active: HWND) {
+    if IsIconic(h).as_bool() {
+        let _ = ShowWindow(h, SW_RESTORE);
+        let _ = SetForegroundWindow(h);
+    } else if h == active {
+        let _ = ShowWindow(h, SW_MINIMIZE);
+    } else {
+        let _ = SetForegroundWindow(h);
+    }
+}

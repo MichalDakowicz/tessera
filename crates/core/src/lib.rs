@@ -31,12 +31,20 @@ impl Default for Theme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThemeMode { System, Light, Dark }
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
 
 /// Solid is the cheapest; blur effects cost GPU/RAM so they are opt-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Backdrop { Solid, Acrylic, Mica }
+pub enum Backdrop {
+    Solid,
+    Acrylic,
+    Mica,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Taskbar {
@@ -49,7 +57,9 @@ pub struct Taskbar {
     pub sync_windows_pins: bool,
 }
 
-fn yes() -> bool { true }
+fn yes() -> bool {
+    true
+}
 
 impl Default for Taskbar {
     fn default() -> Self {
@@ -59,11 +69,19 @@ impl Default for Taskbar {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Edge { Top, Bottom, Left, Right }
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Anchor { Left, Center }
+pub enum Anchor {
+    Left,
+    Center,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Grid {
@@ -91,10 +109,19 @@ pub enum Placement {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Slot {
     Empty,
-    App { path: String, label: Option<String> },
-    Folder { path: String, label: Option<String> },
+    App {
+        path: String,
+        label: Option<String>,
+    },
+    Folder {
+        path: String,
+        label: Option<String>,
+    },
     /// One slot that opens a popup of several items.
-    Group { label: String, items: Vec<Slot> },
+    Group {
+        label: String,
+        items: Vec<Slot>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,11 +139,21 @@ impl Default for Search {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SearchSort { Relevance, Recent, Name, Size, Modified }
+pub enum SearchSort {
+    Relevance,
+    Recent,
+    Name,
+    Size,
+    Modified,
+}
 
 impl Config {
-    pub fn to_json(&self) -> serde_json::Result<String> { serde_json::to_string_pretty(self) }
-    pub fn from_json(s: &str) -> serde_json::Result<Self> { serde_json::from_str(s) }
+    pub fn to_json(&self) -> serde_json::Result<String> {
+        serde_json::to_string_pretty(self)
+    }
+    pub fn from_json(s: &str) -> serde_json::Result<Self> {
+        serde_json::from_str(s)
+    }
 }
 
 #[cfg(test)]
@@ -127,7 +164,10 @@ mod tests {
     fn roundtrip() {
         let mut c = Config::default();
         c.grids.push(Grid {
-            name: "agents".into(), placement: Placement::NextToStart, columns: 2, rows: 2,
+            name: "agents".into(),
+            placement: Placement::NextToStart,
+            columns: 2,
+            rows: 2,
             slots: vec![Slot::Group { label: "Agents".into(), items: vec![Slot::Empty] }],
         });
         let back = Config::from_json(&c.to_json().unwrap()).unwrap();

@@ -70,7 +70,9 @@ fn entry(path: &Path, is_app: bool) -> Option<Entry> {
     let name = if is_app { path.file_stem()? } else { path.file_name()? }.to_string_lossy().into_owned();
     let (mtime, size) = std::fs::metadata(path)
         .ok()
-        .map(|m| (m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()), m.len()))
+        .map(|m| {
+            (m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()), m.len())
+        })
         .unwrap_or((0, 0));
     Some(Entry { lname: name.to_lowercase(), name, path: path.to_string_lossy().into_owned(), is_app, mtime, size })
 }
@@ -96,7 +98,9 @@ fn scan_apps() -> Vec<Entry> {
                 continue;
             }
             let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if matches!(ext.as_str(), "lnk" | "exe" | "url") && !p.to_string_lossy().to_lowercase().contains("uninstall") {
+            if matches!(ext.as_str(), "lnk" | "exe" | "url")
+                && !p.to_string_lossy().to_lowercase().contains("uninstall")
+            {
                 out.extend(entry(&p, true));
             }
         }
@@ -137,12 +141,19 @@ fn subsequence(hay: &str, needle: &str) -> bool {
 
 fn score_word(e: &Entry, q: &str) -> Option<i32> {
     let n = &e.lname;
-    let base = if n == q {1000}
-    else if n.starts_with(q) {800}
-    else if n.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {600}
-    else if n.contains(q) {400}
-    else if q.len() >= 3 && subsequence(n, q) {200}
-    else {return None};
+    let base = if n == q {
+        1000
+    } else if n.starts_with(q) {
+        800
+    } else if n.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {
+        600
+    } else if n.contains(q) {
+        400
+    } else if q.len() >= 3 && subsequence(n, q) {
+        200
+    } else {
+        return None;
+    };
     Some(base)
 }
 
@@ -160,9 +171,10 @@ fn search(index: &[Entry], query: &str, sort: SearchSort, limit: usize) -> Vec<u
     if words.is_empty() {
         return vec![];
     }
-    let mut hits: Vec<(usize, i32)> = index.iter().enumerate().filter_map(|(i, e)| score(e, &words).map(|s| (i, s))).collect();
+    let mut hits: Vec<(usize, i32)> =
+        index.iter().enumerate().filter_map(|(i, e)| score(e, &words).map(|s| (i, s))).collect();
     match sort {
-        SearchSort::Relevance => hits.sort_by(|a, b| b.1.cmp(&a.1)),
+        SearchSort::Relevance => hits.sort_by_key(|a| std::cmp::Reverse(a.1)),
         SearchSort::Name => hits.sort_by(|a, b| index[a.0].lname.cmp(&index[b.0].lname)),
         SearchSort::Recent | SearchSort::Modified => hits.sort_by(|a, b| index[b.0].mtime.cmp(&index[a.0].mtime)),
         SearchSort::Size => hits.sort_by(|a, b| index[b.0].size.cmp(&index[a.0].size)),
@@ -206,11 +218,19 @@ fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
 }
 
 fn item_rect(i: usize, searching: bool, c: &RECT, m: &Metrics) -> RECT {
-    if searching { row_rect(i, c, m) } else { tile_rect(i, c, m) }
+    if searching {
+        row_rect(i, c, m)
+    } else {
+        tile_rect(i, c, m)
+    }
 }
 
 fn item_count(st: &Start, s: &State, searching: bool) -> usize {
-    if searching { st.results.len() } else { s.start_tiles.len() }
+    if searching {
+        st.results.len()
+    } else {
+        s.start_tiles.len()
+    }
 }
 
 unsafe fn icon_for(st: &mut Start, path: &str) -> HICON {
@@ -270,8 +290,14 @@ pub unsafe fn show(bar: HWND, button: RECT) {
         START_CLASS,
         w!(""),
         WS_POPUP | WS_BORDER,
-        x, y, w, h,
-        Some(bar), None, Some(hinst.into()), None,
+        x,
+        y,
+        w,
+        h,
+        Some(bar),
+        None,
+        Some(hinst.into()),
+        None,
     ) else {
         return;
     };
@@ -282,8 +308,14 @@ pub unsafe fn show(bar: HWND, button: RECT) {
         w!("EDIT"),
         w!(""),
         WS_CHILD | WS_VISIBLE | WINDOW_STYLE(0x80), // ES_AUTOHSCROLL
-        m.pad, m.pad, w - m.pad * 2 - 2, m.edit_h,
-        Some(win), None, Some(hinst.into()), None,
+        m.pad,
+        m.pad,
+        w - m.pad * 2 - 2,
+        m.edit_h,
+        Some(win),
+        None,
+        Some(hinst.into()),
+        None,
     ) else {
         let _ = DestroyWindow(win);
         return;
@@ -323,7 +355,14 @@ pub unsafe fn show(bar: HWND, button: RECT) {
     let _ = SetFocus(Some(edit));
 }
 
-unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, parent: usize) -> LRESULT {
+unsafe extern "system" fn edit_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    parent: usize,
+) -> LRESULT {
     let parent = HWND(parent as *mut c_void);
     match msg {
         WM_KEYDOWN if matches!(wparam.0 as u16, 0x26 | 0x28 | 0x0D | 0x1B) => {
@@ -382,17 +421,32 @@ unsafe fn paint(hwnd: HWND) {
                     if st.sel == i || st.hover == Some(i) {
                         fill(mem, &r, sel_bg);
                         if st.sel == i {
-                            let bar = RECT { left: r.left, top: r.top + sc(&s, 8), right: r.left + sc(&s, 3), bottom: r.bottom - sc(&s, 8) };
+                            let bar = RECT {
+                                left: r.left,
+                                top: r.top + sc(&s, 8),
+                                right: r.left + sc(&s, 3),
+                                bottom: r.bottom - sc(&s, 8),
+                            };
                             fill(mem, &bar, accent);
                         }
                     }
                     let icon = icon_for(st, &path);
                     draw_icon(mem, icon, &r, px, Some(sc(&s, 14)));
                     let tx = r.left + sc(&s, 14) + px + sc(&s, 12);
-                    let mut nr = RECT { left: tx, top: r.top + sc(&s, 6), right: r.right - sc(&s, 12), bottom: r.top + m.row / 2 + sc(&s, 2) };
+                    let mut nr = RECT {
+                        left: tx,
+                        top: r.top + sc(&s, 6),
+                        right: r.right - sc(&s, 12),
+                        bottom: r.top + m.row / 2 + sc(&s, 2),
+                    };
                     SetTextColor(mem, fg);
                     text(mem, &name, &mut nr, DT_SINGLELINE | DT_END_ELLIPSIS);
-                    let mut pr = RECT { left: tx, top: r.top + m.row / 2, right: r.right - sc(&s, 12), bottom: r.bottom - sc(&s, 4) };
+                    let mut pr = RECT {
+                        left: tx,
+                        top: r.top + m.row / 2,
+                        right: r.right - sc(&s, 12),
+                        bottom: r.bottom - sc(&s, 4),
+                    };
                     SetTextColor(mem, dim);
                     let sub = if is_app { format!("App · {path}") } else { path.clone() };
                     text(mem, &sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS);
@@ -400,7 +454,16 @@ unsafe fn paint(hwnd: HWND) {
             } else {
                 let mut hr = RECT { left: m.pad, top: m.top - sc(&s, 4), right: c.right, bottom: m.top + sc(&s, 16) };
                 SetTextColor(mem, dim);
-                text(mem, if s.start_tiles.is_empty() { "Pin items with a Start menu grid in tessera settings" } else { "Pinned" }, &mut hr, DT_SINGLELINE);
+                text(
+                    mem,
+                    if s.start_tiles.is_empty() {
+                        "Pin items with a Start menu grid in tessera settings"
+                    } else {
+                        "Pinned"
+                    },
+                    &mut hr,
+                    DT_SINGLELINE,
+                );
                 for (i, t) in s.start_tiles.iter().enumerate() {
                     let r = tile_rect(i, &c, &m);
                     let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
@@ -411,7 +474,12 @@ unsafe fn paint(hwnd: HWND) {
                     }
                     let icon_r = RECT { bottom: r.top + sc(&s, 56), ..r };
                     draw_icon(mem, t.icon, &icon_r, sc(&s, 32), None);
-                    let mut lr = RECT { left: r.left + sc(&s, 4), top: r.top + sc(&s, 56), right: r.right - sc(&s, 4), bottom: r.bottom - sc(&s, 4) };
+                    let mut lr = RECT {
+                        left: r.left + sc(&s, 4),
+                        top: r.top + sc(&s, 56),
+                        right: r.right - sc(&s, 4),
+                        bottom: r.bottom - sc(&s, 4),
+                    };
                     SetTextColor(mem, fg);
                     text(mem, &t.label, &mut lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }

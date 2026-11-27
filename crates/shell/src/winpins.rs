@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 use tessera_core::Slot;
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::CreateEventW;
@@ -24,7 +27,8 @@ pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
 const TASKBAND: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
 
 fn pinned_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+        .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
 }
 
 #[derive(Debug, PartialEq)]
@@ -57,7 +61,7 @@ fn runs(b: &[u8], min: usize) -> Vec<(usize, String, bool)> {
         let mut s: Option<usize> = None;
         let mut text = String::new();
         let mut i = parity;
-        while i + 1 <= b.len() {
+        while i < b.len() {
             let ok = i + 1 < b.len() && b[i + 1] == 0 && (0x20..0x7F).contains(&b[i]);
             if ok {
                 if s.is_none() {
@@ -77,7 +81,13 @@ fn runs(b: &[u8], min: usize) -> Vec<(usize, String, bool)> {
 }
 
 fn is_aumid(s: &str) -> bool {
-    s.contains('!') && s.contains('_') && !s.contains(' ') && !s.contains('\\') && !s.contains('/') && s.len() <= 130 && !s.to_lowercase().ends_with(".png")
+    s.contains('!')
+        && s.contains('_')
+        && !s.contains(' ')
+        && !s.contains('\\')
+        && !s.contains('/')
+        && s.len() <= 130
+        && !s.to_lowercase().ends_with(".png")
 }
 
 /// Pins found in a `Favorites` blob, in order of first appearance.
@@ -174,7 +184,12 @@ pub struct Watch {
 impl Watch {
     pub unsafe fn new() -> Option<Watch> {
         let d: Vec<u16> = pinned_dir().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
-        let dir = FindFirstChangeNotificationW(PCWSTR(d.as_ptr()), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME).ok()?;
+        let dir = FindFirstChangeNotificationW(
+            PCWSTR(d.as_ptr()),
+            false,
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
+        )
+        .ok()?;
         let reg_event = CreateEventW(None, false, false, None).ok()?;
         let mut key = HKEY::default();
         RegOpenKeyExW(HKEY_CURRENT_USER, TASKBAND, None, KEY_NOTIFY, &mut key).ok().ok()?;
@@ -260,7 +275,10 @@ mod live {
     #[ignore]
     fn print_pins() {
         unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
             for s in read() {
                 if let Slot::App { path, .. } = &s {
                     let exe = if path.to_lowercase().ends_with(".lnk") { lnk_exe(Path::new(path)) } else { None };

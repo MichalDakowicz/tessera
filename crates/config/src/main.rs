@@ -135,9 +135,10 @@ fn slot_text(slot: &Slot) -> String {
     };
     match slot {
         Slot::Empty => "+".into(),
-        Slot::App { path, label } | Slot::Folder { path, label } => {
-            label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| if path.is_empty() { "(set path)".into() } else { short(path) })
-        }
+        Slot::App { path, label } | Slot::Folder { path, label } => label
+            .clone()
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| if path.is_empty() { "(set path)".into() } else { short(path) }),
         Slot::Group { label, items } => format!("[{label}]\n{} items", items.len()),
     }
 }
@@ -169,7 +170,12 @@ impl App {
         let t = &mut self.cfg.theme;
         let mut c = false;
         c |= enum_combo(ui, "Theme", &mut t.mode, &[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]);
-        c |= enum_combo(ui, "Backdrop (blur costs GPU/RAM)", &mut t.backdrop, &[Backdrop::Solid, Backdrop::Acrylic, Backdrop::Mica]);
+        c |= enum_combo(
+            ui,
+            "Backdrop (blur costs GPU/RAM)",
+            &mut t.backdrop,
+            &[Backdrop::Solid, Backdrop::Acrylic, Backdrop::Mica],
+        );
         let h = t.accent.trim_start_matches('#');
         let v = u32::from_str_radix(h, 16).unwrap_or(0x22D3EE);
         let mut rgb = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
@@ -197,7 +203,12 @@ impl App {
     fn search_page(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.cfg.search;
         let mut c = ui.checkbox(&mut s.enabled, "Enable search").changed();
-        c |= enum_combo(ui, "Sort by", &mut s.sort, &[SearchSort::Relevance, SearchSort::Recent, SearchSort::Name, SearchSort::Size, SearchSort::Modified]);
+        c |= enum_combo(
+            ui,
+            "Sort by",
+            &mut s.sort,
+            &[SearchSort::Relevance, SearchSort::Recent, SearchSort::Name, SearchSort::Size, SearchSort::Modified],
+        );
         ui.separator();
         ui.label("Extra folders to search (Start menu apps are always included)");
         let mut remove = None;
@@ -318,7 +329,12 @@ impl eframe::App for App {
         egui::SidePanel::left("nav").exact_width(150.0).show(ctx, |ui| {
             ui.heading("tessera");
             ui.separator();
-            for (p, name) in [(Page::Appearance, "Appearance"), (Page::Taskbar, "Taskbar"), (Page::Grids, "Grids"), (Page::Search, "Search")] {
+            for (p, name) in [
+                (Page::Appearance, "Appearance"),
+                (Page::Taskbar, "Taskbar"),
+                (Page::Grids, "Grids"),
+                (Page::Search, "Search"),
+            ] {
                 ui.selectable_value(&mut self.page, p, name);
             }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
