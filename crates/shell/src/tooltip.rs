@@ -83,11 +83,11 @@ pub(crate) unsafe fn hide() {
 }
 
 /// WM_MOUSEHOVER: show the tip for the button under the pointer, unless a press or a pin drag
-/// is in progress.
-pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) {
+/// is in progress. Returns whether the tip is up.
+pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
     let tip = HWND_TIP.get();
     if tip.is_invalid() || wparam.0 as u32 & pointer::MK_LBUTTON != 0 {
-        return;
+        return false;
     }
     let Some((kind, edge, colours, font, max_w, gap)) = STATE.with(|s| {
         let s = s.borrow();
@@ -96,13 +96,13 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) {
         let colours = (rgb(s.pal.menu_bg), rgb(s.pal.menu_text));
         Some((k, s.cfg.taskbar.position, colours, s.font, sc(&s, 420), sc(&s, 6)))
     }) else {
-        return;
+        return false;
     };
     let mut buf = BUF.take();
     fill_text(&mut buf, kind);
     let Some(btn) = button_screen_rect(bar, kind).filter(|_| buf.len() > 1) else {
         BUF.set(buf);
-        return;
+        return false;
     };
     // No borrow is held from here: each SendMessageW runs the control's window procedure.
     let ti = tool(bar, buf.as_mut_ptr());
@@ -120,6 +120,7 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) {
     SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(lp));
     BUF.set(buf);
     SHOWN.set(true);
+    true
 }
 
 /// The text for `kind` into `out`, NUL terminated, or just the NUL when it has none.

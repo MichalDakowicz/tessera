@@ -95,26 +95,50 @@ unsafe fn update(hwnd: HWND, f: impl FnOnce(&mut Pointer)) -> (Pointer, Pointer)
     (a, b)
 }
 
-/// WM_MOUSEMOVE over the bar at `h`. A new button under the pointer hides the tooltip and
-/// asks for a hover message to show the next one, and for a leave message to clear it.
+/// WM_MOUSEMOVE over the bar at `h`. A new button under the pointer hides the tooltip. Any
+/// move asks again for the leave and hover messages Windows has dropped (see `track`).
 pub(crate) unsafe fn moved(hwnd: HWND, h: Option<Kind>, wparam: WPARAM) {
     let left = wparam.0 as u32 & MK_LBUTTON != 0;
     let (a, b) = update(hwnd, |p| p.moved(h, left));
-    if a.hover != b.hover {
+    let changed = a.hover != b.hover;
+    if changed {
         tooltip::hide();
-        let hover = if b.hover.is_some() { TME_HOVER } else { TRACKMOUSEEVENT_FLAGS(0) };
-        let mut tme = TRACKMOUSEEVENT {
-            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-            dwFlags: TME_LEAVE | hover,
-            hwndTrack: hwnd,
-            dwHoverTime: HOVER_DEFAULT,
-        };
-        let _ = TrackMouseEvent(&mut tme);
     }
+    let ask = track::with(|t| t.moved(changed, b.hover.is_some()));
+    if !(ask.leave || ask.hover) {
+        return;
+    }
+    let mut flags = TRACKMOUSEEVENT_FLAGS(0);
+    if ask.leave {
+        flags |= TME_LEAVE;
+    }
+    if ask.hover {
+        flags |= TME_HOVER;
+    }
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: flags,
+        hwndTrack: hwnd,
+        dwHoverTime: HOVER_DEFAULT,
+    };
+    let _ = TrackMouseEvent(&mut tme);
+}
+
+/// WM_MOUSEHOVER: show the tip, and note whether it went up.
+pub(crate) unsafe fn hovered(hwnd: HWND, wparam: WPARAM) {
+    let shown = tooltip::show(hwnd, wparam);
+    track::with(|t| t.hovered(shown));
+}
+
+/// Hide the tip in place (a click); the next move over the same button shows it again.
+pub(crate) unsafe fn hide_tip() {
+    tooltip::hide();
+    track::with(track::Tracking::tip_hidden);
 }
 
 /// WM_MOUSELEAVE.
 pub(crate) unsafe fn left(hwnd: HWND) {
+    track::with(track::Tracking::left);
     let captured = GetCapture() == hwnd;
     update(hwnd, |p| p.leave(captured));
     tooltip::hide();
@@ -122,13 +146,19 @@ pub(crate) unsafe fn left(hwnd: HWND) {
 
 /// WM_LBUTTONDOWN over `h`.
 pub(crate) unsafe fn pressed(hwnd: HWND, h: Option<Kind>) {
-    tooltip::hide();
+    hide_tip();
     update(hwnd, |p| p.down(h));
 }
 
-/// WM_LBUTTONUP, WM_CAPTURECHANGED and WM_CANCELMODE.
+/// WM_LBUTTONUP.
 pub(crate) unsafe fn released(hwnd: HWND) {
     update(hwnd, Pointer::up);
+}
+
+/// WM_CAPTURECHANGED and WM_CANCELMODE: the press ends, and the next move asks for a leave.
+pub(crate) unsafe fn capture_ended(hwnd: HWND) {
+    track::with(track::Tracking::capture_ended);
+    released(hwnd);
 }
 
 #[cfg(test)]

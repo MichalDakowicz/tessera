@@ -60,6 +60,7 @@ mod surface;
 mod theme;
 mod tip_text;
 mod tooltip;
+mod track;
 mod winpins;
 mod wins;
 

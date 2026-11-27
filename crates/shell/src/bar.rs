@@ -85,7 +85,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_MOUSEHOVER => {
-            tooltip::show(hwnd, wparam);
+            pointer::hovered(hwnd, wparam);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -153,12 +153,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         // The Start press lost its capture without a release here.
         WM_CAPTURECHANGED => {
             start::start_cancel();
-            pointer::released(hwnd);
+            pointer::capture_ended(hwnd);
             LRESULT(0)
         }
         WM_CANCELMODE => {
             start::start_cancel();
-            pointer::released(hwnd);
+            pointer::capture_ended(hwnd);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_MBUTTONUP => {
@@ -175,7 +175,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_RBUTTONDOWN => {
-            tooltip::hide();
+            pointer::hide_tip();
             focus::bar_menu_press(false);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
