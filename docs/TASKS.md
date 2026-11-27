@@ -12,7 +12,7 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] shell: icon size, corner radius, spacing, show/hide Start and clock, clock format
 - [ ] shell: backdrop Acrylic / Mica and opacity on bar, popups and Start
 - [ ] shell: floating bar style
-- [ ] shell: window title labels and overflow
+- [x] shell: window title labels and overflow — tests labels_width_cap, shrink_to_icon_only_before_overflow, overflow_slot_exactly_when_icons_do_not_fit, nothing_intersects_the_clock, vertical_titles_go_below_and_keep_the_bar_thin, centred_anchor_with_overflow; clippy 0, release 469504 B (61689d8, 386531f)
 - [ ] config app: plain labels, sections, reset, every new setting, autostart toggle
 
 ## 2. Robustness (`fix/bar-robustness`)
