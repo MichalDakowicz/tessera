@@ -28,6 +28,8 @@ crates/shell   tessera.exe, the resident process.
   paint.rs       bar painting, double buffered
   input.rs       hit testing and left clicks
   menu.rs        bar context menu
+  popover.rs     shared popover style resolver and DWM frame
+  popover/       on-open GDI fonts, work-area placement and slide/fade sampling
   popup.rs       group and window-list popup
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
