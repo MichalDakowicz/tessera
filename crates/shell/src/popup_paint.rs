@@ -30,34 +30,38 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             let (Some((pin, hover)), Some(look)) = (s.popup, s.popup_look.as_ref()) else { return };
             let (p, rows) = (&look.st.c, look.rows);
             fill(hdc, &c, frame.bg(pass, rgb(p.flyout)));
-            // The style's Body font, or the bar's font if GDI could not make it.
-            let body = match look.fonts.body {
-                f if !f.is_invalid() => f,
-                _ if frame.alpha() => s.font_aa,
-                _ => s.font,
-            };
-            let old = SelectObject(hdc, body.into());
+            // The style's fonts, or the bar's font if GDI could not make them.
+            let bar_font = if frame.alpha() { s.font_aa } else { s.font };
+            let old = SelectObject(hdc, look.caption(bar_font).into());
             SetBkMode(hdc, TRANSPARENT);
             let len = popup_len(&s, pin);
             if len == 0 {
                 SetTextColor(hdc, rgb(p.text_secondary));
-                let mut r = c;
-                text(
-                    hdc,
-                    "Empty group. Add items in tessera settings.",
-                    &mut r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
+                let inset = rows.empty_inset();
+                let mut r = RECT { left: c.left + inset, right: c.right - inset, ..c };
+                let flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+                text(hdc, popup_look::EMPTY, &mut r, flags);
             }
+            SelectObject(hdc, look.body(bar_font).into());
             SetTextColor(hdc, rgb(p.text));
             let view = s.popup_view;
             let shown = view.rows(len);
             let hover_fill = if s.popup_down { p.flyout_pressed } else { p.flyout_hover };
+            // One GDI+ graphics, path and brush for this pass's rounded fills, made on the first.
+            let mut round: Option<logo::Round> = None;
+            let mut round_fill = |r: &RECT, col: u32, radius: i32| {
+                if round.is_none() {
+                    round = logo::Round::new(hdc);
+                }
+                if let Some(g) = round.as_mut() {
+                    g.fill(r, rgb(col).0, None, radius);
+                }
+            };
             // One row: rounded hover or pressed fill, icon, then its text.
-            let row = |i: usize, icon: HICON, img: Option<&logo::Img>, label: &str| {
+            let mut row = |i: usize, icon: HICON, img: Option<&logo::Img>, label: &str| {
                 let r = rows.rect(view, i, c.right);
                 if hover == Some(i) {
-                    round_fill(hdc, &r, rgb(hover_fill), rows.radius);
+                    round_fill(&r, hover_fill, rows.radius);
                 }
                 match img {
                     Some(img) => logo::draw(hdc, img, r.left + rows.icon_x, r.top + (rows.row - rows.icon) / 2),
@@ -90,7 +94,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 }
             }
             if let Some(t) = rows.thumb(view, len, c.right, c.bottom) {
-                round_fill(hdc, &t, rgb(p.scroll_thumb), rows.thumb_w / 2);
+                round_fill(&t, p.scroll_thumb, rows.thumb_w / 2);
             }
             SelectObject(hdc, old);
         });

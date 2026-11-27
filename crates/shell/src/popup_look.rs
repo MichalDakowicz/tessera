@@ -17,10 +17,51 @@ impl Look {
     /// is on. Fonts are plain GDI objects: no messages are pumped.
     pub(crate) unsafe fn new(s: &State) -> Look {
         let st = popover::resolve(s);
-        let fonts = popover::fonts::Fonts::new(&st.m, material::alpha_on(s, false));
+        let fonts = popover::fonts::Fonts::flyout(&st.m, material::alpha_on(s, false));
         Look { st, rows: popup_rows::Rows::new(&st.m), fonts, framed: false }
     }
+
+    /// Rows draw in `body`, the empty-state text in `caption`; the bar's font stands in for
+    /// either when GDI could not make it.
+    pub(crate) fn body(&self, fallback: HFONT) -> HFONT {
+        Some(self.fonts.body).filter(|f| !f.is_invalid()).unwrap_or(fallback)
+    }
+
+    pub(crate) fn caption(&self, fallback: HFONT) -> HFONT {
+        Some(self.fonts.caption).filter(|f| !f.is_invalid()).unwrap_or(fallback)
+    }
+
+    /// Popup width for group `pin`'s items, or for the listed pins and windows: wide enough
+    /// for the widest row text, or for the empty-state text, within the style's bounds.
+    /// Measured once per open in a private memory DC; nothing is pumped.
+    pub(crate) unsafe fn width(&self, s: &State, pin: usize) -> i32 {
+        let dc = CreateCompatibleDC(None);
+        if dc.is_invalid() {
+            return self.rows.min_w;
+        }
+        let measure = |font: HFONT, texts: &mut dyn Iterator<Item = &str>| {
+            let old = SelectObject(dc, font.into());
+            let w = texts.map(|t| clock::text_width(dc, t)).max().unwrap_or(0);
+            SelectObject(dc, old);
+            w
+        };
+        let w = if popup_len(s, pin) == 0 {
+            self.rows.empty_width(measure(self.caption(s.font), &mut std::iter::once(EMPTY)))
+        } else if is_list(s) {
+            let pins = s.popup_pins.iter().filter_map(|&i| s.pins.get(i)).map(|p| p.label.as_str());
+            let wins = s.popup_wins.iter().filter_map(|h| s.wins.iter().find(|w| w.hwnd == *h));
+            self.rows.width(measure(self.body(s.font), &mut pins.chain(wins.map(|w| w.title.as_str()))))
+        } else {
+            let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
+            self.rows.width(measure(self.body(s.font), &mut items.iter().map(|it| it.label.as_str())))
+        };
+        let _ = DeleteDC(dc);
+        w
+    }
 }
+
+/// Shown in a group popup with no items.
+pub(crate) const EMPTY: &str = "Empty group. Add items in tessera settings.";
 
 /// Register the popup window class. The class gets `CS_DROPSHADOW` when the default popover
 /// style asks for the system shadow; with DWM rounding on, Windows 11 draws it as the soft

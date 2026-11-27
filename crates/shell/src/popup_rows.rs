@@ -78,6 +78,9 @@ pub(crate) struct Rows {
     /// Scroll thumb width and its inset from the right edge.
     pub thumb_w: i32,
     pub thumb_inset: i32,
+    /// Popup width bounds.
+    pub min_w: i32,
+    pub max_w: i32,
 }
 
 impl Rows {
@@ -92,7 +95,29 @@ impl Rows {
             radius: m.item_radius,
             thumb_w: m.thumb_w,
             thumb_inset: m.thumb_inset,
+            min_w: m.flyout_min_w,
+            max_w: m.flyout_max_w,
         }
+    }
+
+    /// Popup width for row text up to `text_w` px wide: the pad, the icon column, the text and
+    /// a right margin as wide as the icon's left one, within the style's bounds.
+    pub fn width(self, text_w: i32) -> i32 {
+        self.bounded(2 * self.pad + self.text_x + text_w.max(0) + self.icon_x)
+    }
+
+    /// Popup width for the centred empty-state text `text_w` px wide, with the rows' margins.
+    pub fn empty_width(self, text_w: i32) -> i32 {
+        self.bounded(text_w.max(0) + 2 * self.empty_inset())
+    }
+
+    /// Inset of the empty-state text from each side of the popup.
+    pub fn empty_inset(self) -> i32 {
+        self.pad + self.icon_x
+    }
+
+    fn bounded(self, w: i32) -> i32 {
+        w.clamp(self.min_w, self.max_w.max(self.min_w))
     }
 
     /// Popup height for `shown` rows.
@@ -197,6 +222,24 @@ mod tests {
         assert_eq!(r.avail(1032, 12), 1032 - 24 - 8);
         let v = View::new(10, 4 * r.row, r.row).scrolled(2, 10);
         assert_eq!(r.rect(v, 3, 240), rect(4, 44, 236, 84));
+    }
+
+    #[test]
+    fn width_grows_to_fit_the_text_within_the_bounds() {
+        let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
+        assert_eq!((r.min_w, r.max_w), (240, 360));
+        // Short labels keep the minimum.
+        assert_eq!(r.width(0), 240);
+        assert_eq!(r.width(100), 240);
+        // 8 pad + 48 text x + 12 right margin around the text.
+        assert_eq!(r.width(200), 268);
+        // Past the maximum, text ends in an ellipsis.
+        assert_eq!(r.width(1000), 360);
+        // The empty text measured at 266 px no longer clips: 266 + 2 * (4 + 12).
+        assert_eq!(r.empty_width(266), 298);
+        assert_eq!(r.empty_width(10), 240);
+        let r125 = Rows::new(&Px::new(&WINDOWS.metrics, 120));
+        assert_eq!((r125.min_w, r125.max_w, r125.width(300)), (300, 450, 385));
     }
 
     #[test]

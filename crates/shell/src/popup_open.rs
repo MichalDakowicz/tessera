@@ -21,14 +21,23 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
-    let work = work_area(bar);
-    let (w, h, edge, px, todo, gap) = STATE.with(|s| {
+    let edge = STATE.with(|s| s.borrow().cfg.taskbar.position);
+    // The gap is measured from the bar on screen, which floats inside its reservation.
+    let (work, mon) = work_area(bar);
+    let mut bar_rect = RECT::default();
+    let work = match GetWindowRect(bar, &mut bar_rect) {
+        Ok(()) => popover::placement::to_visible_bar(edge, work, mon, bar_rect),
+        Err(_) => work,
+    };
+    let (w, h, px, todo, gap) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
         s.popup_pins = pins;
         // The popover style is resolved once per open; paint only reads it.
         let look = Look::new(&s);
         let (rows, gap) = (look.rows, look.st.m.gap);
+        // Wide enough for the widest row text, measured once with the style's fonts.
+        let w = look.width(&s, pin);
         s.popup_look = Some(look);
         // Scale the bar's pin and window images to the row icon size once, not on every paint.
         let px = rows.icon;
@@ -48,8 +57,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         let avail = rows.avail(work.bottom - work.top, gap);
         s.popup_view = popup_rows::View::new(popup_len(&s, pin), avail, rows.row);
         let h = rows.height(s.popup_view.shown);
-        let width = if is_list(&s) { 300 } else { 240 };
-        (sc(&s, width), h, s.cfg.taskbar.position, px, todo, gap)
+        (w, h, px, todo, gap)
     });
     if !todo.is_empty() {
         // Shell calls run with no borrow held; the images live until the popup closes.
@@ -91,16 +99,17 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         clear_popup_state(HWND::default());
         return;
     };
-    // A visible popup can activate during creation, so capture its Escape target first.
+    // Capture the Escape target before the popup is shown and takes the foreground.
     let focus = focus::remember();
     STATE.with(|s| s.borrow_mut().popup_focus = focus);
     let Ok(p) = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         POPUP_CLASS,
         w!(""),
-        // The border comes with the material and DWM frame below: DWM's own outline when it
-        // rounds the window, `WS_BORDER` on the opaque path otherwise.
-        WS_POPUP | WS_VISIBLE,
+        // Hidden until the material and DWM frame below are on, so the first frame is already
+        // rounded and outlined: DWM's own outline when it rounds the window, `WS_BORDER` on the
+        // opaque path otherwise.
+        WS_POPUP,
         at.left,
         at.top,
         at.right - at.left,
@@ -127,15 +136,22 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
             }
         });
     }
+    // The frame change sends messages; show only a popup that is still the open one. Shown
+    // activated as `WS_VISIBLE` did, then foreground for the wheel and Escape.
+    if STATE.with(|s| s.borrow().popup_hwnd != p) {
+        return;
+    }
+    let _ = ShowWindow(p, SW_SHOW);
     let _ = SetForegroundWindow(p);
 }
 
-/// Work area of the bar's monitor, or the primary screen when that is unknown.
-unsafe fn work_area(bar: HWND) -> RECT {
+/// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.
+unsafe fn work_area(bar: HWND) -> (RECT, RECT) {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let mon = MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY);
     if GetMonitorInfoW(mon, &mut mi).as_bool() {
-        return mi.rcWork;
+        return (mi.rcWork, mi.rcMonitor);
     }
-    RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+    let screen = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+    (screen, screen)
 }

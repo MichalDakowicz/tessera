@@ -39,6 +39,10 @@ pub struct PopoverMetrics {
     pub item_radius: u16,
     pub gap: u16,
     pub flyout_pad: u16,
+    /// Group and overflow popup width: at least `flyout_min_w`, grown to fit the widest row
+    /// up to `flyout_max_w`, past which row text ends in an ellipsis.
+    pub flyout_min_w: u16,
+    pub flyout_max_w: u16,
     pub start_w: u16,
     pub start_h: u16,
     pub band_h: u16,

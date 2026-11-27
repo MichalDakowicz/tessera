@@ -122,7 +122,8 @@ already does this).
 | Padding | 4 all round |
 | Icon grid (tray) | cells 40 × 40, icon 16 centred; panel 5 × 40 + 8 = 208 wide |
 | List rows (group, overflow) | 40 tall, inset 4 from the panel edge, icon 24 at 12 from the row left, text Body 14 at 12 after the icon. Windows has no exact analogue (the closest are jump lists and `MenuFlyout`); these follow `MenuFlyout` with a 24 icon |
-| Placement | centred on the anchor button along the bar, 12 from the bar |
+| Width (group, overflow) | at least 240, grown to fit the widest row text up to 360, past which text ends in an ellipsis; measured once per open |
+| Placement | centred on the anchor button along the bar, 12 from the visible bar (not its reservation, which a floating bar sits inside) |
 
 ### 1.7 States
 
@@ -239,6 +240,7 @@ pub struct PopoverTokens {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PopoverMetrics {
     pub radius: u16, pub item_radius: u16, pub gap: u16, pub flyout_pad: u16,
+    pub flyout_min_w: u16, pub flyout_max_w: u16,
     pub start_w: u16, pub start_h: u16, pub band_h: u16, pub footer_h: u16, pub content_x: u16,
     pub field_h: u16, pub field_x: u16, pub field_glyph: u16, pub field_text_x: u16,
     pub header_text: u16, pub header_x: u16, pub header_top: u16, pub header_gap: u16, pub section_gap: u16,

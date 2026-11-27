@@ -16,21 +16,36 @@ pub(crate) struct Fonts {
 }
 
 impl Fonts {
-    /// Create the popover fonts at their resolved pixel heights. A null handle indicates that
-    /// GDI could not create the font. Alpha rendering uses the same text quality as the bar's
-    /// two-pass alpha recovery.
+    /// Create all four popover fonts (Start) at their resolved pixel heights. A null handle
+    /// indicates that GDI could not create the font. Alpha rendering uses the same text quality
+    /// as the bar's two-pass alpha recovery.
     ///
     /// Treat the handles as borrowed. Restore any DC selections and destroy or reset controls
     /// using these fonts before dropping the owner.
+    #[expect(dead_code, reason = "wired in unit 4")]
     pub(crate) unsafe fn new(m: &Px, alpha: bool) -> Self {
+        Self::make(m, alpha, true)
+    }
+
+    /// Only the two fonts a flyout draws with: `body` for rows and `caption` for secondary
+    /// text. `strong` and `glyph` stay null. Same rules as `new`.
+    pub(crate) unsafe fn flyout(m: &Px, alpha: bool) -> Self {
+        Self::make(m, alpha, false)
+    }
+
+    unsafe fn make(m: &Px, alpha: bool, all: bool) -> Self {
         let quality = if alpha { FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8) } else { CLEARTYPE_QUALITY };
         let dc = CreateCompatibleDC(None);
         let text = |px, weight| font(dc, px, weight, quality, w!("Segoe UI Variable Text"), w!("Segoe UI"));
         let fonts = Self {
             body: text(m.body_text, 400),
             caption: text(m.caption_text, 400),
-            strong: text(m.header_text, 600),
-            glyph: font(dc, m.glyph, 400, quality, w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets")),
+            strong: if all { text(m.header_text, 600) } else { HFONT::default() },
+            glyph: if all {
+                font(dc, m.glyph, 400, quality, w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets"))
+            } else {
+                HFONT::default()
+            },
         };
         if !dc.is_invalid() {
             let _ = DeleteDC(dc);

@@ -6,6 +6,8 @@ pub const WINDOWS: PopoverDef = PopoverDef {
         item_radius: 4,
         gap: 12,
         flyout_pad: 4,
+        flyout_min_w: 240,
+        flyout_max_w: 360,
         start_w: 642,
         start_h: 726,
         band_h: 64,

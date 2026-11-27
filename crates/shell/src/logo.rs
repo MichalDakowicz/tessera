@@ -16,6 +16,9 @@ use windows::Win32::Graphics::GdiPlus::*;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
+mod round;
+pub use round::Round;
+
 /// GDI+ PixelFormat32bppPARGB.
 const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
 
@@ -179,51 +182,11 @@ fn argb(rgb: u32) -> u32 {
 }
 
 /// Fill an anti-aliased rounded rectangle, with an optional 1 px border drawn
-/// inside the same outline.
+/// inside the same outline. Paint that fills several shapes reuses one `Round`.
 pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radius: i32) {
-    if !started() {
-        return;
+    if let Some(mut round) = Round::new(hdc) {
+        round.fill(r, rgb, border, radius);
     }
-    let mut g: *mut GpGraphics = std::ptr::null_mut();
-    if GdipCreateFromHDC(hdc, &mut g) != Status(0) {
-        return;
-    }
-    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
-    let mut path: *mut GpPath = std::ptr::null_mut();
-    let mut brush: *mut GpSolidFill = std::ptr::null_mut();
-    if GdipCreatePath(FillModeWinding, &mut path) == Status(0)
-        && GdipCreateSolidFill(argb(rgb), &mut brush) == Status(0)
-    {
-        // Inset by half a pixel so the 1 px border stays inside `r`.
-        let (x, y) = (r.left as f32 + 0.5, r.top as f32 + 0.5);
-        let (w, h) = ((r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
-        let d = (radius * 2).min(r.right - r.left).min(r.bottom - r.top) as f32;
-        if d <= 0.5 {
-            GdipAddPathRectangle(path, x, y, w, h);
-        } else {
-            GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
-            GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
-            GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
-            GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
-            GdipClosePathFigure(path);
-        }
-        GdipFillPath(g, brush as *mut GpBrush, path);
-        if let Some(b) = border {
-            let mut pen: *mut GpPen = std::ptr::null_mut();
-            if GdipCreatePen1(argb(b), 1.0, UnitPixel, &mut pen) == Status(0) {
-                GdipDrawPath(g, pen, path);
-                GdipDeletePen(pen);
-            }
-        }
-    }
-    if !brush.is_null() {
-        GdipDeleteBrush(brush as *mut GpBrush);
-    }
-    if !path.is_null() {
-        GdipDeletePath(path);
-    }
-    GdipDeleteGraphics(g);
 }
 
 /// Draw an image with its top-left corner at `x`, `y`.
