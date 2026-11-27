@@ -5,7 +5,6 @@
 //! menu opens and dropped when it closes. Folder scanning runs on one
 //! short-lived thread and posts its result back.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
@@ -16,6 +15,8 @@ use tessera_core::SearchSort;
 
 #[path = "start_apps.rs"]
 mod start_apps;
+#[path = "start_click.rs"]
+mod start_click;
 #[path = "start_footer.rs"]
 mod start_footer;
 #[path = "start_footer_layout.rs"]
@@ -87,9 +88,6 @@ struct Start {
 
 thread_local! {
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
-    static SUPPRESS_PRESS: Cell<bool> = const { Cell::new(false) };
-    /// `GetTickCount64` when the menu last closed because it lost activation.
-    static FOCUS_LOSS_CLOSE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 pub fn register(hinst: HINSTANCE) -> Result<()> {
@@ -110,32 +108,19 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
-/// A Start press within this long of a focus-loss close is the press that caused it.
-const FOCUS_LOSS_WINDOW_MS: u64 = 250;
+pub(crate) use start_click::{press as start_press, release as start_release, Act as StartAct};
 
-/// Whether a press at `now` follows a focus-loss close at `closed_at`. Both are read from
-/// the same live clock (`GetTickCount64`), never `GetMessageTime`: the close runs inside a
-/// sent WM_ACTIVATE, where the message time is that of whatever was last posted, which can
-/// be seconds old. A close stamped after the press (clock granularity) still counts.
-fn just_lost_focus(closed_at: Option<u64>, now: u64) -> bool {
-    closed_at.is_some_and(|tick| now.saturating_sub(tick) < FOCUS_LOSS_WINDOW_MS)
+/// Open the menu at `button` unless it is open already.
+pub unsafe fn open_menu(bar: HWND, button: RECT) {
+    start_open::show(bar, button);
 }
 
-pub(crate) unsafe fn start_press(is_start: bool) {
-    SUPPRESS_PRESS.set(is_start && just_lost_focus(FOCUS_LOSS_CLOSE.take(), GetTickCount64()));
-}
-
-pub(crate) fn suppress_release() -> bool {
-    SUPPRESS_PRESS.replace(false)
-}
-
-pub unsafe fn toggle_menu(bar: HWND, button: RECT) {
+/// Close the menu if it is open, as Escape does.
+pub unsafe fn close_menu() {
     let open = START.with(|st| st.borrow().as_ref().map(|st| st.win));
     // SAFETY: the live menu belongs to this thread and the state borrow has ended.
     if let Some(win) = open {
         dismiss(win, focus::Close::Cancel);
-    } else {
-        start_open::show(bar, button);
     }
 }
 
@@ -152,7 +137,7 @@ unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
     // so the WM_ACTIVATE that SetForegroundWindow sends here closes nothing twice.
     if let Some(prev) = prev {
         if matches!(why, focus::Close::Activated(_)) {
-            FOCUS_LOSS_CLOSE.set(Some(GetTickCount64()));
+            start_click::lost_activation(GetWindow(hwnd, GW_OWNER).unwrap_or_default());
         }
         // While the menu is still foreground, so Windows lets the hand-back through.
         focus::hand_back(prev, why);
@@ -235,39 +220,5 @@ pub(crate) unsafe fn files_ready() {
     let win = START.with(|st| st.borrow().as_ref().filter(|st| !st.closing).map(|st| st.win));
     if let Some(win) = win {
         SendMessageW(win, WM_START_FILES, None, None);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ignores_start_press_just_after_focus_loss() {
-        assert!(!just_lost_focus(None, 0));
-        assert!(just_lost_focus(Some(0), 0));
-        assert!(just_lost_focus(Some(500), 749));
-        assert!(!just_lost_focus(Some(500), 750));
-    }
-
-    /// The close runs in a sent WM_ACTIVATE while the press is still being delivered, so it
-    /// happens a few ms before the bar sees WM_LBUTTONDOWN. Stamped from the live clock it
-    /// suppresses the release; the message time there was the last posted message's, often
-    /// seconds old, which is why the menu used to reopen.
-    #[test]
-    fn sent_activation_close_is_stamped_from_the_live_clock() {
-        let press = 90_000u64;
-        let close_live = press - 3;
-        assert!(just_lost_focus(Some(close_live), press));
-        let close_stale_message_time = press - 4_000;
-        assert!(!just_lost_focus(Some(close_stale_message_time), press));
-    }
-
-    #[test]
-    fn close_stamped_after_press_still_suppresses() {
-        // Tick granularity can put the close a tick after the press stamp.
-        assert!(just_lost_focus(Some(1_016), 1_000));
-        // An old close never suppresses a later, unrelated press.
-        assert!(!just_lost_focus(Some(1_000), 10_000));
     }
 }

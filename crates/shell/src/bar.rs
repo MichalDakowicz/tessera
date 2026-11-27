@@ -164,6 +164,9 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let up = hit(hwnd, lparam);
+            // Decided from the menu as it was at the press (see `start_click`).
+            let start_act = start::start_release(matches!(up, Some(Kind::Start)));
             // A reload cancelled the drag this press started: swallow its release once.
             if STATE.with(|s| std::mem::take(&mut s.borrow_mut().drag_cancelled)) {
                 return LRESULT(0);
@@ -172,8 +175,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             if dragging.is_some() {
                 let _ = ReleaseCapture();
             }
-            let up = hit(hwnd, lparam);
-            if start::suppress_release() && matches!(up, Some(Kind::Start)) {
+            if matches!(up, Some(Kind::Start)) {
+                match start_act {
+                    start::StartAct::Open => left_click(hwnd, Kind::Start),
+                    start::StartAct::Close => start::close_menu(),
+                    start::StartAct::Nothing => {}
+                }
                 return LRESULT(0);
             }
             if let (Some(from), Some(Kind::Pin(to))) = (dragging, up) {

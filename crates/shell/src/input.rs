@@ -31,7 +31,7 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
             if GetKeyState(VK_SHIFT.0 as i32) < 0 {
                 open_start();
             } else if let Some(r) = button_screen_rect(hwnd, Kind::Start) {
-                start::toggle_menu(hwnd, r);
+                start::open_menu(hwnd, r);
             }
         }
         Kind::Win(g) => {
