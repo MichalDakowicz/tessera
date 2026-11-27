@@ -55,6 +55,8 @@ mod popup_open;
 mod popup_paint;
 mod popup_rows;
 mod reload;
+#[cfg(test)]
+mod reload_memory;
 mod shellimg;
 mod start;
 mod start_edit;
@@ -316,10 +318,10 @@ fn main() -> Result<()> {
         if let Some(h) = watch {
             let _ = FindCloseChangeNotification(h);
         }
-        let mut pins = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pins));
-        free_pins(&mut pins);
-        let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
-        free_pins(&mut tiles);
+        let pins = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pins));
+        free_pins(pins);
+        let tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
+        free_pins(tiles);
         dpi::free_fonts();
         surface::release(surface::Slot::Bar);
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));

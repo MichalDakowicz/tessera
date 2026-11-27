@@ -79,7 +79,6 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     if rebuild {
         // Popup rows index the pin list that is about to be replaced.
         popup::close();
-        logo::clear_cache();
     }
     // The new config goes in first: building pins and images reads the icon size from it.
     let pal = resolve_palette(&cfg);
@@ -102,15 +101,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         let _ = ReleaseCapture();
     }
     if rebuild {
-        let pins = build_pins(&cfg);
-        let tiles = build_start_tiles(&cfg);
-        let (mut old, mut old_tiles) = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
-        });
-        start::clamp_tiles(STATE.with(|s| s.borrow().start_tiles.len()));
-        free_pins(&mut old);
-        free_pins(&mut old_tiles);
+        rebuild_pin_resources(&cfg);
     }
     if px != last_px {
         // Icon size changed (or first run): the logo and window images are stale.
@@ -133,6 +124,28 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     let _ = InvalidateRect(Some(hwnd), None, true);
     popup::repaint();
     start::retheme();
+}
+
+/// Rebuild pins and tiles for the config already installed in STATE.
+///
+/// # Safety
+///
+/// Call on the COM/GDI+-initialized UI thread, with no popup or STATE borrow held across shell queries.
+pub(crate) unsafe fn rebuild_pin_resources(cfg: &Config) {
+    let pins = build_pins(cfg);
+    let tiles = build_start_tiles(cfg);
+    let tile_count = tiles.len();
+    let (old, old_tiles, tile_targets_changed) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let tile_targets_changed = !s.start_tiles.iter().map(|p| &p.target).eq(tiles.iter().map(|p| &p.target));
+        (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles), tile_targets_changed)
+    });
+    // Shell queries above may dispatch a paint of the old pins. Clear scaled copies before
+    // destroying their HICONs, whose handles can then be reused.
+    logo::clear_cache();
+    free_pins(old);
+    free_pins(old_tiles);
+    start::clamp_tiles(tile_count, tile_targets_changed);
 }
 
 #[cfg(test)]

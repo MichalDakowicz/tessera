@@ -47,18 +47,17 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
             let name = label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| {
                 resolved.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone())
             });
-            Some(Pin {
-                exe,
-                icon: pin_icon(&resolved, is_app),
-                img: image(&|| shellimg::from_path(&resolved, px)),
-                ..blank(name, Some(path.clone()))
-            })
+            let img = image(&|| shellimg::from_path(&resolved, px));
+            // Bar and overflow both prefer the shell image when it exists.
+            let icon = if img.is_none() { pin_icon(&resolved, is_app) } else { HICON::default() };
+            Some(Pin { exe, icon, img, ..blank(name, Some(path.clone())) })
         }
         Slot::Group { label, items } => {
             let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
+            let img = image(&|| shellimg::from_path(&home, px));
             Some(Pin {
-                icon: file_icon(&home),
-                img: image(&|| shellimg::from_path(&home, px)),
+                icon: if img.is_none() { file_icon(&home) } else { HICON::default() },
+                img,
                 items: items.iter().filter_map(|i| pin_from(i, false)).collect(),
                 ..blank(label.clone(), None)
             })
@@ -106,8 +105,8 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
 /// # Safety
 ///
 /// Each `Pin` in `pins` must hold an owned or default `HICON` that has not already been destroyed.
-pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
-    for p in pins.drain(..) {
+pub(crate) unsafe fn free_pins(pins: Vec<Pin>) {
+    for p in pins {
         free_pin(p);
     }
 }
@@ -117,11 +116,11 @@ pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
 /// # Safety
 ///
 /// `pin.icon` must be an owned or default `HICON` that is destroyed once here.
-unsafe fn free_pin(mut pin: Pin) {
+unsafe fn free_pin(pin: Pin) {
     if !pin.icon.is_invalid() {
         let _ = DestroyIcon(pin.icon);
     }
-    free_pins(&mut pin.items);
+    free_pins(pin.items);
 }
 
 // ---------------------------------------------------------------- pin editing

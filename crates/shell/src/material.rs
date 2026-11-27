@@ -324,6 +324,9 @@ unsafe fn apply_tinted(hwnd: HWND, bar: bool, tint: Option<u32>) -> Backdrop {
     // A fallback to Solid at 100 % ends up on the opaque path after all.
     let alpha = needs_alpha(i.opacity, got, i.floating);
     if !alpha {
+        if bar {
+            surface::release(surface::Slot::Bar);
+        }
         // Restore the default the alpha path changed: automatic backdrop.
         set_attr(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_AUTO.0);
     }
