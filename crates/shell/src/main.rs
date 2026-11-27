@@ -43,6 +43,7 @@ mod paint;
 mod pins;
 mod popup;
 mod popup_paint;
+mod popup_rows;
 mod reload;
 mod shellimg;
 mod start;
@@ -124,6 +125,8 @@ struct State {
     popup_hwnd: HWND,
     /// The application window that was active when the popup opened; row clicks toggle against it.
     popup_prev: HWND,
+    /// Rows the popup has room for and how far it is scrolled.
+    popup_view: popup_rows::View,
     /// Index of the local pin being dragged to a new place.
     drag: Option<usize>,
     /// A reload cancelled the drag: the next button-up must not click.
@@ -182,6 +185,7 @@ thread_local! {
         popup: None,
         popup_hwnd: HWND::default(),
         popup_prev: HWND::default(),
+        popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },
         drag: None,
         drag_cancelled: false,
         popup_wins: vec![],

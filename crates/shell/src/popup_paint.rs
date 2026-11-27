@@ -40,15 +40,15 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
             }
-            let row_rect = |i: usize| RECT {
-                left: pad,
-                top: pad + i as i32 * row,
-                right: c.right - pad,
-                bottom: pad + (i as i32 + 1) * row,
+            let view = s.popup_view;
+            let shown = view.rows(popup_len(&s, pin));
+            let row_rect = |i: usize| {
+                let top = view.y(i, pad, row);
+                RECT { left: pad, top, right: c.right - pad, bottom: top + row }
             };
             if !is_list(&s) {
                 let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
-                for (i, it) in items.iter().enumerate() {
+                for (i, it) in items.iter().enumerate().skip(shown.start).take(shown.len()) {
                     let r = row_rect(i);
                     if hover == Some(i) {
                         fill(hdc, &r, hov);
@@ -73,7 +73,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 let wins = s.popup_wins.iter().map(|h| s.wins.iter().find(|w| w.hwnd == *h));
                 let wins =
                     wins.map(|w| w.map_or((HICON::default(), None, &empty), |w| (w.icon, w.img.as_ref(), &w.title)));
-                for (i, (icon, img, label)) in pins.chain(wins).enumerate() {
+                for (i, (icon, img, label)) in pins.chain(wins).enumerate().skip(shown.start).take(shown.len()) {
                     let r = row_rect(i);
                     if hover == Some(i) {
                         fill(hdc, &r, hov);

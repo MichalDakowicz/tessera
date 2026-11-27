@@ -62,6 +62,7 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
+    let work = work_area(bar);
     let (w, h, edge, px, todo, border) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
@@ -80,11 +81,15 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         } else {
             vec![]
         };
-        let n = popup_len(&s, pin).max(1) as i32;
+        // Rows past the monitor's work area scroll instead of running off the screen.
+        let (row, pad) = (popup_row(&s), sc(&s, 4));
+        let avail = work.bottom - work.top - sc(&s, 16) - 2 * pad;
+        s.popup_view = popup_rows::View::new(popup_len(&s, pin), avail, row);
+        let h = s.popup_view.shown as i32 * row + 2 * pad;
         let width = if is_list(&s) { 300 } else { 240 };
         // Under glass the border is drawn into the frame instead (see `material::spec`).
         let border = if material::alpha_on(&s, false) { WINDOW_STYLE(0) } else { WS_BORDER };
-        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position, px, todo, border)
+        (sc(&s, width), h, s.cfg.taskbar.position, px, todo, border)
     });
     if !todo.is_empty() {
         // Shell calls run with no borrow held; the images live until the popup closes.
@@ -110,15 +115,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
             s.popup_imgs = imgs;
         });
     }
-    let (x, y) = match edge {
-        Edge::Bottom => (button.left, button.top - h),
-        Edge::Top => (button.left, button.bottom),
-        Edge::Left => (button.right, button.top),
-        Edge::Right => (button.left - w, button.top),
-    };
-    let sw = GetSystemMetrics(SM_CXSCREEN);
-    let sh = GetSystemMetrics(SM_CYSCREEN);
-    let (x, y) = (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)));
+    let (x, y) = popup_rows::place(edge, button, w, h, work);
     // The popup takes the foreground below; remember the app that had it, so a window row
     // minimises that app as its bar button would. Fall back to the last known active app when
     // tessera itself is in front (e.g. a popup reopened from the overflow list).
@@ -155,6 +152,24 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     let _ = SetForegroundWindow(p);
 }
 
+/// Work area of the bar's monitor, or the primary screen when that is unknown.
+unsafe fn work_area(bar: HWND) -> RECT {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let mon = MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY);
+    if GetMonitorInfoW(mon, &mut mi).as_bool() {
+        return mi.rcWork;
+    }
+    RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+}
+
+/// Set the hovered row from client `y`; true when it changed.
+fn hover_at(s: &mut State, y: i32) -> bool {
+    let Some((pin, old)) = s.popup else { return false };
+    let new = s.popup_view.hit(y, sc(s, 4), popup_row(s), popup_len(s, pin));
+    s.popup = Some((pin, new));
+    old != new
+}
+
 /// Forget the open popup, but only if `hwnd` is it: a stale popup being destroyed must not
 /// wipe the state of the one that replaced it. A null `hwnd` (the popup was never created)
 /// always clears.
@@ -167,6 +182,7 @@ fn clear_popup_state(hwnd: HWND) {
         s.popup = None;
         s.popup_hwnd = HWND::default();
         s.popup_prev = HWND::default();
+        s.popup_view = Default::default();
         s.popup_wins.clear();
         s.popup_pins.clear();
         s.popup_overflow = false;
@@ -187,18 +203,26 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
-            let p = point(lparam);
-            let row = STATE.with(|s| {
+            let y = point(lparam).y;
+            if STATE.with(|s| hover_at(&mut s.borrow_mut(), y)) {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            // The wheel point is in screen coordinates.
+            let mut p = point(lparam);
+            let _ = ScreenToClient(hwnd, &mut p);
+            let delta = (wparam.0 >> 16) as u16 as i16 as i32;
+            let changed = STATE.with(|s| {
                 let mut s = s.borrow_mut();
-                let r = popup_row(&s);
-                let pad = sc(&s, 4);
-                let Some((pin, old)) = s.popup else { return false };
-                let i = ((p.y - pad) / r) as usize;
-                let new = (p.y >= pad && i < popup_len(&s, pin)).then_some(i);
-                s.popup = Some((pin, new));
-                old != new
+                let Some((pin, _)) = s.popup else { return false };
+                let (old, len) = (s.popup_view, popup_len(&s, pin));
+                s.popup_view = old.wheel(delta, len);
+                let moved = s.popup_view.top != old.top;
+                hover_at(&mut s, p.y) || moved
             });
-            if row {
+            if changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
