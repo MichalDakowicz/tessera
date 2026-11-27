@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// # Safety
+///
+/// `h` is a window handle (stale handles fail gracefully) and no `STATE` borrow is held across
+/// `SendMessageTimeoutW`.
 pub(crate) unsafe fn window_icon(h: HWND) -> HICON {
     for kind in [1usize, 2, 0] {
         let mut r = 0usize;
@@ -19,6 +23,9 @@ pub(crate) unsafe fn window_icon(h: HWND) -> HICON {
     LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
 }
 
+/// # Safety
+///
+/// `h` is a window handle and `buf` is a live 256-`u16` stack buffer for `GetWindowTextW`.
 pub(crate) unsafe fn window_title(h: HWND) -> String {
     let mut buf = [0u16; 256];
     let n = GetWindowTextW(h, &mut buf);
@@ -26,6 +33,10 @@ pub(crate) unsafe fn window_title(h: HWND) -> String {
 }
 
 /// Width of `text` in `font`, px. Measured on a screen DC; nothing is drawn or pumped.
+///
+/// # Safety
+///
+/// `font` must be a live `HFONT` (or null); it is selected out of the screen DC before `ReleaseDC`.
 pub(crate) unsafe fn text_px(font: HFONT, text: &str) -> i32 {
     let t: Vec<u16> = text.encode_utf16().collect();
     let dc = GetDC(None);
@@ -39,12 +50,19 @@ pub(crate) unsafe fn text_px(font: HFONT, text: &str) -> i32 {
 
 /// `h` belongs to tessera itself (bar, popup, Start menu, its menus). Those never count as the
 /// active application: clicks on them must still see the app that was active before.
+///
+/// # Safety
+///
+/// `h` is a window handle; stale or null handles leave `pid` at 0.
 pub(crate) unsafe fn own_window(h: HWND) -> bool {
     let mut pid = 0u32;
     GetWindowThreadProcessId(h, Some(&mut pid));
     pid != 0 && pid == GetCurrentProcessId()
 }
 
+/// # Safety
+///
+/// `h` is a window handle; `proc` is closed before returning and `buf` holds `len` `u16`s.
 pub(crate) unsafe fn window_exe_path(h: HWND) -> String {
     let mut pid = 0u32;
     GetWindowThreadProcessId(h, Some(&mut pid));
@@ -62,6 +80,9 @@ pub(crate) unsafe fn window_exe_path(h: HWND) -> String {
     }
 }
 
+/// # Safety
+///
+/// `h` and `own` are window handles; `cloaked` is a live 4-byte `u32` for `DwmGetWindowAttribute`.
 pub(crate) unsafe fn eligible(h: HWND, own: HWND) -> bool {
     if h == own || !IsWindowVisible(h).as_bool() {
         return false;
@@ -78,6 +99,9 @@ pub(crate) unsafe fn eligible(h: HWND, own: HWND) -> bool {
     cloaked == 0 && GetWindowTextLengthW(h) > 0
 }
 
+/// # Safety
+///
+/// `lparam` must point to a valid, unaliased `Vec<HWND>` for the duration of `EnumWindows`.
 pub(crate) unsafe extern "system" fn enum_cb(h: HWND, lparam: LPARAM) -> BOOL {
     (*(lparam.0 as *mut Vec<HWND>)).push(h);
     TRUE
@@ -85,6 +109,10 @@ pub(crate) unsafe extern "system" fn enum_cb(h: HWND, lparam: LPARAM) -> BOOL {
 
 /// The window's shell image at `px`, from its AppUserModelID, else its exe.
 /// The UWP frame host's own exe icon would be wrong, so those keep the window icon.
+///
+/// # Safety
+///
+/// COM and GDI+ must be initialized on the calling thread for `shellimg`.
 pub(crate) unsafe fn win_img(path: &str, exe: &str, aumid: Option<&str>, px: i32) -> Option<logo::Img> {
     aumid.and_then(|a| shellimg::from_aumid(a, px)).or_else(|| {
         if path.is_empty() || exe == "applicationframehost.exe" {
@@ -95,6 +123,9 @@ pub(crate) unsafe fn win_img(path: &str, exe: &str, aumid: Option<&str>, px: i32
     })
 }
 
+/// # Safety
+///
+/// `h` must be an open window handle on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
 pub(crate) unsafe fn make_win(h: HWND) -> Win {
     let path = window_exe_path(h);
     let exe = file_name_lower(Path::new(&path));
@@ -109,6 +140,10 @@ pub(crate) unsafe fn make_win(h: HWND) -> Win {
 
 /// Re-render the images of the open windows at `px`; the old bitmaps are freed
 /// when replaced. The state is not borrowed while the shell is asked for images.
+///
+/// # Safety
+///
+/// COM and GDI+ must be initialized on the UI thread; no `STATE` borrow is held across `win_img`.
 pub(crate) unsafe fn reimage_wins(px: i32) {
     let todo: Vec<(HWND, String, String, Option<String>)> = STATE
         .with(|s| s.borrow().wins.iter().map(|w| (w.hwnd, w.path.clone(), w.exe.clone(), w.aumid.clone())).collect());
@@ -123,9 +158,15 @@ pub(crate) unsafe fn reimage_wins(px: i32) {
 }
 
 /// Re-sync the window list, keeping existing buttons in place.
+///
+/// # Safety
+///
+/// `own` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow
+/// held across `EnumWindows` or `make_win`.
 pub(crate) unsafe fn rescan(own: HWND) {
     logo::clear_cache();
     let mut all: Vec<HWND> = vec![];
+    // SAFETY: `all` is a live unaliased `Vec<HWND>` for the duration of this synchronous `EnumWindows` call.
     let _ = EnumWindows(Some(enum_cb), LPARAM(&mut all as *mut Vec<HWND> as isize));
     let found: Vec<HWND> = all.into_iter().filter(|&h| eligible(h, own)).collect();
     let old = STATE.with(|s| std::mem::take(&mut s.borrow_mut().wins));
@@ -142,6 +183,11 @@ pub(crate) unsafe fn rescan(own: HWND) {
 /// A window asked for a redraw (HSHELL_REDRAW, sent often, e.g. on every title change).
 /// The bar repaints only when something it shows changed: the icon, or the title when buttons
 /// show titles. An open popup that lists the window repaints when either changed.
+///
+/// # Safety
+///
+/// `own` must be the live bar window and `h` a window handle on the UI thread, with no `STATE`
+/// borrow held across `window_icon` or `popup::repaint`.
 pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
     let (title, icon) = (window_title(h), window_icon(h));
     let (icon_new, title_new, labels, in_popup) = STATE.with(|s| {
@@ -169,6 +215,9 @@ pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
     }
 }
 
+/// # Safety
+///
+/// `h` and `active` are window handles; no `STATE` borrow is held across `ShowWindow` or `SetForegroundWindow`.
 pub(crate) unsafe fn toggle(h: HWND, active: HWND) {
     if IsIconic(h).as_bool() {
         let _ = ShowWindow(h, SW_RESTORE);
