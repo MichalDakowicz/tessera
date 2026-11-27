@@ -47,6 +47,15 @@ pub(crate) unsafe fn redock(hwnd: HWND) {
     refresh_bar(hwnd, Refresh::Geometry);
 }
 
+/// Handle activation on the live bar from the shell hook.
+pub(crate) unsafe fn window_activated(hwnd: HWND, active: HWND) {
+    if READY.get() {
+        STATE.with(|s| s.borrow_mut().active = active);
+        fullscreen::restore_if_fullscreen_ended(hwnd);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
 /// Route only the system messages that affect the live bar's placement or registration.
 /// All calls that can dispatch messages run outside STATE borrows.
 pub(crate) unsafe fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {

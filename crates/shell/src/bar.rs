@@ -34,8 +34,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         match wparam.0 {
             HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED => rescan(hwnd),
             HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {
-                STATE.with(|s| s.borrow_mut().active = HWND(lparam.0 as *mut c_void));
-                let _ = InvalidateRect(Some(hwnd), None, false);
+                events::window_activated(hwnd, HWND(lparam.0 as *mut c_void));
             }
             HSHELL_REDRAW => {
                 let h = HWND(lparam.0 as *mut c_void);
