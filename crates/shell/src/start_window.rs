@@ -58,8 +58,8 @@ unsafe fn activate(hwnd: HWND, i: usize) {
         STATE.with(|s| s.borrow().start_tiles.get(i).and_then(|t| t.target.clone()))
     };
     if let Some(p) = path {
-        dismiss(hwnd, false);
         open_path(&p);
+        dismiss(hwnd, false);
     }
 }
 
