@@ -46,6 +46,8 @@ pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Merged {
     section("taskbar", c, taskbar != mine.taskbar);
     let (search, c) = pick(&base.search, &mine.search, &theirs.search);
     section("search", c, search != mine.search);
+    let (start, c) = pick(&base.start, &mine.start, &theirs.start);
+    section("start", c, start != mine.start);
     let (grids, c) = merge_grids(&base.grids, &mine.grids, &theirs.grids);
     conflict |= c;
     for g in differing(&mine.grids, &grids) {
@@ -54,7 +56,7 @@ pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Merged {
             taken.push(name);
         }
     }
-    Merged { cfg: Config { theme, taskbar, grids, search }, taken, conflict }
+    Merged { cfg: Config { theme, taskbar, grids, search, start }, taken, conflict }
 }
 
 type Keyed<'a> = Vec<((String, usize), &'a Grid)>;

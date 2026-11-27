@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 mod file;
 mod palette;
 mod pins;
+mod popover;
+mod popover_windows;
 mod strict;
 mod taskbar;
 mod theme;
@@ -17,6 +19,7 @@ mod theme;
 pub use file::*;
 pub use palette::*;
 pub use pins::*;
+pub use popover::*;
 pub use taskbar::*;
 pub use theme::*;
 
@@ -27,6 +30,7 @@ pub struct Config {
     pub taskbar: Taskbar,
     pub grids: Vec<Grid>,
     pub search: Search,
+    pub start: Start,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,8 +98,19 @@ pub enum SearchSort {
     Modified,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Start {
+    pub show_account: bool,
+}
+impl Default for Start {
+    fn default() -> Self {
+        Self { show_account: true }
+    }
+}
+
 /// The keys the config root knows.
-const ROOT_KEYS: [&str; 4] = ["theme", "taskbar", "grids", "search"];
+const ROOT_KEYS: [&str; 5] = ["theme", "taskbar", "grids", "search", "start"];
 
 impl Config {
     pub fn to_json(&self) -> serde_json::Result<String> {
@@ -133,11 +148,15 @@ impl Config {
         };
         // A misspelt root key (`thme`, `Grids`) would be deleted by the next save.
         let mut clean = root.keys().all(|k| ROOT_KEYS.contains(&k.as_str()));
+        if let Some(value) = root.get("theme").and_then(|v| v.get("popover_style")) {
+            clean &= serde_json::from_value::<PopoverStyle>(value.clone()).is_ok();
+        }
         let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
         let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
         let search = lenient_section::<Search>(root.get("search"), &mut clean);
+        let start = lenient_section::<Start>(root.get("start"), &mut clean);
         let grids = lenient_grids(root.get("grids"), &mut clean);
-        let cfg = Config { theme, taskbar, grids, search };
+        let cfg = Config { theme, taskbar, grids, search, start };
         let sane = cfg.clone().sanitized();
         clean &= sane == cfg;
         (sane, clean)
@@ -285,6 +304,7 @@ mod tests {
                 opacity: 70,
                 background: Some("#010203".into()),
                 foreground: Some("#FEFDFC".into()),
+                ..Theme::default()
             },
             taskbar: Taskbar {
                 position: Edge::Top,

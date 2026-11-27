@@ -28,6 +28,8 @@ crates/shell   tessera.exe, the resident process.
   paint.rs       bar painting, double buffered
   input.rs       hit testing and left clicks
   menu.rs        bar context menu
+  popover.rs     shared popover style resolver and DWM frame
+  popover/       on-open GDI fonts, work-area placement and slide/fade sampling
   popup.rs       group and window-list popup
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
@@ -100,7 +102,8 @@ Start, on-disk search index.
 
 - Event driven. The main loop blocks in `MsgWaitForMultipleObjects` on window messages, the
   config folder watch and the Windows pin watches. No polling, no sleep loops. The one timer
-  is the 60 s clock tick.
+  is the 60 s clock tick, plus a short animation timer that exists only while a popover is
+  animating and is killed when the animation ends.
 - The one extra thread is the Start menu folder scan: short lived, posts its result back,
   ends. Do not add resident threads.
 - Allocate UI resources when something opens and free them when it closes (Start menu,

@@ -48,7 +48,9 @@ mod overflow;
 mod paint;
 mod pins;
 mod pointer;
+mod popover;
 mod popup;
+mod popup_look;
 mod popup_open;
 mod popup_paint;
 mod popup_rows;
@@ -73,6 +75,7 @@ use menu::*;
 use paint::*;
 use pins::*;
 use popup::*;
+use popup_look::Look;
 use popup_open::*;
 use popup_paint::*;
 use reload::*;
@@ -156,6 +159,11 @@ struct State {
     /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
     /// or for a group the shell images of items whose file icon failed (parallel to its items).
     popup_imgs: Vec<Option<logo::Img>>,
+    /// Resolved style, row metrics and fonts of the open popup.
+    popup_look: Option<Look>,
+    /// The left button went down on the popup and has not been released: the hovered row
+    /// draws pressed.
+    popup_down: bool,
     dpi: u32,
     font: HFONT,
     /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
@@ -209,6 +217,8 @@ thread_local! {
         popup_pins: vec![],
         popup_overflow: false,
         popup_imgs: vec![],
+        popup_look: None,
+        popup_down: false,
         dpi: 96,
         font: HFONT::default(),
         font_aa: HFONT::default(),
@@ -236,14 +246,7 @@ fn main() -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        let pc = WNDCLASSW {
-            lpfnWndProc: Some(popup_proc),
-            hInstance: hinst.into(),
-            lpszClassName: POPUP_CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            ..Default::default()
-        };
-        RegisterClassW(&pc);
+        popup_look::register(hinst.into())?;
         start::register(hinst.into())?;
         events::register_messages();
         let hwnd = CreateWindowExW(

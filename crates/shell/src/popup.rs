@@ -1,5 +1,6 @@
 //! Group and window-list popup: state, hover and window procedure. Opening is in
-//! `popup_open.rs`, painting in `popup_paint.rs`, row maths in `popup_rows.rs`.
+//! `popup_open.rs`, painting in `popup_paint.rs`, row maths in `popup_rows.rs`, the resolved
+//! style and class registration in `popup_look.rs`.
 
 use super::*;
 
@@ -20,15 +21,6 @@ unsafe fn close_once(hwnd: HWND) {
     if claim_close(hwnd) {
         let _ = DestroyWindow(hwnd);
     }
-}
-
-pub(crate) fn popup_row(s: &State) -> i32 {
-    sc(s, 36)
-}
-
-/// Popup rows keep a fixed icon size whatever the bar icon size is.
-pub(crate) fn popup_icon_px(s: &State) -> i32 {
-    sc(s, 24)
 }
 
 /// Repaint the open popup, if any (after a colour change).
@@ -63,8 +55,8 @@ pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
 
 /// Set the hovered row from client `y`; true when it changed.
 fn hover_at(s: &mut State, y: i32) -> bool {
-    let Some((pin, old)) = s.popup else { return false };
-    let new = s.popup_view.hit(y, sc(s, 4), popup_row(s), popup_len(s, pin));
+    let (Some((pin, old)), Some(rows)) = (s.popup, s.popup_look.as_ref().map(|l| l.rows)) else { return false };
+    let new = s.popup_view.hit(y, rows.pad, rows.row, popup_len(s, pin));
     s.popup = Some((pin, new));
     old != new
 }
@@ -86,9 +78,11 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
         s.popup_wins.clear();
         s.popup_pins.clear();
         s.popup_overflow = false;
-        Some(std::mem::take(&mut s.popup_imgs))
+        s.popup_down = false;
+        Some((std::mem::take(&mut s.popup_imgs), s.popup_look.take()))
     });
     // Only the current popup owns the cached frame; a stale one must leave the new one's alone.
+    // Its fonts go with the images, after the borrow ends and outside any paint.
     if imgs.is_some() {
         surface::release(surface::Slot::Popup);
     }
@@ -104,9 +98,27 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
             let y = point(lparam).y;
-            if STATE.with(|s| hover_at(&mut s.borrow_mut(), y)) {
+            // MK_LBUTTON: the left button is still held.
+            let down = wparam.0 & 1 != 0;
+            if STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                // The press ended outside the popup: no row stays pressed.
+                let released = s.popup_down && !down;
+                s.popup_down &= down;
+                hover_at(&mut s, y) || released
+            }) {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let y = point(lparam).y;
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                hover_at(&mut s, y);
+                s.popup_down = true;
+            });
+            let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
