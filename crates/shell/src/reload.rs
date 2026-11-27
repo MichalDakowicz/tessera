@@ -106,6 +106,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         let tiles = build_start_tiles(&cfg);
         let (mut old, mut old_tiles) = STATE.with(|s| {
             let mut s = s.borrow_mut();
+            s.pins_generation = s.pins_generation.wrapping_add(1);
             (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
         });
         start::clamp_tiles(STATE.with(|s| s.borrow().start_tiles.len()));

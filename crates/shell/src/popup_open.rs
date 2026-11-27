@@ -2,6 +2,22 @@
 
 use super::*;
 
+thread_local! {
+    static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct Opening;
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        OPENING.set(false);
+    }
+}
+
+fn pins_unchanged(before: u64, after: u64) -> bool {
+    before == after
+}
+
 /// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
 /// anchored to the button's screen rect.
 pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
@@ -19,6 +35,10 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
 }
 
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
+    if OPENING.replace(true) {
+        return;
+    }
+    let _opening = Opening;
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
     // The tip sits above the topmost band; it would cover the popup.
@@ -31,7 +51,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         Ok(()) => popover::placement::to_visible_bar(edge, work, mon, bar_rect),
         Err(_) => work,
     };
-    let (w, h, px, todo, gap) = STATE.with(|s| {
+    let (w, h, px, todo, gap, generation, item_count) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
         s.popup_pins = pins;
@@ -59,7 +79,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         let avail = rows.avail(work.bottom - work.top, gap);
         s.popup_view = popup_rows::View::new(popup_len(&s, pin), avail, rows.row);
         let h = rows.height(s.popup_view.shown);
-        (w, h, px, todo, gap)
+        (w, h, px, todo, gap, s.pins_generation, s.pins.get(pin).map_or(0, |p| p.items.len()))
     });
     if !todo.is_empty() {
         // Shell calls run with no borrow held; the images live until the popup closes.
@@ -73,10 +93,13 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
                 Some((*i, img))
             })
             .collect();
+        if !STATE.with(|s| pins_unchanged(generation, s.borrow().pins_generation)) {
+            clear_popup_state(HWND::default());
+            return;
+        }
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            let n = s.pins.get(pin).map_or(0, |p| p.items.len());
-            let mut imgs: Vec<Option<logo::Img>> = (0..n).map(|_| None).collect();
+            let mut imgs: Vec<Option<logo::Img>> = (0..item_count).map(|_| None).collect();
             for (i, img) in made {
                 if let Some(slot) = imgs.get_mut(i) {
                     *slot = Some(img);
@@ -188,6 +211,12 @@ fn rect_size(r: &RECT) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_a_rebuilt_pin_collection() {
+        assert!(pins_unchanged(7, 7));
+        assert!(!pins_unchanged(7, 8));
+    }
 
     #[test]
     fn rect_size_counts_the_frame_on_both_sides() {

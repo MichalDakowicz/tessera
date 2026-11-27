@@ -130,6 +130,7 @@ struct State {
     /// Colours resolved from `cfg.theme`, the Windows theme and accent.
     pal: Palette,
     pins: Vec<Pin>,
+    pins_generation: u64,
     /// Tiles of the Start menu grids, with groups flattened.
     start_tiles: Vec<Pin>,
     wins: Vec<Win>,
@@ -202,6 +203,7 @@ thread_local! {
         cfg: Config::default(),
         pal: tessera_core::palette(&Config::default().theme, true, None),
         pins: vec![],
+        pins_generation: 0,
         start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
