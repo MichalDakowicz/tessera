@@ -135,6 +135,11 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
 }
 
 pub(crate) fn layout(c: &RECT, s: &State) -> Vec<Btn> {
+    layout_for(c, s, &Groups::of(s))
+}
+
+/// `layout` with the groups already worked out, so a paint computes them once.
+pub(crate) fn layout_for(c: &RECT, s: &State, g: &Groups) -> Vec<Btn> {
     let tb = &s.cfg.taskbar;
     let labels = tb.labels == Labels::Titles;
     compute(&LayoutIn {
@@ -148,10 +153,10 @@ pub(crate) fn layout(c: &RECT, s: &State) -> Vec<Btn> {
         show_clock: tb.show_clock,
         anchor: tb.start_button,
         pins: s.pins.len(),
-        wins: groups(s).len(),
+        wins: g.grp.len(),
         labels,
         label_width: tb.label_width as i32,
-        pin_running: if labels { (0..s.pins.len()).map(|p| !pin_wins(s, p).is_empty()).collect() } else { vec![] },
+        pin_running: if labels { g.pins.iter().map(|w| !w.is_empty()).collect() } else { vec![] },
     })
 }
 

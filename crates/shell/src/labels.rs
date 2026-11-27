@@ -2,15 +2,11 @@
 
 use super::*;
 
-/// Index in `s.wins` of the window whose title a button shows: the foreground window of the
+/// Index in `wins` of the window whose title a button shows: the foreground window of the
 /// group if it has one, else its first window. `None` for buttons without windows.
-pub(crate) fn title_win(s: &State, kind: Kind, grp: &[Vec<usize>]) -> Option<usize> {
-    let pick = |ws: &[usize]| ws.iter().copied().find(|&j| s.wins[j].hwnd == s.active).or(ws.first().copied());
-    match kind {
-        Kind::Win(g) => pick(grp.get(g)?),
-        Kind::Pin(i) => pick(&pin_wins(s, i)),
-        _ => None,
-    }
+pub(crate) fn title_win(wins: &[Win], active: HWND, kind: Kind, g: &Groups) -> Option<usize> {
+    let ws = g.of_kind(kind);
+    ws.iter().copied().find(|&j| wins[j].hwnd == active).or(ws.first().copied())
 }
 
 /// Length of an icon-only button in px.
@@ -56,4 +52,37 @@ pub(crate) unsafe fn draw_title(hdc: HDC, s: &State, r: &RECT, face: &RECT, hori
 pub(crate) unsafe fn draw_overflow(hdc: HDC, face: &RECT) {
     let mut r = *face;
     text(hdc, "\u{2026}", &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn win(h: usize) -> Win {
+        Win {
+            hwnd: HWND(h as *mut c_void),
+            title: format!("w{h}"),
+            exe: String::new(),
+            icon: HICON::default(),
+            img: None,
+            aumid: None,
+            path: String::new(),
+        }
+    }
+
+    #[test]
+    fn title_win_prefers_the_foreground_window() {
+        let wins: Vec<Win> = (1..=4).map(win).collect();
+        let g = Groups { grp: vec![vec![0, 2], vec![3]], pins: vec![vec![], vec![1]] };
+        let none = HWND::default();
+        // No foreground window in the group: its first window.
+        assert_eq!(title_win(&wins, none, Kind::Win(0), &g), Some(0));
+        // The foreground window wins, for groups and pins alike.
+        assert_eq!(title_win(&wins, wins[2].hwnd, Kind::Win(0), &g), Some(2));
+        assert_eq!(title_win(&wins, wins[1].hwnd, Kind::Pin(1), &g), Some(1));
+        // Idle pins, missing groups and other buttons have no title.
+        assert_eq!(title_win(&wins, none, Kind::Pin(0), &g), None);
+        assert_eq!(title_win(&wins, none, Kind::Win(5), &g), None);
+        assert_eq!(title_win(&wins, none, Kind::Start, &g), None);
+    }
 }

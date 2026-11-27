@@ -46,6 +46,30 @@ pub(crate) fn groups(s: &State) -> Vec<Vec<usize>> {
     out
 }
 
+/// Window groups and the windows under each pin, worked out once per paint or hit test.
+pub(crate) struct Groups {
+    /// Unpinned windows by app, as `groups` returns them.
+    pub grp: Vec<Vec<usize>>,
+    /// Windows under each pin, as `pin_wins` returns them.
+    pub pins: Vec<Vec<usize>>,
+}
+
+impl Groups {
+    pub(crate) fn of(s: &State) -> Self {
+        Groups { grp: groups(s), pins: (0..s.pins.len()).map(|p| pin_wins(s, p)).collect() }
+    }
+
+    /// The windows behind a bar button: a group's, or a pin's running ones.
+    pub(crate) fn of_kind(&self, kind: Kind) -> &[usize] {
+        let ws = match kind {
+            Kind::Win(g) => self.grp.get(g),
+            Kind::Pin(p) => self.pins.get(p),
+            _ => None,
+        };
+        ws.map_or(&[], |v| &v[..])
+    }
+}
+
 pub(crate) unsafe fn window_icon(h: HWND) -> HICON {
     for kind in [1usize, 2, 0] {
         let mut r = 0usize;
