@@ -1,54 +1,6 @@
-//! The bar window: docking, the window procedure, config application and the clock timer.
+//! The bar window procedure, input and the clock timer.
 
 use super::*;
-
-/// The strip of `thick` px along `edge` of `rc`: what the app bar reserves.
-pub(crate) fn reserve(edge: Edge, mut rc: RECT, thick: i32) -> RECT {
-    match edge {
-        Edge::Left => rc.right = rc.left + thick,
-        Edge::Right => rc.left = rc.right - thick,
-        Edge::Top => rc.bottom = rc.top + thick,
-        Edge::Bottom => rc.top = rc.bottom - thick,
-    }
-    rc
-}
-
-/// `rc` shrunk by `m` on every side: a floating bar inside its reservation.
-pub(crate) fn inset(rc: RECT, m: i32) -> RECT {
-    RECT { left: rc.left + m, top: rc.top + m, right: rc.right - m, bottom: rc.bottom - m }
-}
-
-pub(crate) unsafe fn dock(hwnd: HWND, register: bool) {
-    let (edge, thick, margin) = STATE.with(|s| {
-        let s = s.borrow();
-        let t = &s.cfg.taskbar;
-        (t.position, cell_size(&s), if t.floating { sc(&s, t.margin as i32) } else { 0 })
-    });
-    let sw = GetSystemMetrics(SM_CXSCREEN);
-    let sh = GetSystemMetrics(SM_CYSCREEN);
-    let mut abd = APPBARDATA {
-        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-        hWnd: hwnd,
-        uCallbackMessage: WM_APPBAR,
-        ..Default::default()
-    };
-    if register {
-        SHAppBarMessage(ABM_NEW, &mut abd);
-    }
-    abd.uEdge = match edge {
-        Edge::Left => ABE_LEFT,
-        Edge::Top => ABE_TOP,
-        Edge::Right => ABE_RIGHT,
-        Edge::Bottom => ABE_BOTTOM,
-    };
-    abd.rc = RECT { left: 0, top: 0, right: sw, bottom: sh };
-    SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-    abd.rc = reserve(edge, abd.rc, thick + 2 * margin);
-    SHAppBarMessage(ABM_SETPOS, &mut abd);
-    // The reservation keeps the margin on every side; the window sits inside it.
-    let r = inset(abd.rc, margin);
-    let _ = MoveWindow(hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top, true);
-}
 
 pub(crate) unsafe fn arm_clock(hwnd: HWND) {
     let t = GetLocalTime();
@@ -75,16 +27,14 @@ unsafe fn setting_name(lparam: LPARAM) -> Option<String> {
 }
 
 pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if events::handle_message(hwnd, msg, wparam, lparam) {
+        return LRESULT(0);
+    }
     if msg == SHELLHOOK.load(Ordering::Relaxed) && msg != 0 {
         match wparam.0 {
             HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED => rescan(hwnd),
             HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {
-                let h = HWND(lparam.0 as *mut c_void);
-                // The popup and Start menu take the foreground; keep the app that had it.
-                if !own_window(h) {
-                    STATE.with(|s| s.borrow_mut().active = h);
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
+                events::window_activated(hwnd, HWND(lparam.0 as *mut c_void));
             }
             HSHELL_REDRAW => {
                 let h = HWND(lparam.0 as *mut c_void);
@@ -196,39 +146,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             context_menu(hwnd, hit(hwnd, lparam));
             LRESULT(0)
         }
-        WM_APPBAR if wparam.0 as u32 == ABN_POSCHANGED => {
-            dock(hwnd, false);
-            LRESULT(0)
-        }
-        WM_DISPLAYCHANGE => {
-            dock(hwnd, false);
-            LRESULT(0)
-        }
         WM_DESTROY => {
-            let _ = DeregisterShellHookWindow(hwnd);
             let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
-            let mut abd =
-                APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() };
-            SHAppBarMessage(ABM_REMOVE, &mut abd);
+            events::stop(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn floating_reserves_margin_on_both_sides() {
-        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
-        let band = reserve(Edge::Bottom, screen, 48 + 2 * 8);
-        assert_eq!((band.top, band.bottom), (1080 - 64, 1080));
-        let win = inset(band, 8);
-        assert_eq!((win.left, win.top, win.right, win.bottom), (8, 1080 - 56, 1912, 1072));
-        let side = inset(reserve(Edge::Left, screen, 48), 0);
-        assert_eq!((side.left, side.right, side.bottom), (0, 48, 1080));
     }
 }

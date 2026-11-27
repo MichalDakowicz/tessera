@@ -106,7 +106,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         reimage_wins(px);
     }
     if d.redock {
-        dock(hwnd, false);
+        events::redock(hwnd);
     }
     if d.material {
         material::apply_all(hwnd);

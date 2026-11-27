@@ -28,9 +28,13 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod alpha;
+mod appbar;
 mod bar;
 mod cfg;
 mod clock;
+mod dpi;
+mod events;
+mod fullscreen;
 mod groups;
 mod input;
 mod labels;
@@ -230,6 +234,7 @@ fn main() -> Result<()> {
         };
         RegisterClassW(&pc);
         start::register(hinst.into())?;
+        events::register_messages();
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class,
@@ -245,49 +250,11 @@ fn main() -> Result<()> {
             None,
         )?;
 
-        let dpi = GetDpiForWindow(hwnd);
-        // Same face and height for all four; the vertical pair reads top to bottom (270 degrees).
-        let make_font = |quality, angle| {
-            CreateFontW(
-                -(9 * dpi as i32 / 72),
-                0,
-                angle,
-                angle,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                quality,
-                0,
-                w!("Segoe UI"),
-            )
-        };
-        let natural = FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8);
-        let font = make_font(CLEARTYPE_QUALITY, 0);
-        let font_aa = make_font(natural, 0);
-        // ClearType may fall back to grayscale on rotated text; the alpha path handles both.
-        let font_v = make_font(CLEARTYPE_QUALITY, 2700);
-        let font_v_aa = make_font(natural, 2700);
         logo::startup();
-        STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            s.dpi = dpi.max(96);
-            s.font = font;
-            s.font_aa = font_aa;
-            s.font_v = font_v;
-            s.font_v_aa = font_v_aa;
-            s.active = GetForegroundWindow();
-        });
+        dpi::init(hwnd);
         apply_config(hwnd, load_config().unwrap_or_default(), true);
-        dock(hwnd, true);
+        events::start(hwnd);
         material::apply(hwnd, true);
-
-        SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
-        let _ = RegisterShellHookWindow(hwnd);
-        rescan(hwnd);
 
         // Wake on config changes without a thread or a timer.
         let dir = config_dir();
@@ -338,10 +305,8 @@ fn main() -> Result<()> {
         free_pins(&mut pins);
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
-        let _ = DeleteObject(font.into());
-        let _ = DeleteObject(font_aa.into());
-        let _ = DeleteObject(font_v.into());
-        let _ = DeleteObject(font_v_aa.into());
+        dpi::free_fonts();
+        surface::release(surface::Slot::Bar);
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
         logo::clear_cache();
         logo::shutdown();

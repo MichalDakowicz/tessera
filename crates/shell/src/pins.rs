@@ -86,6 +86,8 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
                 }
                 if p.local.is_none() || !out.iter().any(|o| same(o, &p)) {
                     out.push(p);
+                } else {
+                    free_pin(p);
                 }
             }
         }
@@ -94,12 +96,17 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
 }
 
 pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
-    for mut p in pins.drain(..) {
-        if !p.icon.is_invalid() {
-            let _ = DestroyIcon(p.icon);
-        }
-        free_pins(&mut p.items);
+    for p in pins.drain(..) {
+        free_pin(p);
     }
+}
+
+/// The pin owns its icon, including when a synced pin duplicates this local one.
+unsafe fn free_pin(mut pin: Pin) {
+    if !pin.icon.is_invalid() {
+        let _ = DestroyIcon(pin.icon);
+    }
+    free_pins(&mut pin.items);
 }
 
 // ---------------------------------------------------------------- pin editing

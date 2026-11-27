@@ -4,6 +4,11 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Restores the bar and its window and pin lists after Explorer restarts
+- Rescales the bar, icons and text when the display scale changes
+- Repositions the bar when the display layout or available work area changes
+- Moves the bar out of the way of fullscreen apps and restores it when they close
+- Keeps the bar below fullscreen apps on its display and restores it when they minimise
 - Adds a taskbar that sits on the screen edge and keeps other windows clear of it
 - Shows running windows as icon buttons, grouped under the pinned app they belong to
 - Pins apps and folders to the taskbar from your own grids
@@ -35,5 +40,6 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Keeps vivid custom text colours true at letter edges, with no faint light fringe
 - Brings back the Start search hint when you clear the box, and hides it while typing with an IME
 - Clicking anywhere in the Start search box puts the cursor in it
+- Keeps the selected grid and file warnings when settings reloads outside changes
 - Taskbar buttons can show the window title next to the icon, or down the bar on side bars
 - Buttons that do not fit shrink, then move into an overflow menu instead of under the clock
