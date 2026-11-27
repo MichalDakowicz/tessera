@@ -15,10 +15,8 @@ unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
         let selected = st.sel.and_then(|i| st.results.get(i).copied());
         st.results = search(&st.index, &q, st.sort, rows);
         if !q.is_empty() {
-            st.sel = st.results.iter().position(|&i| !reset_selection && Some(i) == selected);
-            if st.sel.is_none() && !st.results.is_empty() {
-                st.sel = Some(0);
-            }
+            let kept = st.results.iter().position(|&i| Some(i) == selected);
+            st.sel = result_sel(st.sel, kept, st.results.len(), reset_selection);
         } else if reset_selection {
             st.sel = None;
         }
@@ -37,6 +35,14 @@ unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
         start_edit::sync_hint(edit);
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
+}
+
+/// The selection in fresh results. It starts on the first row; only a row the keyboard moved
+/// to further down follows its item (`kept`) when a scan batch reorders the list. Following
+/// the first row too let a better match arriving later push the selection to row 2.
+fn result_sel(old: Option<usize>, kept: Option<usize>, len: usize, reset: bool) -> Option<usize> {
+    let moved = !reset && old.is_some_and(|i| i > 0);
+    (len > 0).then(|| kept.filter(|_| moved).unwrap_or(0))
 }
 
 unsafe fn open_path(path: &str) {
@@ -264,5 +270,32 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::result_sel;
+
+    #[test]
+    fn new_query_selects_the_first_result() {
+        assert_eq!(result_sel(Some(3), Some(2), 5, true), Some(0));
+        assert_eq!(result_sel(None, None, 5, true), Some(0));
+        assert_eq!(result_sel(Some(1), None, 0, true), None);
+    }
+
+    /// A scan batch inserts a better match above the selected first row: it stays on top.
+    #[test]
+    fn scan_batch_keeps_the_top_row_selected() {
+        assert_eq!(result_sel(Some(0), Some(1), 4, false), Some(0));
+        assert_eq!(result_sel(None, None, 4, false), Some(0));
+    }
+
+    /// A row the keyboard moved to follows its item, or falls back to the top when it is gone.
+    #[test]
+    fn moved_selection_follows_its_item() {
+        assert_eq!(result_sel(Some(2), Some(3), 5, false), Some(3));
+        assert_eq!(result_sel(Some(2), None, 5, false), Some(0));
+        assert_eq!(result_sel(Some(2), None, 0, false), None);
     }
 }
