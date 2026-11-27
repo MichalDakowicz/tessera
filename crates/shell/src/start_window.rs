@@ -180,6 +180,10 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             LRESULT(0)
         }
+        WM_START_ICONS => {
+            start_icons::load_tiles(hwnd);
+            LRESULT(0)
+        }
         WM_START_FILES => {
             // The worker may have posted both batches before this notice is dispatched.
             let got = START.with(|st| {

@@ -52,6 +52,8 @@ use start_window::start_proc;
 const START_CLASS: PCWSTR = w!("TesseraStart");
 pub(crate) const WM_START_FILES: u32 = WM_APP + 2;
 const WM_START_KEY: u32 = WM_APP + 3;
+/// Load the shell images of the tiles on screen that the cache lacks, outside `WM_PAINT`.
+const WM_START_ICONS: u32 = WM_APP + 4;
 const WM_CTLCOLOREDIT: u32 = 0x0133;
 const EN_CHANGE: usize = 0x0300;
 const EM_SETSEL: u32 = 0x00B1;
@@ -74,7 +76,9 @@ struct Start {
     foot_sel: Option<Foot>,
     /// Icon font for the footer glyphs, deleted on close.
     glyph: HFONT,
-    icons: HashMap<String, Rc<start_icons::Icon>>,
+    icons: start_icons::Cache,
+    /// A `WM_START_ICONS` is posted and not handled yet.
+    icons_pending: bool,
     brush: HBRUSH,
     sort: SearchSort,
     scanning: bool,

@@ -63,13 +63,13 @@ pub(crate) unsafe fn pin_icon(p: &Path, is_app: bool) -> HICON {
     if !icon.is_invalid() {
         return icon;
     }
-    stock_icon(is_app)
+    stock_icon(if is_app { SIID_APPLICATION } else { SIID_FOLDER })
 }
 
-/// The shell's generic application (or folder) icon, owned by the caller; null on failure.
-pub(crate) unsafe fn stock_icon(is_app: bool) -> HICON {
+/// The shell's stock icon `id` (a generic application, folder or file), owned by the caller;
+/// null on failure.
+pub(crate) unsafe fn stock_icon(id: SHSTOCKICONID) -> HICON {
     let mut info = SHSTOCKICONINFO { cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
-    let id = if is_app { SIID_APPLICATION } else { SIID_FOLDER };
     // SAFETY: `info` is sized for the call; the returned HICON is owned like file_icon's.
     match SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_LARGEICON, &mut info) {
         Ok(()) => info.hIcon,

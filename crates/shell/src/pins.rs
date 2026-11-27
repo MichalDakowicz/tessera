@@ -28,7 +28,7 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
                 .unwrap_or_else(|| aumid.rsplit('!').next().unwrap_or(aumid).to_string());
             let img = image(&|| shellimg::from_aumid(aumid, px));
             // An uninstalled app has no shell image; tiles and group items only draw the HICON.
-            let icon = if img.is_none() { stock_icon(true) } else { HICON::default() };
+            let icon = if img.is_none() { stock_icon(SIID_APPLICATION) } else { HICON::default() };
             Some(Pin { aumid: Some(aumid.to_string()), img, icon, ..blank(name, Some(path.clone())) })
         }
         Slot::App { path, label } | Slot::Folder { path, label } => {
