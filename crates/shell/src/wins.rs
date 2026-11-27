@@ -192,18 +192,31 @@ pub(crate) unsafe fn rescan(own: HWND) {
     let _ = InvalidateRect(Some(own), None, false);
 }
 
+/// A window asked for a redraw (HSHELL_REDRAW, sent often, e.g. on every title change).
+/// The bar repaints only when something it shows changed: the icon, or the title when buttons
+/// show titles. An open popup that lists the window repaints when either changed.
 pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
     let (title, icon) = (window_title(h), window_icon(h));
-    let changed = STATE.with(|s| {
-        s.borrow_mut().wins.iter_mut().find(|w| w.hwnd == h).is_some_and(|w| {
+    let (icon_new, title_new, labels, in_popup) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let labels = s.cfg.taskbar.labels == Labels::Titles;
+        let in_popup = s.popup_wins.contains(&h);
+        let Some(w) = s.wins.iter_mut().find(|w| w.hwnd == h) else { return (false, false, labels, in_popup) };
+        let title_new = w.title != title;
+        if title_new {
             w.title = title;
-            std::mem::replace(&mut w.icon, icon) != icon
-        })
+        }
+        (std::mem::replace(&mut w.icon, icon) != icon, title_new, labels, in_popup)
     });
-    if changed {
+    if icon_new {
         logo::clear_cache();
     }
-    let _ = InvalidateRect(Some(own), None, false);
+    if icon_new || (title_new && labels) {
+        let _ = InvalidateRect(Some(own), None, false);
+    }
+    if in_popup && (icon_new || title_new) {
+        popup::repaint();
+    }
 }
 
 pub(crate) unsafe fn toggle(h: HWND, active: HWND) {
