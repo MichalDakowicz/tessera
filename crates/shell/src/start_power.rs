@@ -4,10 +4,6 @@
 
 use super::*;
 use windows::core::s;
-use windows::Win32::Security::{
-    AdjustTokenPrivileges, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES,
-    TOKEN_PRIVILEGES, TOKEN_QUERY,
-};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, LockWorkStation, EWX_HYBRID_SHUTDOWN, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS,
@@ -28,10 +24,9 @@ pub(super) enum Power {
 pub(super) enum Call {
     Lock,
     Sleep,
-    /// `ExitWindowsEx` with these flags; `privilege` enables `SE_SHUTDOWN_NAME` first.
+    /// `ExitWindowsEx` with these flags.
     Exit {
         flags: EXIT_WINDOWS_FLAGS,
-        privilege: bool,
     },
 }
 
@@ -72,11 +67,21 @@ impl Power {
         match self {
             Power::Lock => Call::Lock,
             Power::Sleep => Call::Sleep,
-            Power::SignOut => Call::Exit { flags: EWX_LOGOFF, privilege: false },
-            Power::Restart => Call::Exit { flags: EWX_REBOOT, privilege: true },
+            Power::SignOut => Call::Exit { flags: EWX_LOGOFF },
+            Power::Restart => Call::Exit { flags: EWX_REBOOT },
             // Hybrid keeps Fast Startup, as the Windows Start menu does.
-            Power::ShutDown => Call::Exit { flags: EWX_SHUTDOWN | EWX_HYBRID_SHUTDOWN, privilege: true },
+            Power::ShutDown => Call::Exit { flags: EWX_SHUTDOWN | EWX_HYBRID_SHUTDOWN },
         }
+    }
+
+    /// Whether the action needs `SE_SHUTDOWN_NAME` enabled first; it is aborted if that fails.
+    fn privileged(self) -> bool {
+        matches!(self, Power::Sleep | Power::Restart | Power::ShutDown)
+    }
+
+    /// The warning shown when the privilege could not be enabled.
+    fn denied(self) -> String {
+        format!("Could not {}: permission denied", self.label().to_lowercase())
     }
 }
 
@@ -100,8 +105,20 @@ pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
     let owner = GetWindow(hwnd, GW_OWNER).ok();
     dismiss(hwnd, false);
     if action.confirm().is_none_or(|q| confirmed(owner, q)) {
-        run(action.call());
+        act(action, owner);
     }
+}
+
+/// Enable the privilege the action needs, then run it; on failure warn, owned by `owner` (the
+/// bar), and do nothing else.
+unsafe fn act(action: Power, owner: Option<HWND>) {
+    if action.privileged() && !start_privilege::enable_shutdown() {
+        let t = wide(&action.denied());
+        // SAFETY: `t` is terminated and outlives the modal call; it pumps messages, no borrow is held.
+        MessageBoxW(owner, PCWSTR(t.as_ptr()), w!("tessera"), MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+        return;
+    }
+    run(action.call());
 }
 
 /// Ask `question` with Yes and No, No the default. True only on Yes.
@@ -119,10 +136,7 @@ unsafe fn run(call: Call) {
             let _ = LockWorkStation();
         }
         Call::Sleep => sleep(),
-        Call::Exit { flags, privilege } => {
-            if privilege {
-                enable_shutdown();
-            }
+        Call::Exit { flags } => {
             let _ = ExitWindowsEx(flags, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
         }
     }
@@ -138,21 +152,6 @@ unsafe fn sleep() {
         f(0, 0, 0);
     }
     let _ = FreeLibrary(lib);
-}
-
-/// Enable `SE_SHUTDOWN_NAME` on this process's token, which restart and shut down need. The token
-/// handle is opened and closed here.
-unsafe fn enable_shutdown() {
-    let mut tok = HANDLE::default();
-    if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut tok).is_err() {
-        return;
-    }
-    let mut tp = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut tp.Privileges[0].Luid).is_ok() {
-        let _ = AdjustTokenPrivileges(tok, false, Some(&tp), 0, None, None);
-    }
-    let _ = CloseHandle(tok);
 }
 
 #[cfg(test)]
@@ -183,9 +182,17 @@ mod tests {
     fn dispatches_each_action_to_its_call() {
         assert_eq!(Power::Lock.call(), Call::Lock);
         assert_eq!(Power::Sleep.call(), Call::Sleep);
-        assert_eq!(Power::SignOut.call(), Call::Exit { flags: EWX_LOGOFF, privilege: false });
-        assert_eq!(Power::Restart.call(), Call::Exit { flags: EWX_REBOOT, privilege: true });
-        let off = Call::Exit { flags: EXIT_WINDOWS_FLAGS(0x1 | 0x40_0000), privilege: true };
+        assert_eq!(Power::SignOut.call(), Call::Exit { flags: EWX_LOGOFF });
+        assert_eq!(Power::Restart.call(), Call::Exit { flags: EWX_REBOOT });
+        let off = Call::Exit { flags: EXIT_WINDOWS_FLAGS(0x1 | 0x40_0000) };
         assert_eq!(Power::ShutDown.call(), off);
+    }
+
+    #[test]
+    fn sleep_restart_and_shut_down_need_the_privilege() {
+        let needs: Vec<_> = Power::ALL.into_iter().filter(|p| p.privileged()).collect();
+        assert_eq!(needs, [Power::Sleep, Power::Restart, Power::ShutDown]);
+        assert_eq!(Power::ShutDown.denied(), "Could not shut down: permission denied");
+        assert_eq!(Power::Sleep.denied(), "Could not sleep: permission denied");
     }
 }

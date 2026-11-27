@@ -33,6 +33,7 @@ crates/shell   tessera.exe, the resident process.
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power menu: lock, sign out, sleep, restart, shut down
+  start_privilege.rs  enables the shutdown privilege, aborting the action when it fails
   start_apps.rs    AppsFolder enumeration on the scan thread
   start_scan.rs    scan thread result slot and cancellation
   start_icons.rs   Start menu icon cache for result rows

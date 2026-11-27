@@ -32,6 +32,8 @@ mod start_open;
 mod start_paint;
 #[path = "start_power.rs"]
 mod start_power;
+#[path = "start_privilege.rs"]
+mod start_privilege;
 #[path = "start_scan.rs"]
 mod start_scan;
 #[path = "start_search.rs"]
