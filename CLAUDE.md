@@ -92,7 +92,8 @@ bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk s
 
 - Event driven. The main loop blocks in `MsgWaitForMultipleObjects` on window messages, the
   config folder watch and the Windows pin watches. No polling, no sleep loops. The one timer
-  is the 60 s clock tick, plus a short animation timer that exists only while a popover is animating and is killed when the animation ends.
+  is the 60 s clock tick, plus a short animation timer that exists only while a popover is
+  animating and is killed when the animation ends.
 - The one extra thread is the Start menu folder scan: short lived, posts its result back,
   ends. Do not add resident threads.
 - Allocate UI resources when something opens and free them when it closes (Start menu,

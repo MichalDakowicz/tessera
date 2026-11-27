@@ -55,7 +55,7 @@ style draws these solids. Acrylic / Mica stay an opt-in through the existing `th
 |---|---|---|---|
 | Start body | `#242424` | `#F3F3F3` | Start's own; between `SolidBackgroundFillColorBase` and `…Tertiary` |
 | Start search band and footer | `#1C1C1C` | `#EEEEEE` | `SolidBackgroundFillColorSecondary` |
-| Band divider (1 px) | `#191919` | `#E5E5E5` | `CardStrokeColorDefault` dark `#19000000`, light `#0F000000` |
+| Band divider (1 px) | `#191919` | `#E0E0E0` | `CardStrokeColorDefault` dark `#19000000`, light `#0F000000` |
 | Flyout fill (tray overflow, group, overflow, menus) | `#2C2C2C` | `#F9F9F9` | `AcrylicBackgroundFillColorDefault` fallback |
 | Card (All-apps category) | `#2C2C2C`, 1 px edge `#202020` | `#FFFFFF`, edge `#E5E5E5` | `CardBackgroundFillColorDefault`-like |
 
@@ -149,12 +149,9 @@ Windows slides Start up from the bar by about 1/3 of its height and fades it in,
 with a decelerate curve (`cubic-bezier(0,0,0,1)`, the "fast out, slow in" timing on the Motion
 page); flyouts slide about 50 px and fade in about 167 ms; close is a quicker fade.
 
-Decision for the base style: **no animation**. Reasons: it needs a frame timer or a blocking
-loop (CLAUDE.md allows one timer, the clock); every frame repaints the whole double-buffered
-popover, and on the glass path re-runs the two-pass alpha recovery over the full DIB; `AnimateWindow`
-blocks the UI thread and does not compose with an extended DWM frame. The style keeps a flag
-(`anim`) so a later style, or a user opt-in, can add a 167 ms slide with a short-lived timer
-that is killed when the motion ends. The cost then is paid only while opening.
+Decision for the base style: slide + fade over roughly 167 ms (`anim: true`), using a
+short-lived timer that stops when the animation ends. Respect the Windows animation setting:
+query `SystemParametersInfo` with `SPI_GETCLIENTAREAANIMATION`; when off, do not animate.
 
 ### 1.10 What DWM gives for free
 
@@ -265,7 +262,7 @@ pub struct PopoverFlags {
     pub bands: bool,          // tint the Start search band and footer
     pub start_centre: Centre, // Start with a centred bar
     pub flyout_centre: Centre,
-    pub anim: bool,           // false for Windows (section 1.9)
+    pub anim: bool,           // true for Windows (section 1.9)
 }
 
 pub struct PopoverDef {
@@ -312,8 +309,11 @@ pub popover_style: PopoverStyle,
 ```
 
 ```json
-{ "theme": { "popover_style": "windows" } }
+{ "theme": { "popover_style": "windows" }, "start": { "show_account": true } }
 ```
+
+The root `start` section controls Start menu options. `show_account` defaults to `true` and
+controls whether the account is shown in the footer.
 
 A missing field gives `Windows` (struct-level `#[serde(default)]`). `lenient` maps an unknown
 string to `Windows` instead of failing the whole file, so a newer config never resets an older
@@ -500,10 +500,10 @@ tessera has no recent-file source today; "All" could reuse the app index the sea
 builds. Each is its own unit with its own perf budget (the index is built on open already; recent
 files would need a read of the user's Recent folder on open).
 
-### Unit 7 — optional, user decision: open animation
+### Unit 7 — open animation
 
-167 ms slide + fade, flag `anim`, short timer killed at the end; off in `windows` unless the user
-wants it.
+Use a roughly 167 ms slide + fade (`anim: true`), with a short timer killed at the end.
+Respect `SystemParametersInfo` with `SPI_GETCLIENTAREAANIMATION`: when off, do not animate.
 
 ### Unit 8 — config app (when a second style exists; scope `config`)
 
