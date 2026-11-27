@@ -45,19 +45,20 @@ unsafe fn open_path(path: &str) {
     ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
 }
 
-/// Launch item `i` of the current view and close the menu. Items past the shown ones (under
-/// the footer) are never launched.
+/// Launch item `i` of the current view and close the menu. Items off screen (scrolled away or
+/// under the footer) are never launched.
 unsafe fn activate(hwnd: HWND, i: usize) {
     let Some(edit) = menu_edit(hwnd) else { return };
     let searching = is_searching(edit);
     let c = client_rect(hwnd);
     let m = STATE.with(|s| metrics(&s.borrow()));
+    let top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
     let len = if searching {
         START.with(|st| st.borrow().as_ref().map_or(0, |st| st.results.len()))
     } else {
         STATE.with(|s| s.borrow().start_tiles.len())
     };
-    if i >= shown(searching, len, &c, &m) {
+    if !view(searching, len, top, &c, &m).contains(&i) {
         return;
     }
     let path = if searching {
@@ -90,9 +91,9 @@ unsafe fn focus_field(hwnd: HWND, lparam: LPARAM) {
     }
 }
 
-unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
+/// The item on screen under client point `p`.
+unsafe fn hit(hwnd: HWND, p: POINT) -> Option<usize> {
     let searching = is_searching(menu_edit(hwnd)?);
-    let p = point(lparam);
     let c = client_rect(hwnd);
     STATE.with(|s| {
         let s = s.borrow();
@@ -100,10 +101,43 @@ unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let n = shown(searching, item_count(st, &s, searching), &c, &m);
-            (0..n).find(|&i| contains(&item_rect(i, searching, &c, &m), p))
+            let mut items = view(searching, item_count(st, &s, searching), st.top, &c, &m);
+            items.find(|&i| contains(&item_rect(i, searching, st.top, &c, &m), p))
         })
     })
+}
+
+/// Scroll the pinned tiles by the wheel delta in `wparam`, then hover the tile now under the
+/// cursor (`lparam`, screen coordinates). Search results do not scroll.
+unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    if menu_edit(hwnd).is_none_or(is_searching) {
+        return;
+    }
+    let delta = (wparam.0 >> 16) as u16 as i16 as i32;
+    let c = client_rect(hwnd);
+    let (len, cols, rows) = STATE.with(|s| {
+        let s = s.borrow();
+        let m = metrics(&s);
+        (s.start_tiles.len(), tile_cols(&c, &m), tile_rows(&c, &m))
+    });
+    let moved = START.with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
+        let old = start_scroll::clamp_top(st.top, len, cols, rows);
+        (st.top, st.wheel) = start_scroll::wheel(st.top, st.wheel, delta, len, cols, rows);
+        st.top != old
+    });
+    if moved {
+        let mut p = point(lparam);
+        let _ = ScreenToClient(hwnd, &mut p);
+        let h = hit(hwnd, p);
+        START.with(|st| {
+            if let Some(st) = st.borrow_mut().as_mut() {
+                st.hover = h;
+            }
+        });
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
 }
 
 pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -160,7 +194,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_MOUSEMOVE => {
             start_footer::on_move(hwnd, lparam);
-            let h = hit(hwnd, lparam);
+            let h = hit(hwnd, point(lparam));
             let changed = START.with(|st| {
                 let mut st = st.borrow_mut();
                 st.as_mut().is_some_and(|st| {
@@ -174,6 +208,10 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            scroll(hwnd, wparam, lparam);
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             focus_field(hwnd, lparam);
             start_footer::on_down(hwnd, lparam);
@@ -181,7 +219,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_LBUTTONUP => {
             let press = start_footer::end_press(hwnd);
-            match release(press, start_footer::at(hwnd, lparam), hit(hwnd, lparam)) {
+            match release(press, start_footer::at(hwnd, lparam), hit(hwnd, point(lparam))) {
                 Release::Foot(f) => start_footer::activate(hwnd, f),
                 Release::Item(i) => activate(hwnd, i),
                 Release::Nothing => {}

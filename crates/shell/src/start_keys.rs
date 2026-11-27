@@ -62,16 +62,25 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
     let changed = START.with(|st| {
         let mut st = st.borrow_mut();
         let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
-        let len = if searching { st.results.len() } else { tiles };
-        let n = shown(searching, len, &c, &m);
-        let cols = if searching { 1 } else { tile_cols(&c, &m) };
+        // Results move inside the rows shown; tiles move over every pin and scroll to follow,
+        // so Down reaches the footer only from the last pinned row.
+        let (n, cols, rows) = if searching {
+            (view(true, st.results.len(), 0, &c, &m).len(), 1, 0)
+        } else {
+            let rows = tile_rows(&c, &m);
+            (if rows == 0 { 0 } else { tiles }, tile_cols(&c, &m), rows)
+        };
         if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols)) {
             return std::mem::replace(&mut st.foot_sel, foot) != foot;
         }
-        let old = st.sel;
-        st.sel = navigate(old, n, cols, key);
+        let old = (st.sel, st.top);
+        st.sel = navigate(st.sel, n, cols, key);
+        if let (false, Some(i)) = (searching, st.sel) {
+            let top = start_scroll::clamp_top(st.top, n, cols, rows);
+            st.top = start_scroll::follow(top, i / cols, rows);
+        }
         let hovered = st.hover.take().is_some();
-        st.sel != old || hovered
+        (st.sel, st.top) != old || hovered
     });
     if changed {
         let _ = InvalidateRect(Some(hwnd), None, false);
@@ -133,14 +142,19 @@ mod tests {
     }
 
     #[test]
-    fn down_from_last_shown_tile_row_enters_footer() {
-        // 40 pins, 25 shown above the footer in 5 columns: row 4 is the last reachable one.
-        let n = 25;
-        assert!(on_last_row(Some(22), n, 5));
-        assert_eq!(foot_step(None, VK_DOWN, false, on_last_row(Some(22), n, 5)), Some(Some(Foot::Settings)));
-        assert!(!on_last_row(Some(17), n, 5));
-        assert_eq!(navigate(Some(17), n, 5, VK_DOWN), Some(22));
-        assert_eq!(navigate(Some(24), n, 5, VK_RIGHT), Some(24));
+    fn down_past_visible_rows_scrolls_before_the_footer() {
+        // 30 pins in 5 columns, 5 rows on screen: Down from row 4 goes to row 5 and scrolls one.
+        let (n, cols, rows) = (30, 5, 5);
+        assert!(!on_last_row(Some(22), n, cols));
+        let next = navigate(Some(22), n, cols, VK_DOWN).unwrap();
+        assert_eq!(next, 27);
+        assert_eq!(start_scroll::follow(0, next / cols, rows), 1);
+        // From the last pinned row Down enters the footer.
+        assert!(on_last_row(Some(27), n, cols));
+        assert_eq!(foot_step(None, VK_DOWN, false, on_last_row(Some(27), n, cols)), Some(Some(Foot::Settings)));
+        // Up back to the first row scrolls back to the top.
+        let up = navigate(Some(7), n, cols, VK_UP).unwrap();
+        assert_eq!(start_scroll::follow(1, up / cols, rows), 0);
     }
 
     #[test]

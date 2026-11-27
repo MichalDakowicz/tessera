@@ -36,6 +36,8 @@ mod start_power;
 mod start_privilege;
 #[path = "start_scan.rs"]
 mod start_scan;
+#[path = "start_scroll.rs"]
+mod start_scroll;
 #[path = "start_search.rs"]
 mod start_search;
 #[path = "start_window.rs"]
@@ -61,6 +63,9 @@ struct Start {
     results: Vec<usize>,
     sel: Option<usize>,
     hover: Option<usize>,
+    /// First pinned-tile row on screen, and the wheel delta below one notch. Reset on open.
+    top: usize,
+    wheel: i32,
     /// Footer buttons under the mouse, pressed, and holding the keyboard selection. While
     /// `foot_sel` is set, Enter acts on it instead of `sel`.
     foot_hover: Option<Foot>,

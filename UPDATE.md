@@ -45,3 +45,4 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Asks before signing out, restarting or shutting down from the Start power button
 - Start menu opens tessera settings from its footer
 - Reaches the Start footer buttons with Tab or Down and opens them with Enter
+- Scrolls the Start menu's pinned tiles with the mouse wheel or the arrow keys

@@ -53,10 +53,11 @@ pub(super) unsafe fn paint(hwnd: HWND) {
 
     // Per-frame data, taken once: the mode, the field rectangle and the result rows.
     let searching = is_searching(edit);
+    let top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
     let (rows_shown, tiles_shown, px) = STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        (max_rows(&c, &m), shown(false, s.start_tiles.len(), &c, &m), sc(&s, 28))
+        (max_rows(&c, &m), view(false, s.start_tiles.len(), top, &c, &m), sc(&s, 28))
     });
     let list = if searching { rows(hwnd, rows_shown, px) } else { vec![] };
     if menu_edit(hwnd) != Some(edit) {
@@ -153,9 +154,10 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         &mut hr,
                         DT_SINGLELINE,
                     );
-                    // Only the rows above the footer, as hit testing and the keys see them.
-                    for (i, t) in s.start_tiles.iter().enumerate().take(tiles_shown) {
-                        let r = tile_rect(i, &c, &m);
+                    // Only the rows on screen above the footer, as hit testing and the keys see them.
+                    let shown = s.start_tiles.get(tiles_shown.clone()).unwrap_or_default();
+                    for (i, t) in tiles_shown.clone().zip(shown) {
+                        let r = tile_rect(i, top, &c, &m);
                         if sel == Some(i) || st.hover == Some(i) {
                             let mut inner = r;
                             let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));

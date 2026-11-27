@@ -17,6 +17,8 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             results: Vec::new(),
             sel: None,
             hover: None,
+            top: 0,
+            wheel: 0,
             foot_hover: None,
             press: None,
             foot_sel: None,
@@ -135,6 +137,8 @@ unsafe extern "system" fn edit_proc(
         }
         // TranslateMessage also queues WM_CHAR for these keys.
         WM_CHAR if matches!(wparam.0, 0x09 | 0x0D | 0x1B) => return LRESULT(0),
+        // The edit has the focus; the menu scrolls its tiles. No state borrow is held.
+        WM_MOUSEWHEEL => return SendMessageW(parent, msg, Some(wparam), Some(lparam)),
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(edit_proc), 1);
         }

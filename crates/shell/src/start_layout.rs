@@ -1,6 +1,8 @@
 //! Start menu geometry: metrics, the search field and edit control boxes, tile and row
 //! rectangles. Pure maths over `RECT`, apart from reading a font's line height.
 
+use std::ops::Range;
+
 use super::*;
 
 pub(super) fn work_area(bar: HWND) -> Option<RECT> {
@@ -98,9 +100,10 @@ pub(super) fn tile_cols(c: &RECT, m: &Metrics) -> usize {
     ((c.right - m.pad * 2) / m.tile_w).max(1) as usize
 }
 
-pub(super) fn tile_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
+/// Tile `i` with tile row `top` scrolled to the top of the grid.
+pub(super) fn tile_rect(i: usize, top: usize, c: &RECT, m: &Metrics) -> RECT {
     let cols = tile_cols(c, m);
-    let (col, row) = ((i % cols) as i32, (i / cols) as i32);
+    let (col, row) = ((i % cols) as i32, (i / cols) as i32 - top as i32);
     let x = m.pad + col * m.tile_w;
     let y = m.top + m.label + row * m.tile_h;
     RECT { left: x, top: y, right: x + m.tile_w, bottom: y + m.tile_h }
@@ -112,10 +115,14 @@ pub(super) fn tile_rows(c: &RECT, m: &Metrics) -> usize {
     (room.max(0) / m.tile_h.max(1)) as usize
 }
 
-/// How many of `len` items the current view shows: result rows up to `max_rows`, tiles in the
-/// rows above the footer. Painting, hit testing and keyboard movement all stop here.
-pub(super) fn shown(searching: bool, len: usize, c: &RECT, m: &Metrics) -> usize {
-    len.min(if searching { max_rows(c, m) } else { tile_rows(c, m) * tile_cols(c, m) })
+/// Which of `len` items the current view shows: result rows up to `max_rows`, tiles in the
+/// rows above the footer from tile row `top` on. Painting, hit testing and launching all use it.
+pub(super) fn view(searching: bool, len: usize, top: usize, c: &RECT, m: &Metrics) -> Range<usize> {
+    if searching {
+        0..len.min(max_rows(c, m))
+    } else {
+        start_scroll::visible(top, len, tile_cols(c, m), tile_rows(c, m))
+    }
 }
 
 pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
@@ -123,11 +130,11 @@ pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
     RECT { left: m.pad / 2, top: y, right: c.right - m.pad / 2, bottom: y + m.row }
 }
 
-pub(super) fn item_rect(i: usize, searching: bool, c: &RECT, m: &Metrics) -> RECT {
+pub(super) fn item_rect(i: usize, searching: bool, top: usize, c: &RECT, m: &Metrics) -> RECT {
     if searching {
         row_rect(i, c, m)
     } else {
-        tile_rect(i, c, m)
+        tile_rect(i, top, c, m)
     }
 }
 
@@ -193,14 +200,27 @@ pub(super) mod tests {
         let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
         // (596 - 88) / 92 = 5 rows of (560 - 32) / 104 = 5 columns.
         assert_eq!((tile_rows(&c, &m), tile_cols(&c, &m)), (5, 5));
-        assert_eq!(shown(false, 40, &c, &m), 25);
-        assert_eq!(shown(false, 7, &c, &m), 7);
-        assert_eq!(shown(true, 40, &c, &m), 9);
+        assert_eq!(view(false, 40, 0, &c, &m), 0..25);
+        assert_eq!(view(false, 7, 0, &c, &m), 0..7);
+        assert_eq!(view(true, 40, 0, &c, &m), 0..9);
         let foot = footer_rect(&c, &m).top;
-        assert!(tile_rect(24, &c, &m).bottom <= foot);
-        assert!(tile_rect(25, &c, &m).bottom > foot);
+        assert!(tile_rect(24, 0, &c, &m).bottom <= foot);
+        assert!(tile_rect(25, 0, &c, &m).bottom > foot);
         let tiny = RECT { bottom: 200, ..c };
-        assert_eq!(shown(false, 40, &tiny, &m), 0);
+        assert_eq!(view(false, 40, 0, &tiny, &m), 0..0);
+    }
+
+    #[test]
+    fn scrolled_tiles_stay_between_heading_and_footer() {
+        let m = sample();
+        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
+        // 30 pins: the sixth row comes into view one row down.
+        assert_eq!(view(false, 30, 1, &c, &m), 5..30);
+        assert_eq!(tile_rect(5, 1, &c, &m), tile_rect(0, 0, &c, &m));
+        assert!(tile_rect(29, 1, &c, &m).bottom <= footer_rect(&c, &m).top);
+        // A stale offset past the end is pulled back.
+        assert_eq!(view(false, 30, 9, &c, &m), 5..30);
+        assert_eq!(view(true, 30, 9, &c, &m), 0..9);
     }
 
     #[test]
