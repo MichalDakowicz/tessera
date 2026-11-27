@@ -22,7 +22,6 @@ impl Fonts {
     ///
     /// Treat the handles as borrowed. Restore any DC selections and destroy or reset controls
     /// using these fonts before dropping the owner.
-    #[expect(dead_code, reason = "wired in unit 4")]
     pub(crate) unsafe fn new(m: &Px, alpha: bool) -> Self {
         Self::make(m, alpha, true)
     }

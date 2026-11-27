@@ -164,11 +164,12 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_CTLCOLOREDIT => {
-            let p = STATE.with(|s| s.borrow().pal);
             let hdc = HDC(wparam.0 as *mut c_void);
-            SetTextColor(hdc, rgb(p.menu_text));
-            SetBkColor(hdc, rgb(field_bg(&p)));
-            LRESULT(START.with(|st| st.borrow().as_ref().map_or(0, |s| s.brush.0 as isize)))
+            let look = START.with(|st| st.borrow().as_ref().map(|st| (st.look.st.c, st.look.brush)));
+            let Some((k, brush)) = look else { return DefWindowProcW(hwnd, msg, wparam, lparam) };
+            SetTextColor(hdc, rgb(k.text));
+            SetBkColor(hdc, rgb(k.field));
+            LRESULT(brush.0 as isize)
         }
         WM_START_KEY => {
             match VIRTUAL_KEY(wparam.0 as u16) {
@@ -264,8 +265,10 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
                 surface::release(surface::Slot::Start);
                 drop(st.icons);
                 logo::clear_cache();
-                let _ = DeleteObject(st.brush.into());
-                let _ = DeleteObject(st.glyph.into());
+                // The edit is destroyed after this; let it drop the style's font first.
+                SendMessageW(st.edit, WM_SETFONT, None, Some(LPARAM(0)));
+                // The look's fonts and brush are freed with it.
+                drop(st.look);
             }
             LRESULT(0)
         }

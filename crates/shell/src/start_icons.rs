@@ -185,7 +185,7 @@ unsafe fn load_missing(hwnd: HWND) {
     let (missing, px) = STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        let px = sc(&s, 32);
+        let px = m.tile_icon;
         let top = tile_top(raw_top, s.start_tiles.len(), &c, &m);
         let shown = s.start_tiles.get(view(false, s.start_tiles.len(), top, &c, &m)).unwrap_or_default();
         let missing: Vec<String> = START.with(|st| {
@@ -215,7 +215,8 @@ unsafe fn load_rows(hwnd: HWND) {
     let c = client_rect(hwnd);
     let (shown, px) = STATE.with(|s| {
         let s = s.borrow();
-        (max_rows(&c, &metrics(&s)), sc(&s, 28))
+        let m = metrics(&s);
+        (max_rows(&c, &m), m.row_icon)
     });
     let missing: Vec<String> = START.with(|st| {
         let st = st.borrow();

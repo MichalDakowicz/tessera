@@ -21,10 +21,10 @@ pub(super) fn footer_rect(c: &RECT, m: &Metrics) -> RECT {
 pub(super) fn foot_rect(f: Foot, c: &RECT, m: &Metrics) -> RECT {
     let strip = footer_rect(c, m);
     let top = strip.top + (m.foot - m.foot_btn) / 2;
-    let power_left = c.right - m.pad - m.foot_btn;
+    let power_left = c.right - m.foot_pad - m.foot_btn;
     let (left, right) = match f {
-        Foot::Settings => (m.pad, (m.pad + m.settings_w).min(power_left)),
-        Foot::Power => (power_left, c.right - m.pad),
+        Foot::Settings => (m.foot_pad, (m.foot_pad + m.settings_w).min(power_left)),
+        Foot::Power => (power_left, c.right - m.foot_pad),
     };
     RECT { left, top, right, bottom: top + m.foot_btn }
 }
@@ -72,48 +72,38 @@ pub(super) fn release(press: Option<Press>, up_foot: Option<Foot>, up_item: Opti
 
 #[cfg(test)]
 mod tests {
-    use super::start_layout::tests::sample;
+    use super::start_layout::tests::{sample, CLIENT};
     use super::*;
+    use crate::popover::Px;
+    use tessera_core::WINDOWS;
 
     #[test]
     fn footer_sits_at_the_bottom_and_shrinks_the_rows() {
-        let m = sample();
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
-        assert_eq!(footer_rect(&c, &m), RECT { left: 0, top: 596, right: 560, bottom: 660 });
-        assert_eq!(foot_rect(Foot::Settings, &c, &m), RECT { left: 16, top: 608, right: 136, bottom: 648 });
-        assert_eq!(foot_rect(Foot::Power, &c, &m), RECT { left: 504, top: 608, right: 544, bottom: 648 });
-        // (660 - 64 - 68 - 16) / 52: the rows stop above the footer.
-        assert_eq!(max_rows(&c, &m), 9);
+        let (m, c) = (sample(), CLIENT);
+        assert_eq!(footer_rect(&c, &m), RECT { left: 0, top: 662, right: 642, bottom: 726 });
+        assert_eq!(foot_rect(Foot::Settings, &c, &m), RECT { left: 52, top: 674, right: 172, bottom: 714 });
+        // Power's glyph centre 72 from the right edge, as on Windows.
+        let power = foot_rect(Foot::Power, &c, &m);
+        assert_eq!(power, RECT { left: 550, top: 674, right: 590, bottom: 714 });
+        assert_eq!(c.right - (power.left + power.right) / 2, 72);
         let last = row_rect(max_rows(&c, &m) - 1, &c, &m);
         assert!(last.bottom <= footer_rect(&c, &m).top);
     }
 
     #[test]
     fn footer_rects_scale_with_dpi() {
-        let m = Metrics {
-            pad: 24,
-            edit_h: 54,
-            top: 102,
-            row: 78,
-            tile_w: 156,
-            tile_h: 138,
-            label: 30,
-            foot: 96,
-            foot_btn: 60,
-            settings_w: 180,
-        };
-        let c = RECT { left: 0, top: 0, right: 840, bottom: 990 };
-        assert_eq!(foot_rect(Foot::Settings, &c, &m), RECT { left: 24, top: 912, right: 204, bottom: 972 });
-        assert_eq!(foot_rect(Foot::Power, &c, &m), RECT { left: 756, top: 912, right: 816, bottom: 972 });
+        let m = Metrics::new(&Px::new(&WINDOWS.metrics, 120));
+        let c = RECT { left: 0, top: 0, right: 803, bottom: 908 };
+        assert_eq!(foot_rect(Foot::Settings, &c, &m), RECT { left: 65, top: 843, right: 215, bottom: 893 });
+        assert_eq!(foot_rect(Foot::Power, &c, &m), RECT { left: 688, top: 843, right: 738, bottom: 893 });
     }
 
     #[test]
     fn press_zone_is_footer_strip_or_content() {
-        let m = sample();
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
-        assert_eq!(press_at(POINT { x: 20, y: 620 }, &c, &m), Press::Foot(Some(Foot::Settings)));
-        assert_eq!(press_at(POINT { x: 300, y: 600 }, &c, &m), Press::Foot(None));
-        assert_eq!(press_at(POINT { x: 300, y: 595 }, &c, &m), Press::Content);
+        let (m, c) = (sample(), CLIENT);
+        assert_eq!(press_at(POINT { x: 60, y: 690 }, &c, &m), Press::Foot(Some(Foot::Settings)));
+        assert_eq!(press_at(POINT { x: 300, y: 664 }, &c, &m), Press::Foot(None));
+        assert_eq!(press_at(POINT { x: 300, y: 661 }, &c, &m), Press::Content);
     }
 
     #[test]
@@ -140,13 +130,12 @@ mod tests {
 
     #[test]
     fn footer_hit_matches_button_rects() {
-        let m = sample();
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
-        assert_eq!(foot_at(POINT { x: 16, y: 608 }, &c, &m), Some(Foot::Settings));
-        assert_eq!(foot_at(POINT { x: 135, y: 647 }, &c, &m), Some(Foot::Settings));
-        assert_eq!(foot_at(POINT { x: 136, y: 620 }, &c, &m), None);
-        assert_eq!(foot_at(POINT { x: 543, y: 620 }, &c, &m), Some(Foot::Power));
-        assert_eq!(foot_at(POINT { x: 544, y: 620 }, &c, &m), None);
-        assert_eq!(foot_at(POINT { x: 520, y: 600 }, &c, &m), None);
+        let (m, c) = (sample(), CLIENT);
+        assert_eq!(foot_at(POINT { x: 52, y: 674 }, &c, &m), Some(Foot::Settings));
+        assert_eq!(foot_at(POINT { x: 171, y: 713 }, &c, &m), Some(Foot::Settings));
+        assert_eq!(foot_at(POINT { x: 172, y: 690 }, &c, &m), None);
+        assert_eq!(foot_at(POINT { x: 589, y: 690 }, &c, &m), Some(Foot::Power));
+        assert_eq!(foot_at(POINT { x: 590, y: 690 }, &c, &m), None);
+        assert_eq!(foot_at(POINT { x: 560, y: 664 }, &c, &m), None);
     }
 }

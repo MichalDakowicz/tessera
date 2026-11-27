@@ -5,7 +5,6 @@ use windows::Win32::Foundation::RECT;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 4"))]
     Start(Anchor),
     Flyout,
 }

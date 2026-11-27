@@ -26,6 +26,8 @@ mod start_icons;
 mod start_keys;
 #[path = "start_layout.rs"]
 mod start_layout;
+#[path = "start_look.rs"]
+mod start_look;
 #[path = "start_open.rs"]
 mod start_open;
 #[path = "start_paint.rs"]
@@ -47,6 +49,8 @@ mod start_window;
 
 use start_footer_layout::*;
 use start_layout::*;
+pub(crate) use start_look::{apply_material, field_colours, retheme};
+use start_look::{pick, StartLook};
 use start_search::Entry;
 use start_window::start_proc;
 
@@ -75,13 +79,12 @@ struct Start {
     foot_hover: Option<Foot>,
     press: Option<Press>,
     foot_sel: Option<Foot>,
-    /// Icon font for the footer glyphs, deleted on close.
-    glyph: HFONT,
+    /// The resolved popover style, its fonts and the edit brush, freed on close.
+    look: StartLook,
     icons: start_icons::Cache,
     row_subtitle: String,
     /// A `WM_START_ICONS` is posted and not handled yet.
     icons_pending: bool,
-    brush: HBRUSH,
     sort: SearchSort,
     scanning: bool,
     closing: bool,
@@ -96,9 +99,13 @@ thread_local! {
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
 }
 
+/// Register the Start window class, with `CS_DROPSHADOW` when the default popover style asks
+/// for the system shadow (soft and rounded once DWM rounds the window).
 pub fn register(hinst: HINSTANCE) -> Result<()> {
+    let shadow = tessera_core::def(Default::default()).flags.dwm_shadow;
     unsafe {
         let wc = WNDCLASSW {
+            style: if shadow { CS_DROPSHADOW } else { WNDCLASS_STYLES(0) },
             lpfnWndProc: Some(start_proc),
             hInstance: hinst,
             lpszClassName: START_CLASS,
@@ -188,38 +195,6 @@ pub(crate) unsafe fn clamp_tiles(len: usize, targets_changed: bool) {
             }
         }
     });
-}
-
-/// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
-pub unsafe fn apply_material() {
-    let h = START.with(|st| st.borrow().as_ref().map(|st| st.win));
-    if let Some(h) = h {
-        material::apply(h, false);
-    }
-}
-
-/// The search field fill: the raised face colour, a step off the panel so the box reads as a
-/// field next to its `face_edge` outline.
-pub(crate) fn field_bg(p: &Palette) -> u32 {
-    p.active
-}
-
-/// The palette changed: give the edit control a brush in the new colour and repaint.
-pub unsafe fn retheme() {
-    let bg = STATE.with(|s| rgb(field_bg(&s.borrow().pal)));
-    let edit = START.with(|st| {
-        st.borrow_mut().as_mut().map(|st| {
-            let old = std::mem::replace(&mut st.brush, CreateSolidBrush(bg));
-            let _ = DeleteObject(old.into());
-            st.edit
-        })
-    });
-    if let Some(edit) = edit {
-        let _ = InvalidateRect(Some(edit), None, true);
-        if let Ok(win) = GetParent(edit) {
-            let _ = InvalidateRect(Some(win), None, false);
-        }
-    }
 }
 
 fn is_searching(edit: HWND) -> bool {
