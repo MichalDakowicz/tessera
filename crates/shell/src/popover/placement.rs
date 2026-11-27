@@ -7,14 +7,12 @@ use windows::Win32::Foundation::RECT;
 pub(crate) enum Kind {
     #[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 4"))]
     Start(Anchor),
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 3"))]
     Flyout,
 }
 
 /// The 12 DIP gap is passed in pixels. The work-area edge on the bar side is
 /// the inner edge of the app bar. The button only anchors flyouts along the bar.
 /// An empty work area yields a zero-size rectangle at its origin.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 3"))]
 pub(crate) fn place(kind: Kind, edge: Edge, work: RECT, button: RECT, w: i32, h: i32, gap: i32) -> RECT {
     if work.left >= work.right || work.top >= work.bottom {
         return RECT { right: work.left, bottom: work.top, ..work };

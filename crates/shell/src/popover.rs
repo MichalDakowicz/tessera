@@ -16,7 +16,6 @@ pub(crate) mod placement;
 
 /// Pixel metrics and opaque 0xRRGGBB colours, resolved at open for allocation-free paint.
 #[derive(Clone, Copy)]
-#[expect(dead_code, reason = "wired in unit 3")]
 pub(crate) struct Style {
     pub m: Px,
     pub c: PopoverPalette,
@@ -74,7 +73,7 @@ pub(crate) struct Px {
 }
 
 impl Px {
-    fn new(m: &PopoverMetrics, dpi: u32) -> Self {
+    pub(crate) fn new(m: &PopoverMetrics, dpi: u32) -> Self {
         let px = |dip| ((u32::from(dip) * dpi + 48) / 96) as i32;
         Self {
             radius: px(m.radius),
@@ -125,7 +124,6 @@ impl Px {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 3"))]
 pub(crate) fn resolve(s: &State) -> Style {
     let theme = &s.cfg.theme;
     let d = def(theme.popover_style);
@@ -137,7 +135,6 @@ pub(crate) fn resolve(s: &State) -> Style {
 /// `st.f.dwm_shadow` is set. Windows then follows the user's shadow preference.
 ///
 /// `hwnd` must be a live popover window. The attribute pointers remain valid for each call.
-#[expect(dead_code, reason = "wired in unit 3")]
 pub(crate) unsafe fn frame(hwnd: HWND, st: &Style) -> bool {
     if !st.f.dwm_round {
         return false;

@@ -1,9 +1,11 @@
-//! Popup geometry without a window: where it goes, how many rows fit, the scroll offset and
-//! which row a point hits. Pure, so it is tested here.
+//! Popup geometry without a window: row metrics, how many rows fit, the scroll offset, the
+//! scroll thumb and which row a point hits. Pure, so it is tested here. Placement is
+//! `popover::placement::place`.
 
 use std::ops::Range;
-use tessera_core::Edge;
 use windows::Win32::Foundation::RECT;
+
+use crate::popover::Px;
 
 /// One mouse wheel notch, as Windows reports it.
 const NOTCH: i32 = 120;
@@ -59,22 +61,75 @@ impl View {
     }
 }
 
-/// Top left of a `w` x `h` popup beside `button` on a bar at `edge`, kept inside `work`.
-pub(crate) fn place(edge: Edge, button: RECT, w: i32, h: i32, work: RECT) -> (i32, i32) {
-    let (x, y) = match edge {
-        Edge::Bottom => (button.left, button.top - h),
-        Edge::Top => (button.left, button.bottom),
-        Edge::Left => (button.right, button.top),
-        Edge::Right => (button.left - w, button.top),
-    };
-    let x = x.clamp(work.left, (work.right - w).max(work.left));
-    let y = y.clamp(work.top, (work.bottom - h).max(work.top));
-    (x, y)
+/// Flyout row geometry in px, taken from the resolved popover style once per open.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Rows {
+    /// Inset of the rows from every panel edge.
+    pub pad: i32,
+    /// Row height.
+    pub row: i32,
+    /// Row icon size and its x from the row's left.
+    pub icon: i32,
+    pub icon_x: i32,
+    /// Text x from the row's left.
+    pub text_x: i32,
+    /// Corner radius of the hover and pressed fills.
+    pub radius: i32,
+    /// Scroll thumb width and its inset from the right edge.
+    pub thumb_w: i32,
+    pub thumb_inset: i32,
+}
+
+impl Rows {
+    pub fn new(m: &Px) -> Rows {
+        Rows {
+            pad: m.flyout_pad,
+            row: m.list_row,
+            icon: m.list_icon,
+            // The icon sits centred in the space before the text (12 DIP each side of a 24 icon).
+            icon_x: (m.list_text_x - m.list_icon) / 2,
+            text_x: m.list_text_x,
+            radius: m.item_radius,
+            thumb_w: m.thumb_w,
+            thumb_inset: m.thumb_inset,
+        }
+    }
+
+    /// Popup height for `shown` rows.
+    pub fn height(self, shown: usize) -> i32 {
+        shown as i32 * self.row + 2 * self.pad
+    }
+
+    /// Room for rows in a work area `work_h` tall, leaving `gap` at each end.
+    pub fn avail(self, work_h: i32, gap: i32) -> i32 {
+        work_h - 2 * gap - 2 * self.pad
+    }
+
+    /// Rect of row `i`, which must be on screen, in a popup `w` wide.
+    pub fn rect(self, view: View, i: usize, w: i32) -> RECT {
+        let top = view.y(i, self.pad, self.row);
+        RECT { left: self.pad, top, right: w - self.pad, bottom: top + self.row }
+    }
+
+    /// The overlay scroll thumb in a `w` x `h` popup, or None when every row fits.
+    pub fn thumb(self, view: View, len: usize, w: i32, h: i32) -> Option<RECT> {
+        if len <= view.shown || len == 0 {
+            return None;
+        }
+        let track = h - 2 * self.pad;
+        let len = len as i32;
+        let top = self.pad + track * view.top as i32 / len;
+        let size = (track * view.shown as i32 / len).max(self.thumb_w * 4);
+        let bottom = (top + size).min(self.pad + track);
+        let right = w - self.thumb_inset;
+        Some(RECT { left: right - self.thumb_w, top: bottom - size, right, bottom })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tessera_core::WINDOWS;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }
@@ -133,13 +188,41 @@ mod tests {
     }
 
     #[test]
-    fn placement_stays_in_the_work_area() {
+    fn rows_follow_the_windows_flyout_metrics() {
+        let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
+        assert_eq!((r.pad, r.row, r.icon, r.icon_x, r.text_x, r.radius), (4, 40, 24, 12, 48, 4));
+        let r125 = Rows::new(&Px::new(&WINDOWS.metrics, 120));
+        assert_eq!((r125.pad, r125.row, r125.icon, r125.icon_x, r125.text_x), (5, 50, 30, 15, 60));
+        assert_eq!(r.height(3), 3 * 40 + 8);
+        assert_eq!(r.avail(1032, 12), 1032 - 24 - 8);
+        let v = View::new(10, 4 * r.row, r.row).scrolled(2, 10);
+        assert_eq!(r.rect(v, 3, 240), rect(4, 44, 236, 84));
+    }
+
+    #[test]
+    fn thumb_shows_only_when_rows_scroll() {
+        let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
+        let v = View::new(3, 1000, r.row);
+        assert_eq!(r.thumb(v, 3, 240, r.height(3)), None);
+        // 4 of 8 rows shown: half the track, at the top, then at the bottom.
+        let v = View::new(8, 4 * 40, 40);
+        let h = r.height(4);
+        assert_eq!(r.thumb(v, 8, 300, h), Some(rect(294, 4, 296, 84)));
+        assert_eq!(r.thumb(v.scrolled(4, 8), 8, 300, h), Some(rect(294, 84, 296, 164)));
+        // Very long lists keep a grabbable minimum and stay inside the track.
+        let v = View::new(1000, 4 * 40, 40).scrolled(999, 1000);
+        assert_eq!(r.thumb(v, 1000, 300, h), Some(rect(294, 156, 296, 164)));
+    }
+
+    #[test]
+    fn flyout_sits_above_a_bottom_bar_centred_on_its_button() {
+        use crate::popover::placement::{place, Kind};
+        use tessera_core::Edge;
+        let m = Px::new(&WINDOWS.metrics, 120);
+        let r = Rows::new(&m);
         let work = rect(0, 0, 1920, 1032);
-        let button = rect(1900, 1040, 1940, 1080);
-        assert_eq!(place(Edge::Bottom, button, 300, 400, work), (1620, 632));
-        // Taller than the work area: pinned to its top.
-        assert_eq!(place(Edge::Bottom, button, 300, 2000, work), (1620, 0));
-        let top = rect(10, 0, 50, 48);
-        assert_eq!(place(Edge::Top, top, 300, 400, rect(0, 48, 1920, 1080)), (10, 48));
+        let (w, h) = (300, r.height(3));
+        let button = rect(900, 1040, 960, 1080);
+        assert_eq!(place(Kind::Flyout, Edge::Bottom, work, button, w, h, m.gap), rect(780, 1017 - h, 1080, 1017));
     }
 }

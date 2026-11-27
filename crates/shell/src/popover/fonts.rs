@@ -22,7 +22,6 @@ impl Fonts {
     ///
     /// Treat the handles as borrowed. Restore any DC selections and destroy or reset controls
     /// using these fonts before dropping the owner.
-    #[expect(dead_code, reason = "wired in unit 3")]
     pub(crate) unsafe fn new(m: &Px, alpha: bool) -> Self {
         let quality = if alpha { FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8) } else { CLEARTYPE_QUALITY };
         let dc = CreateCompatibleDC(None);
