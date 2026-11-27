@@ -147,7 +147,8 @@ thread_local! {
 
 /// Drop every cached scaled icon. Call when icon handles may have changed.
 pub fn clear_cache() {
-    CACHE.with(|c| c.borrow_mut().clear());
+    // A fresh map, so its table is freed too and not only its images.
+    CACHE.with(|c| *c.borrow_mut() = HashMap::new());
 }
 
 /// Draw `icon` at `px` by `px` with its top-left at `x`, `y`, scaling it once

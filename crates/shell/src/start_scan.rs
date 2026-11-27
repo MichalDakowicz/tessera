@@ -36,8 +36,12 @@ pub(super) fn spawn(bar: HWND, paths: Vec<String>, results: Results, cancel: Arc
 
 pub(super) fn cancel(results: &Results, cancel: &AtomicBool) {
     // Serialize cancellation with publication so the worker cannot post after cancellation.
-    let _pending = results.lock();
+    let pending = results.lock();
     cancel.store(true, Ordering::Relaxed);
+    // A worker still running holds the slot until it ends; free unread batches now.
+    if let Ok(mut pending) = pending {
+        *pending = Vec::new();
+    }
 }
 
 fn post(bar: isize, results: &Results, cancel: &AtomicBool, batch: Batch) -> bool {
