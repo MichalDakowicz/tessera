@@ -8,10 +8,22 @@ use super::surface::Spec;
 /// Coverage a channel needs before its own over-black value divided by it is trusted as colour.
 const TRUST: u32 = 32;
 
-/// Straight text colour (B, G, R, as the DIB packs it) last read off a ClearType pixel whose
-/// channels were all covered enough to trust. Text keeps one colour across its glyphs, so the
-/// faint edge pixels around it can take their unlit channels from it.
-type Hint = Option<[u32; 3]>;
+/// Pixels a hint stays valid for after the trusted pixel that set it, in the same row.
+const RUN: u32 = 8;
+
+/// Coverage a channel needs to count as evidence that a pixel matches the hint.
+const EVIDENCE: u32 = 4;
+
+/// Text colour carried from pixel to pixel within one row. Text keeps one colour across its
+/// glyphs, so the faint edge pixels around it can take their unlit channels from it.
+#[derive(Clone, Copy, Default)]
+struct Hint {
+    /// Straight text colour (B, G, R, as the DIB packs it) last read off a ClearType pixel whose
+    /// channels were all covered enough to trust.
+    rgb: Option<[u32; 3]>,
+    /// Pixels since that one: 1 for its right neighbour.
+    age: u32,
+}
 
 /// Premultiplied 0xAARRGGBB of `black` (content over black) and `white` (the same content over
 /// white), with `spec.bg` at `spec.bg_a` laid under it. Pure arithmetic, so it is unit tested.
@@ -50,8 +62,11 @@ fn recover(black: u32, white: u32, spec: &Spec, hint: &mut Hint) -> u32 {
 /// The straight colour of a channel is its over-black value divided by its coverage. That is
 /// trusted from `TRUST` up; below it GDI's rounding leaves only an interval of possible values, and
 /// at 0 nothing is known. Such a faint channel takes, in order:
-/// - the `hint` colour, when it explains every channel of this pixel within rounding. Pixels with
-///   all channels trusted set the hint, so vivid text keeps its hue at its faint edges.
+/// - the `hint` colour, when it explains every channel of this pixel within rounding and the
+///   pixel says enough to tell it apart: it is the right neighbour of the pixel that set the
+///   hint, or at least two of its channels have `EVIDENCE` coverage. One lit channel alone often
+///   matches other text too (white and orange share red). Pixels with all channels trusted set
+///   the hint, so vivid text keeps its hue at its faint edges.
 /// - the grey estimate `sum(black) * 255 / sum(cov)` (the coverage weighted mean, not pulled
 ///   around by one noisy channel), when the channel's interval allows it, so white and grey text
 ///   get no tint from rounding noise.
@@ -66,14 +81,18 @@ fn text_colour(black: u32, cov: &[u32; 3], a: u32, hint: &mut Hint) -> [u32; 3] 
     let premul = |s: [u32; 3]| -> [u32; 3] { std::array::from_fn(|k| ((s[2 - k] * a + 127) / 255).min(a)) };
     if cov.iter().all(|&c| c >= TRUST) {
         let s = std::array::from_fn(own);
-        *hint = Some(s);
+        *hint = Hint { rgb: Some(s), age: 0 };
         return premul(s);
     }
     let (sum_b, sum_c) = (0..3).fold((0, 0), |(b, c), i| (b + chan(i), c + cov[i]));
     let grey = ((sum_b * 255 + sum_c / 2).checked_div(sum_c).unwrap_or(0)).min(255);
     // The hint is this pixel's colour only if every channel agrees with it: within 1 of the
     // over-black value, plus a little more on well covered channels for GDI's own rounding.
-    let near = hint.filter(|h| (0..3).all(|i| (h[i] * cov[i]).abs_diff(chan(i) * 255) <= 255 * (1 + cov[i] / 32)));
+    let evidence = cov.iter().filter(|&&c| c >= EVIDENCE).count();
+    let near = hint.rgb.filter(|h| {
+        (hint.age <= 1 || evidence >= 2)
+            && (0..3).all(|i| (h[i] * cov[i]).abs_diff(chan(i) * 255) <= 255 * (1 + cov[i] / 32))
+    });
     premul(std::array::from_fn(|i| match near {
         _ if cov[i] >= TRUST => own(i),
         Some(h) => h[i],
@@ -121,9 +140,18 @@ fn lerp(a: u32, b: u32, t: f32) -> u32 {
 
 /// Turn the two GDI passes into premultiplied per-pixel alpha, written into `black`.
 pub(crate) fn finish_pair(black: &mut [u32], white: &[u32], w: i32, h: i32, spec: &Spec) {
-    let mut hint = None;
-    for (b, &wh) in black.iter_mut().zip(white) {
-        *b = recover(*b, wh, spec, &mut hint);
+    // The hint stays local: it starts empty on every row and expires `RUN` pixels after the
+    // trusted pixel that set it, so it cannot reach another line or another widget's text.
+    let row = w.max(1) as usize;
+    for (bs, ws) in black.chunks_mut(row).zip(white.chunks(row)) {
+        let mut hint = Hint::default();
+        for (b, &wh) in bs.iter_mut().zip(ws) {
+            hint.age = hint.age.saturating_add(1);
+            if hint.age > RUN {
+                hint.rgb = None;
+            }
+            *b = recover(*b, wh, spec, &mut hint);
+        }
     }
     let Some(r) = spec.round else { return };
     let r = r.clamp(0, (w / 2).min(h / 2));
@@ -301,6 +329,42 @@ mod tests {
         let (cyan, orange) = (text_pair(0x22D3EE, [200, 120, 60]), text_pair(0xFF8800, [200, 120, 60]));
         let out = row([cyan, orange, text_pair(0xFF8800, [0, 40, 90])]);
         premul_near(out[2], 0xFF8800, 1);
+    }
+
+    /// Fully transparent background pixel, as a gap between words.
+    const GAP: (u32, u32) = (0, 0xFF_FFFF);
+
+    #[test]
+    fn one_shared_channel_does_not_borrow_other_text_colour() {
+        // White text after orange text: an edge lit almost only in red, which both share, has
+        // no evidence for the orange hint and stays white.
+        let orange = text_pair(0xFF8800, [200, 120, 60]);
+        let edge = text_pair(0xFFFFFF, [0, 1, 60]);
+        let out = row([orange, GAP, edge]);
+        premul_near(out[2], 0xFFFFFF, 1);
+    }
+
+    #[test]
+    fn hint_does_not_cross_rows() {
+        // The hint from the end of row 0 must not reach the start of row 1, even though the two
+        // pixels sit next to each other in the buffer.
+        let orange = text_pair(0xFF8800, [200, 120, 60]);
+        let edge = text_pair(0xFFFFFF, [0, 1, 60]);
+        let mut b = [GAP.0, orange.0, edge.0, GAP.0];
+        finish_pair(&mut b, &[GAP.1, orange.1, edge.1, GAP.1], 2, 2, &spec(0, None));
+        premul_near(b[2], 0xFFFFFF, 1);
+    }
+
+    #[test]
+    fn hint_expires_after_a_run() {
+        // Yellow and white share green and red, so two lit channels fit the yellow hint. Close
+        // by that is taken as the same text; further away the hint has expired.
+        let yellow = text_pair(0xFFFF00, [200, 120, 60]);
+        let edge = text_pair(0xFFFFFF, [0, 20, 60]);
+        let out = row([yellow, GAP, GAP, GAP, GAP, GAP, GAP, GAP, GAP, edge]);
+        premul_near(out[9], 0xFFFFFF, 1);
+        let out = row([yellow, GAP, edge]);
+        premul_near(out[2], 0xFFFF00, 1);
     }
 
     #[test]
