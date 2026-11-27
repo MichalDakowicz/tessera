@@ -32,3 +32,4 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Picks readable white or black text automatically when you set your own bar colour
 - Outlines the Start search box and keeps typing in it visible on a translucent menu
 - Draws text on translucent bars and menus with natural, evenly spaced letters
+- Keeps vivid custom text colours true at letter edges, with no faint light fringe

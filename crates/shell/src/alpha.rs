@@ -5,13 +5,22 @@
 
 use super::surface::Spec;
 
+/// Coverage a channel needs before its own over-black value divided by it is trusted as colour.
+const TRUST: u32 = 32;
+
+/// Straight text colour (B, G, R, as the DIB packs it) last read off a ClearType pixel whose
+/// channels were all covered enough to trust. Text keeps one colour across its glyphs, so the
+/// faint edge pixels around it can take their unlit channels from it.
+type Hint = Option<[u32; 3]>;
+
 /// Premultiplied 0xAARRGGBB of `black` (content over black) and `white` (the same content over
 /// white), with `spec.bg` at `spec.bg_a` laid under it. Pure arithmetic, so it is unit tested.
 ///
 /// Most pixels have one coverage in all three channels. ClearType text (the alpha path draws it
 /// with the natural, unhinted metrics) has a coverage per channel; that is folded into one
-/// grayscale coverage so the glyphs get no colour fringes, and the text colour is kept.
-fn recover(black: u32, white: u32, spec: &Spec) -> u32 {
+/// grayscale coverage so the glyphs get no colour fringes, and the text colour is kept. `hint`
+/// carries the text colour from pixel to pixel (see [`text_colour`]).
+fn recover(black: u32, white: u32, spec: &Spec, hint: &mut Hint) -> u32 {
     let ch = |p: u32, s: u32| (p >> s) & 0xFF;
     // Over white a channel gains 255 * (1 - alpha), so its coverage is 255 minus the gain.
     let cov: [u32; 3] = std::array::from_fn(|i| 255 - ch(white, i as u32 * 8).saturating_sub(ch(black, i as u32 * 8)));
@@ -26,7 +35,7 @@ fn recover(black: u32, white: u32, spec: &Spec) -> u32 {
     let paint: [u32; 3] = if hi - lo < 2 {
         std::array::from_fn(|i| ch(black, (2 - i as u32) * 8).min(a))
     } else {
-        text_colour(black, &cov, a)
+        text_colour(black, &cov, a, hint)
     };
     let mix = |s: u32, c: u32| {
         let bg = (ch(spec.bg & 0xFF_FFFF, s) * bga + 127) / 255;
@@ -36,22 +45,41 @@ fn recover(black: u32, white: u32, spec: &Spec) -> u32 {
 }
 
 /// Premultiplied colour (R, G, B order) of a pixel with per-channel coverage `cov` (B, G, R order,
-/// as the DIB packs it) folded to the single alpha `a`. The straight text colour is the over-black
-/// value divided by the coverage, per channel, for the channels covered enough to trust (>= 32).
-/// A channel too faint to trust takes one grey estimate, `sum(black) * 255 / sum(cov)`, which is
-/// the coverage weighted mean and so is not pulled around by any one noisy channel. The result is
-/// that straight colour times the one alpha, so no channel can exceed `a`. No allocation.
-fn text_colour(black: u32, cov: &[u32; 3], a: u32) -> [u32; 3] {
-    let sh = |i: usize| (i as u32) * 8;
-    let chan = |i: usize| (black >> sh(i)) & 0xFF;
+/// as the DIB packs it) folded to the single alpha `a`. No allocation.
+///
+/// The straight colour of a channel is its over-black value divided by its coverage. That is
+/// trusted from `TRUST` up; below it GDI's rounding leaves only an interval of possible values, and
+/// at 0 nothing is known. Such a faint channel takes, in order:
+/// - the `hint` colour, when it explains every channel of this pixel within rounding. Pixels with
+///   all channels trusted set the hint, so vivid text keeps its hue at its faint edges.
+/// - the grey estimate `sum(black) * 255 / sum(cov)` (the coverage weighted mean, not pulled
+///   around by one noisy channel), when the channel's interval allows it, so white and grey text
+///   get no tint from rounding noise.
+/// - otherwise the channel's own division, which the interval says grey cannot be.
+///
+/// The result is that straight colour times the one alpha, so no channel can exceed `a`.
+fn text_colour(black: u32, cov: &[u32; 3], a: u32, hint: &mut Hint) -> [u32; 3] {
+    let chan = |i: usize| (black >> (i as u32 * 8)) & 0xFF;
+    let own = |i: usize| ((chan(i) * 255 + cov[i] / 2).checked_div(cov[i]).unwrap_or(0)).min(255);
+    // Straight value `s` rounds to this channel's over-black value: |s * cov - black * 255| <= 127.5.
+    let fits = |s: u32, i: usize| (2 * s * cov[i]).abs_diff(510 * chan(i)) <= 255;
+    let premul = |s: [u32; 3]| -> [u32; 3] { std::array::from_fn(|k| ((s[2 - k] * a + 127) / 255).min(a)) };
+    if cov.iter().all(|&c| c >= TRUST) {
+        let s = std::array::from_fn(own);
+        *hint = Some(s);
+        return premul(s);
+    }
     let (sum_b, sum_c) = (0..3).fold((0, 0), |(b, c), i| (b + chan(i), c + cov[i]));
     let grey = ((sum_b * 255 + sum_c / 2).checked_div(sum_c).unwrap_or(0)).min(255);
-    // `i` indexes B, G, R; the result is R, G, B.
-    std::array::from_fn(|k| {
-        let i = 2 - k;
-        let s = if cov[i] >= 32 { ((chan(i) * 255 + cov[i] / 2) / cov[i]).min(255) } else { grey };
-        ((s * a + 127) / 255).min(a)
-    })
+    // The hint is this pixel's colour only if every channel agrees with it: within 1 of the
+    // over-black value, plus a little more on well covered channels for GDI's own rounding.
+    let near = hint.filter(|h| (0..3).all(|i| (h[i] * cov[i]).abs_diff(chan(i) * 255) <= 255 * (1 + cov[i] / 32)));
+    premul(std::array::from_fn(|i| match near {
+        _ if cov[i] >= TRUST => own(i),
+        Some(h) => h[i],
+        None if fits(grey, i) => grey,
+        None => own(i),
+    }))
 }
 
 /// Un-premultiply to straight colour with alpha in the top byte.
@@ -93,8 +121,9 @@ fn lerp(a: u32, b: u32, t: f32) -> u32 {
 
 /// Turn the two GDI passes into premultiplied per-pixel alpha, written into `black`.
 pub(crate) fn finish_pair(black: &mut [u32], white: &[u32], w: i32, h: i32, spec: &Spec) {
+    let mut hint = None;
     for (b, &wh) in black.iter_mut().zip(white) {
-        *b = recover(*b, wh, spec);
+        *b = recover(*b, wh, spec, &mut hint);
     }
     let Some(r) = spec.round else { return };
     let r = r.clamp(0, (w / 2).min(h / 2));
@@ -208,6 +237,70 @@ mod tests {
         // Partly trusted channels too.
         let (b, w) = text_pair(0xFFFFFF, [10, 100, 200]);
         assert_eq!(straight_of(one(b, w, &spec(0, None))), [255, 255, 255]);
+    }
+
+    /// Premultiplied colour of `p` is within `tol` (of 255) of text colour `rgb` at its alpha.
+    fn premul_near(p: u32, rgb: u32, tol: u32) {
+        let a = p >> 24;
+        for s in [16, 8, 0] {
+            let want = (((rgb >> s) & 0xFF) * a + 127) / 255;
+            assert!(((p >> s) & 0xFF).abs_diff(want) <= tol, "{p:08X} vs {rgb:06X} at alpha {a}");
+        }
+    }
+
+    /// ClearType spreads of 10 %, 50 % and 100 % mean coverage (B, G, R), with the faint
+    /// channel on either side.
+    const SPREADS: [[u32; 3]; 8] = [
+        [16, 26, 36],
+        [36, 26, 16],
+        [77, 128, 179],
+        [230, 128, 20],
+        [20, 128, 230],
+        [255, 255, 255],
+        [255, 240, 200],
+        [200, 240, 255],
+    ];
+
+    #[test]
+    fn vivid_text_edges_keep_their_hue() {
+        // Tolerance: 3 of 255 per premultiplied channel. The old grey fallback missed by 15 to 50.
+        for rgb in [0x22D3EE, 0xFF8800] {
+            for cov in SPREADS {
+                let (b, w) = text_pair(rgb, cov);
+                premul_near(one(b, w, &spec(0, None)), rgb, 3);
+            }
+        }
+    }
+
+    /// Run a row of (over black, over white) pixels through the pair pass.
+    fn row<const N: usize>(px: [(u32, u32); N]) -> [u32; N] {
+        let mut b = px.map(|p| p.0);
+        finish_pair(&mut b, &px.map(|p| p.1), N as i32, 1, &spec(0, None));
+        b
+    }
+
+    #[test]
+    fn unlit_channel_takes_the_nearby_text_colour() {
+        // An edge pixel with no coverage at all in one channel says nothing about that channel;
+        // the trusted text pixel before it does. Tolerance: 1 of 255 per premultiplied channel.
+        for rgb in [0x22D3EE, 0xFF8800] {
+            let core = text_pair(rgb, [200, 120, 60]);
+            for edge in [[90, 40, 0], [0, 40, 90], [50, 20, 0], [0, 20, 50], [26, 0, 0]] {
+                let out = row([core, text_pair(rgb, edge)]);
+                premul_near(out[1], rgb, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn text_colour_of_other_text_is_not_borrowed() {
+        // White text next to cyan text keeps its own colour at an edge with an unlit channel.
+        let out = row([text_pair(0x22D3EE, [200, 120, 60]), text_pair(0xFFFFFF, [40, 20, 0])]);
+        assert_eq!(straight_of(out[1]), [255, 255, 255], "{:08X}", out[1]);
+        // The latest trusted text pixel wins: orange after cyan.
+        let (cyan, orange) = (text_pair(0x22D3EE, [200, 120, 60]), text_pair(0xFF8800, [200, 120, 60]));
+        let out = row([cyan, orange, text_pair(0xFF8800, [0, 40, 90])]);
+        premul_near(out[2], 0xFF8800, 1);
     }
 
     #[test]
