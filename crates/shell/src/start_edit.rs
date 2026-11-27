@@ -20,8 +20,9 @@ const PRF_ERASEBKGND: isize = 0x0000_0008;
 thread_local! {
     /// An IME composition is in progress in the search box (the box can be empty meanwhile).
     static COMPOSING: Cell<bool> = const { Cell::new(false) };
-    /// Whether the hint was showing when last checked, to repaint only when that flips.
+    /// BufferedPaintInit succeeded and has not been paired with BufferedPaintUnInit yet.
     static INITED: Cell<bool> = const { Cell::new(false) };
+    /// Whether the hint was showing when last checked, to repaint only when that flips.
     static SHOWN: Cell<bool> = const { Cell::new(true) };
 }
 

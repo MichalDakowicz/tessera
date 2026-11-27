@@ -345,6 +345,17 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_edge_may_borrow_neighbouring_text_colour() {
+        // Accepted: from one lit channel an adjacent edge cannot be told apart from the
+        // neighbour's own edge; see the 8 px expiry and two-channel rule for farther pixels.
+        let orange = text_pair(0xFF8800, [200, 120, 60]);
+        let edge = text_pair(0xFFFFFF, [0, 0, 90]);
+        let out = row([orange, edge]);
+        near(straight_of(out[1]), 0xFF8800);
+        premul_near(out[1], 0xFF8800, 1);
+    }
+
+    #[test]
     fn hint_does_not_cross_rows() {
         // The hint from the end of row 0 must not reach the start of row 1, even though the two
         // pixels sit next to each other in the buffer.
