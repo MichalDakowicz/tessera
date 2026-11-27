@@ -32,6 +32,11 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] settings: a reload after an outside change clears the conflict / cleaned-file warning
 - [ ] settings merge: a grid renamed differently on both sides becomes two grids with no conflict; a reorder on the other side is dropped; the kept-note is hidden when there is a conflict
 - [ ] settings: after a reload the selected grid is kept by index, not by name
+- [ ] popup border trims 2 px bottom padding on opaque path (popup_open.rs)
+- [ ] stale pin index if config reload pumps during popup open
+- [ ] Store app icons fetched on UI thread during paint (measure)
+- [ ] unsafe blocks across the shell lack stated invariants (chore after merges)
+- [ ] main.rs 350 lines and start_window/start/start_layout/start_search slightly over 200
 
 ## 3. Start menu (`feat/start-menu`)
 - [ ] anchoring on all edges, focus loss, keyboard
