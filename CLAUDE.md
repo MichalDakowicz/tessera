@@ -19,22 +19,42 @@ crates/shell   tessera.exe, the resident process.
   dpi.rs         bar fonts rebuilt for the current DPI
   fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
+  reload.rs      config diffing and partial reload (pins, palette, material, fonts)
+  theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
+  material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
+  surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
+  alpha.rs       per-pixel alpha recovery from black/white GDI passes
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
   wins.rs        open-window tracking, rescans, redraws
   groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
+  layout_tests.rs  bar geometry unit tests for `layout::compute`
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
+  overflow_tests.rs  whole-bar layout tests for titles, shrinking and overflow
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
+  clock.rs       locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
   input.rs       hit testing and left clicks
+  pointer.rs     hover and pressed state of bar buttons, targeted button repaints
+  track.rs       outstanding `TrackMouseEvent` hover and leave request flags
+  tip_text.rs    pure bar tooltip text selection, sizing and placement
+  tooltip.rs     tessera's own tooltip window (`TesseraTip`) for bar buttons and clock
+  focus.rs       restores focus to the previous app when a tessera menu closes
   menu.rs        bar context menu
   popover.rs     shared popover style resolver and DWM frame
-  popover/       on-open GDI fonts, work-area placement and slide/fade sampling
-  popup.rs       group and window-list popup
+  popover/fonts.rs      on-open GDI font handles owned by a popover
+  popover/placement.rs  work-area placement for Start and flyout popovers
+  popover/animation.rs  normalised slide/fade sampling for popover open and close
+  popup.rs       group and window-list popup window, scroll and input
+  popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
+  popup_look.rs  open popup style, row metrics, fonts and shadow window class
+  popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
+  start_click.rs   Start button click toggle decision from press-start state
   start_layout.rs  Start menu geometry: metrics, search field, tile and row rects
+  start_scroll.rs  Start pinned tile grid row scrolling and wheel helpers
   start_window.rs  Start menu wndproc and search box subclass, launch, hit testing
   start_paint.rs   Start menu painting: search box, tiles, result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
@@ -45,11 +65,15 @@ crates/shell   tessera.exe, the resident process.
   start_power.rs   power menu: lock, sign out, sleep, restart, shut down
   start_privilege.rs  enables the shutdown privilege, aborting the action when it fails
   start_apps.rs    AppsFolder enumeration on the scan thread
+  start_shortcut_names.rs  resolves sibling shortcuts' localized names via one Shell folder
+  start_scan_profile.rs  ignored release benchmark for profiling Start scan and search
   start_scan.rs    scan thread result slot and cancellation
   start_icons.rs   Start menu icon cache for result rows
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
+  hicon.rs       reads 32-bit and masked HICON pixels with alpha intact
   logo.rs        GDI+ drawing: bundled Start logo, scaled icons, rounded rects
+  logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
   assets/        windows-11.png (the only tracked image)
 crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Exits when closed.
 ```
@@ -65,28 +89,33 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
 
 ## 1. Current scope (0.1.0, unreleased)
 
-What works now, per `UPDATE.md` and the merged PRs (#1 to #15):
+What works now, per `UPDATE.md` and the merged PRs (#1 to #23):
 
 - App bar on any screen edge (docked or floating with rounded corners and margin) that
   reserves its space; hideable Start button (left or centred); hideable clock on a 60 s
   aligned timer (12/24 h, optional date, Windows region format). Recovers from Explorer
   restarts, DPI/display changes, and steps aside for fullscreen apps.
 - Running windows as icon-only or icon + title buttons (vertical on side bars), grouped
-  per app and under pinned apps with an active highlight; overflowing buttons shrink then
-  move into an overflow menu. Shell hook events drive all of it.
+  per app and under pinned apps with an active highlight, hover and pressed states on every
+  button, and tessera's own tooltip window (`TesseraTip`) showing the window title, pin name
+  or clock date; overflowing buttons shrink then move into an overflow menu. Shell hook
+  events drive all of it.
 - Pins: `Pinned` grid in config plus read-only Windows taskbar pins (`sync_windows_pins`).
-  Context menu: close, pin, unpin, move left/right, settings, exit. Group slots open a popup.
+  Context menu: close, pin, unpin, move left/right, settings, exit. Group and overflow slots
+  open a popup in the Windows 11 popover style (rounded corners, shadow, larger rows, widened
+  for long names, 12 px offset from a floating bar).
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity, and
   `theme.backdrop` Solid / Acrylic / Mica on bar, popups, and Start (Acrylic/Mica blur
   is unverified on a PC with Windows blur off).
-- Start menu: opens anchored to Start on every edge, toggles on Start click, closes on Esc
-  and focus loss (handing focus back to the previous app), keyboard navigation (arrows, Tab,
-  Enter); scrollable pinned tiles from `StartMenu` grids; search over installed apps, Store
-  apps, and `search.index_paths`, sorted by relevance, name, date or size. Built on open,
-  dropped on close. Shift+click sends Win key. Windows 11-style footer with tessera
-  settings entry and power menu (lock, sign out, sleep, restart, shut down, with confirmation
-  for sign out, restart and shut down; power actions verified by code review).
+- Start menu: opens anchored to Start on every edge (with about half the scan CPU), toggles
+  on Start click, closes on Esc and focus loss (handing focus back to the previous app),
+  keyboard navigation (arrows, Tab, Enter); scrollable pinned tiles from `StartMenu` grids;
+  search over installed apps, Store apps, and `search.index_paths`, sorted by relevance,
+  name, date or size (with search caret kept clear of the hint). Built on open, dropped on
+  close. Shift+click sends Win key. Windows 11-style footer with tessera settings entry and
+  power menu (lock, sign out, sleep, restart, shut down, with confirmation for sign out,
+  restart and shut down; power actions verified by code review).
 - Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar, Grids,
   Search; live reload, external-edit merge, and `config.json.bad` backup on parse error.
 
@@ -94,9 +123,8 @@ In the schema but not honoured by the shell yet. Do not claim these work:
 
 - Grid placements `next_to_start` and `next_to_tray` (only `in_taskbar` and `start_menu`).
 
-Not built at all: notification area / tray icons, window thumbnails on hover, tooltips on
-bar buttons, multi-monitor bars, virtual desktop filtering, a Win key that opens tessera's
-Start, on-disk search index.
+Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
+bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk search index.
 
 ## 2. Efficiency rules
 

@@ -17,7 +17,7 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 
 ## 2. Robustness (`fix/bar-robustness`)
 - [x] Explorer restart, DPI change, display change, fullscreen apps — PR #14 (4cf1bc3, f7d30d7, d7f8ba0, da6e008; Explorer restart and fullscreen verified live, DPI and display change unverified live)
-- [ ] tooltips with window titles, hover and pressed states
+- [x] tooltips with window titles, hover and pressed states — PR #21 (ec8fead, d31d945, 4908a2a, 4ac0ae0)
 
 ## Later (found during the run, outside the goal)
 - [ ] settings window uses the default egui "e" icon in its title bar and on the taskbar
@@ -33,15 +33,18 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] settings merge: a grid renamed differently on both sides becomes two grids with no conflict; a reorder on the other side is dropped; the kept-note is hidden when there is a conflict
 - [x] settings: after a reload the selected grid is kept by index, not by name — selection_kept_by_name_across_insert_remove_reorder_and_rename
 - [ ] popup border trims 2 px bottom padding on opaque path (popup_open.rs)
-- [ ] stale pin index if config reload pumps during popup open
-- [ ] Store app icons fetched on UI thread during paint (measure)
-- [ ] unsafe blocks across the shell lack stated invariants (chore after merges)
+- [x] stale pin index if config reload pumps during popup open — PR #25 (14e242a, 5ee70fc)
+- [x] Store app icons fetched on UI thread during paint (measure) — deferred result row icon loading, PR #20 (a397b68)
+- [x] unsafe blocks across the shell lack stated invariants (chore after merges) — PR #17 (b966f60, 79bd77c, e0a7878, 473250e, e487701)
 - [ ] main.rs 350 lines and start_window/start/start_layout/start_search slightly over 200
-- [ ] Start open costs ~0.4 s CPU (app index rebuilt per open)
-- [ ] search rows allocate per paint
+- [x] Start open costs ~0.4 s CPU (app index rebuilt per open) — PR #19 (2fba871)
+- [x] search rows allocate per paint — PR #20 (a397b68)
 - [ ] heap not returned after heavy configs
-- [ ] Start search caret overlaps the hint's first letter (fix/start-caret)
+- [x] Start search caret overlaps the hint's first letter (fix/start-caret) — PR #23 (2aa9f60)
 - [ ] Start footer account setting not in tessera-config yet (popover units)
+- [ ] bar groups/layout rebuilt on every paint and hover (perf)
+- [ ] files over 200 lines (material 377, main 330, logo 294, config/main 279, start_window 276, core/lib 269, winpins 254)
+- [ ] memory stays ~18 MB after heavy config + Start use (fix/heap-retention investigating)
 
 ## 3. Start menu (`feat/start-menu`)
 - [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
