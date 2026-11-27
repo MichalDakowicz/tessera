@@ -119,9 +119,11 @@ pub(super) unsafe fn on_up(hwnd: HWND, lparam: LPARAM) {
 pub(super) unsafe fn activate(hwnd: HWND, f: Foot) {
     match f {
         Foot::Settings => {
+            // Launch while Start is still foreground, so the new window may take the
+            // foreground, then close Start.
             let owner = GetWindow(hwnd, GW_OWNER).ok();
-            dismiss(hwnd, false);
             open_settings(owner);
+            dismiss(hwnd, false);
         }
         Foot::Power => {
             let c = client_rect(hwnd);
