@@ -5,7 +5,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Avoids opening a stale group popup when pins change
-
+- Pins the intended app even if windows change while its menu is open
+- Labels the folder search toggle clearly
 - Uses less CPU when opening Start and indexing search results
 - Restores the bar and its window and pin lists after Explorer restarts
 - Rescales the bar, icons and text when the display scale changes

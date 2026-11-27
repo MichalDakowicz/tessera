@@ -16,6 +16,7 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [x] config app: plain labels, sections, reset, every new setting, autostart toggle — PR #10, PR #11, PR #12 (f8592ac, ee6089d, 38ff88b, 33ede53)
 
 ## 2. Robustness (`fix/bar-robustness`)
+- [ ] Recover Windows pin watches after a wait or re-arm failure; config watch retries on the next successful wake, so changes alone cannot wake it while it is unavailable
 - [x] Explorer restart, DPI change, display change, fullscreen apps — PR #14 (4cf1bc3, f7d30d7, d7f8ba0, da6e008; Explorer restart and fullscreen verified live, DPI and display change unverified live)
 - [ ] tooltips with window titles, hover and pressed states
 

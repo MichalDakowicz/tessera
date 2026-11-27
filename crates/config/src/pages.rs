@@ -85,7 +85,7 @@ pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar) -> bool {
 
 pub fn search(ui: &mut egui::Ui, s: &mut Search) -> bool {
     let mut c = section(ui, "Search", |ui| {
-        let mut c = row(ui, "Search", |ui| ui.checkbox(&mut s.enabled, "Enable search").changed());
+        let mut c = row(ui, "Search", |ui| ui.checkbox(&mut s.enabled, "Search my folders").changed());
         c |= row(ui, "Sort by", |ui| combo(ui, "sort", &mut s.sort, SORTS));
         c
     });
