@@ -60,6 +60,15 @@ pub(crate) unsafe fn reload_pins(hwnd: HWND) {
     }
 }
 
+fn next_generation(generation: u64) -> u64 {
+    generation.wrapping_add(1)
+}
+
+fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
+    s.pins_generation = next_generation(s.pins_generation);
+    (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
+}
+
 /// Make `cfg` the current config, redoing only what changed. `force_pins`
 /// rebuilds pins regardless (first run, Windows pin changes). No STATE borrow
 /// is held across the popup close, which pumps messages.
@@ -104,10 +113,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     if rebuild {
         let pins = build_pins(&cfg);
         let tiles = build_start_tiles(&cfg);
-        let (mut old, mut old_tiles) = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
-        });
+        let (mut old, mut old_tiles) = STATE.with(|s| replace_pins(&mut s.borrow_mut(), pins, tiles));
         start::clamp_tiles(STATE.with(|s| s.borrow().start_tiles.len()));
         free_pins(&mut old);
         free_pins(&mut old_tiles);
@@ -138,6 +144,24 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_generation_wraps() {
+        assert_eq!(next_generation(0), 1);
+        assert_eq!(next_generation(u64::MAX), 0);
+    }
+
+    #[test]
+    fn replace_pins_bumps_generation() {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let saved_gen = s.pins_generation;
+            let (old_pins, old_tiles) = replace_pins(&mut s, vec![], vec![]);
+            assert_eq!(s.pins_generation, next_generation(saved_gen));
+            let _ = replace_pins(&mut s, old_pins, old_tiles);
+            s.pins_generation = saved_gen;
+        });
+    }
 
     #[test]
     fn same_config_is_no_change() {
