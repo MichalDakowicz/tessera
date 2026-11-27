@@ -109,8 +109,21 @@ pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
     }
 }
 
-/// Enable the privilege the action needs, run it, and put the privilege back once it returns;
-/// on failure warn, owned by `owner` (the bar), and do nothing else.
+/// Whether to put the shutdown privilege back after `call` returned `ok`.
+///
+/// It is not documented whether `ExitWindowsEx` checks `SE_SHUTDOWN_NAME` only while the call
+/// runs or again later, as it starts ending the session asynchronously. So after a successful
+/// restart, shut down or sign out the privilege is left enabled: the session is ending and
+/// taking it away could abort that. A failed call changed nothing, so it is restored.
+/// `SetSuspendState` blocks until the machine resumes (or fails), so after sleep it is always
+/// restored and the resident shell does not keep it.
+fn restore_after(call: Call, ok: bool) -> bool {
+    !(ok && matches!(call, Call::Exit { .. }))
+}
+
+/// Enable the privilege the action needs, run it, and put the privilege back as
+/// `restore_after` says; when it cannot be enabled warn, owned by `owner` (the bar), and do
+/// nothing else.
 unsafe fn act(action: Power, owner: Option<HWND>) {
     let privilege = if action.privileged() {
         let Some(p) = start_privilege::enable_shutdown() else {
@@ -123,9 +136,12 @@ unsafe fn act(action: Power, owner: Option<HWND>) {
     } else {
         None
     };
-    run(action.call());
-    // The calls check the privilege when made, so it is dropped (restored) right after.
-    drop(privilege);
+    let call = action.call();
+    let ok = run(call);
+    match privilege {
+        Some(p) if !restore_after(call, ok) => p.keep(),
+        p => drop(p),
+    }
 }
 
 /// Ask `question` with Yes and No, No the default. True only on Yes.
@@ -136,29 +152,27 @@ unsafe fn confirmed(owner: Option<HWND>, question: &str) -> bool {
     MessageBoxW(owner, PCWSTR(t.as_ptr()), w!("tessera"), style) == IDYES
 }
 
-/// Perform `call`. Each Win32 call is asynchronous and needs no state.
-unsafe fn run(call: Call) {
+/// Perform `call`; true when the Win32 call reported success. Lock and the exit calls return
+/// at once; sleep returns once the machine resumes. None needs state.
+unsafe fn run(call: Call) -> bool {
     match call {
-        Call::Lock => {
-            let _ = LockWorkStation();
-        }
+        Call::Lock => LockWorkStation().is_ok(),
         Call::Sleep => sleep(),
-        Call::Exit { flags } => {
-            let _ = ExitWindowsEx(flags, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
-        }
+        Call::Exit { flags } => ExitWindowsEx(flags, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED).is_ok(),
     }
 }
 
 /// `SetSuspendState(FALSE, FALSE, FALSE)` from powrprof.dll, loaded from System32 only for this
-/// call so the resident shell does not map it.
-unsafe fn sleep() {
-    let Ok(lib) = LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
-    if let Some(f) = GetProcAddress(lib, s!("SetSuspendState")) {
+/// call so the resident shell does not map it. True when it reported success.
+unsafe fn sleep() -> bool {
+    let Ok(lib) = LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return false };
+    let ok = GetProcAddress(lib, s!("SetSuspendState")).is_some_and(|f| {
         // SAFETY: the export is `BOOLEAN WINAPI SetSuspendState(BOOLEAN, BOOLEAN, BOOLEAN)`.
         let f: unsafe extern "system" fn(u8, u8, u8) -> u8 = std::mem::transmute(f);
-        f(0, 0, 0);
-    }
+        f(0, 0, 0) != 0
+    });
     let _ = FreeLibrary(lib);
+    ok
 }
 
 #[cfg(test)]
@@ -193,6 +207,18 @@ mod tests {
         assert_eq!(Power::Restart.call(), Call::Exit { flags: EWX_REBOOT });
         let off = Call::Exit { flags: EXIT_WINDOWS_FLAGS(0x1 | 0x40_0000) };
         assert_eq!(Power::ShutDown.call(), off);
+    }
+
+    #[test]
+    fn privilege_is_kept_only_after_a_successful_exit() {
+        for p in [Power::SignOut, Power::Restart, Power::ShutDown] {
+            assert!(!restore_after(p.call(), true), "{p:?} succeeded");
+            assert!(restore_after(p.call(), false), "{p:?} failed");
+        }
+        // Sleep returns after resume: restored whether it worked or not.
+        assert!(restore_after(Call::Sleep, true));
+        assert!(restore_after(Call::Sleep, false));
+        assert!(restore_after(Call::Lock, true));
     }
 
     #[test]

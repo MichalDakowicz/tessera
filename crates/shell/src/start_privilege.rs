@@ -1,6 +1,6 @@
 //! Enabling `SE_SHUTDOWN_NAME` on tessera's own token for sleep, restart and shut down, and
-//! putting it back as it was afterwards. The result interpretation is pure and tested; the
-//! token calls never run in tests.
+//! putting it back as it was afterwards, unless the caller keeps it (see `keep`). The result
+//! interpretation is pure and tested; the token calls never run in tests.
 
 use super::*;
 use windows::Win32::Foundation::{GetLastError, ERROR_NOT_ALL_ASSIGNED, WIN32_ERROR};
@@ -36,10 +36,19 @@ fn restore_needed(prev: &TOKEN_PRIVILEGES) -> bool {
 
 /// `SE_SHUTDOWN_NAME` enabled on this process's token for as long as this lives. Dropping it
 /// puts the privilege back to the state it had before, so the resident shell does not keep it
-/// after the action returns or fails.
+/// after the action returns or fails. `keep` leaves it enabled instead.
 pub(super) struct ShutdownPrivilege {
     tok: Token,
     prev: TOKEN_PRIVILEGES,
+}
+
+impl ShutdownPrivilege {
+    /// Leave the privilege enabled and only close the token: after a successful restart, shut
+    /// down or sign out the session is ending, and restoring it could race the system's own
+    /// check (see `start_power::restore_after`).
+    pub(super) fn keep(mut self) {
+        self.prev.PrivilegeCount = 0;
+    }
 }
 
 impl Drop for ShutdownPrivilege {
