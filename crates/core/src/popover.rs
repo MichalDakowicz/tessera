@@ -144,12 +144,17 @@ pub struct PopoverPalette {
     /// 0xAARRGGBB: the band dividers on the alpha path, text at `GLASS_DIVIDER_A`, so they
     /// read over whatever shows through the glass.
     pub divider_glass: u32,
+    /// The account initials circle when there is no account picture: the footer band mixed
+    /// `AVATAR_MIX` % towards the text, so the initials in `text` keep their contrast.
+    pub avatar: u32,
 }
 
 /// WCAG minimum for graphical objects (1.4.11).
 pub const MARK_CONTRAST: f64 = 3.0;
 /// Alpha of the text colour the dividers take on the alpha path.
 pub const GLASS_DIVIDER_A: u32 = 0x33;
+/// How far the initials circle sits from the band towards the text, in percent.
+pub const AVATAR_MIX: u8 = 20;
 
 /// `accent`, mixed towards black on a light `fill` (white on a dark one) in 5 % steps until it
 /// has `min` contrast against `fill`. Windows picks its accent shades by contrast the same way.
@@ -197,6 +202,7 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
         accent_mark: 0,
         focus_outer: over(t.text, surface),
         divider_glass: 0,
+        avatar: 0,
     };
     if theme.background.is_some() || theme.foreground.is_some() {
         let old = palette(theme, dark, Some(accent));
@@ -225,6 +231,7 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
     }
     p.accent_mark = accent_on(p.accent, p.hover, MARK_CONTRAST);
     p.divider_glass = (GLASS_DIVIDER_A << 24) | p.text;
+    p.avatar = mix(p.band, p.text, AVATAR_MIX);
     p
 }
 
@@ -291,6 +298,16 @@ mod tests {
     }
     fn luminance_order(lighter: u32, darker: u32) -> bool {
         contrast(lighter, 0) > contrast(darker, 0)
+    }
+    #[test]
+    fn avatar_sits_between_band_and_text_and_keeps_the_initials_readable() {
+        let t = Theme::default();
+        for dark in [true, false] {
+            let p = popover_palette(&t, dark, 1);
+            assert_eq!(p.avatar, mix(p.band, p.text, AVATAR_MIX));
+            assert_ne!(p.avatar, p.band);
+            assert!(contrast(p.text, p.avatar) >= 4.5, "dark {dark}");
+        }
     }
     #[test]
     fn glass_divider_is_text_at_low_alpha() {
