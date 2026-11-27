@@ -101,9 +101,6 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
     let registering = matches!(reason, Refresh::Startup | Refresh::Explorer);
     // False when already registered: a primary DPI change also broadcasts TaskbarCreated.
     let fresh = registering && appbar::register(hwnd);
-    if reason == Refresh::Explorer {
-        fullscreen::restore(hwnd);
-    }
     let dpi = match reason {
         Refresh::Dpi(dpi) => dpi,
         _ => GetDpiForWindow(hwnd),
@@ -114,10 +111,13 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
         dpi::set(dpi);
         surface::release(surface::Slot::Bar);
     }
-    if let Some(m) = monitor {
-        if appbar::dock(hwnd, m.rcMonitor, reason != Refresh::Position || dpi_changed) {
-            close_transients(); // Their positions are anchored to the old bar rect.
-        }
+    let moved = monitor.is_some_and(|m| appbar::dock(hwnd, m.rcMonitor, reason != Refresh::Position || dpi_changed));
+    // A display change can put the same bar rectangle on a different monitor.
+    if moved || matches!(reason, Refresh::Geometry | Refresh::Explorer) {
+        fullscreen::reconcile(hwnd, fresh && reason == Refresh::Explorer);
+    }
+    if moved {
+        close_transients(); // Their positions are anchored to the old bar rect.
     }
     WORK_AREA.set(appbar::monitor().map(|m| (m.rcMonitor, m.rcWork)));
 
