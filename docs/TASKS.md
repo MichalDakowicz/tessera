@@ -33,7 +33,7 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] settings merge: a grid renamed differently on both sides becomes two grids with no conflict; a reorder on the other side is dropped; the kept-note is hidden when there is a conflict
 - [x] settings: after a reload the selected grid is kept by index, not by name — selection_kept_by_name_across_insert_remove_reorder_and_rename
 - [x] popup border trims 2 px bottom padding on opaque path (popup_open.rs) — (f1eb6f6, PR #22)
-- [ ] stale pin index if config reload pumps during popup open — PR #25 open (14e242a, 5ee70fc)
+- [x] stale pin index if config reload pumps during popup open (PR #25)
 - [x] Store app icons fetched on UI thread during paint (measure) — deferred result row icon loading, PR #20 (a397b68)
 - [x] unsafe blocks across the shell lack stated invariants (chore after merges) — PR #17 (b966f60, 79bd77c, e0a7878, 473250e, e487701)
 - [ ] main.rs 350 lines and start_window/start/start_layout/start_search slightly over 200
