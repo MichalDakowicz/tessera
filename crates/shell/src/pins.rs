@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// # Safety
+///
+/// Must run on the COM/GDI+-initialized UI thread; the returned `Pin` owns its `HICON` and must be
+/// freed via `free_pins`.
 pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
     // Only bar pins draw the shell image; group items and Start tiles draw the HICON.
     let px = if with_img { STATE.with(|s| icon_px(&s.borrow())) } else { 0 };
@@ -63,6 +67,11 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
 }
 
 /// Windows pins first (when synced), then tessera's own, skipping duplicates.
+///
+/// # Safety
+///
+/// Must run on the COM/GDI+-initialized UI thread; the caller owns the returned pins and must free
+/// them with `free_pins`.
 pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
     let mut out: Vec<Pin> = vec![];
     if cfg.taskbar.sync_windows_pins {
@@ -94,6 +103,9 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
     out
 }
 
+/// # Safety
+///
+/// Each `Pin` in `pins` must hold an owned or default `HICON` that has not already been destroyed.
 pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
     for p in pins.drain(..) {
         free_pin(p);
@@ -101,6 +113,10 @@ pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
 }
 
 /// The pin owns its icon, including when a synced pin duplicates this local one.
+///
+/// # Safety
+///
+/// `pin.icon` must be an owned or default `HICON` that is destroyed once here.
 unsafe fn free_pin(mut pin: Pin) {
     if !pin.icon.is_invalid() {
         let _ = DestroyIcon(pin.icon);
@@ -144,6 +160,7 @@ pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
 // `MessageBeep` is in the windows crate's `Win32_System_Diagnostics_Debug` feature, which
 // the shell does not otherwise need; user32 is already linked, so declare it directly.
 #[link(name = "user32")]
+// SAFETY: `user32.dll` exports `BOOL WINAPI MessageBeep(UINT uType)` with the system ABI.
 unsafe extern "system" {
     fn MessageBeep(utype: u32) -> i32;
 }
@@ -218,6 +235,11 @@ pub(crate) fn pin_local(from: &Win) {
 }
 
 /// Slots of every Start menu grid, with groups expanded into their items.
+///
+/// # Safety
+///
+/// Must run on the COM-initialized UI thread; the caller owns the returned `Pin` icons and must
+/// free them with `free_pins`.
 pub(crate) unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
     let mut out = vec![];
     for p in cfg
