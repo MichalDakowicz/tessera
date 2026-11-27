@@ -25,10 +25,12 @@ pub(super) fn spawn(bar: HWND, paths: Vec<String>, results: Results, cancel: Arc
         let shortcuts = entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect();
         let Some(files) = scan_files(paths, &cancel) else { return };
         entries.extend(files);
-        if post(bar, &results, &cancel, Batch { entries, done: false }) {
-            let entries = start_apps::scan(shortcuts, || cancel.load(Ordering::Relaxed));
-            post(bar, &results, &cancel, Batch { entries, done: true });
+        post(bar, &results, &cancel, Batch { entries, done: false });
+        if cancel.load(Ordering::Relaxed) {
+            return;
         }
+        let entries = start_apps::scan(shortcuts, || cancel.load(Ordering::Relaxed));
+        post(bar, &results, &cancel, Batch { entries, done: true });
     });
 }
 
