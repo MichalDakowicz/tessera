@@ -1,6 +1,6 @@
 //! The Start menu footer, as on the Windows 11 Start menu: a separator, the tessera settings
 //! entry on the left and the power button on the right. Glyph font, painting, mouse and actions.
-//! Geometry lives in `start_layout` (`footer_rect`, `foot_rect`, `foot_at`).
+//! Geometry lives in `start_footer_layout` (`footer_rect`, `foot_rect`, `foot_at`).
 
 use super::*;
 

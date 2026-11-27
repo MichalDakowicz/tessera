@@ -18,6 +18,8 @@ use tessera_core::SearchSort;
 mod start_apps;
 #[path = "start_footer.rs"]
 mod start_footer;
+#[path = "start_footer_layout.rs"]
+mod start_footer_layout;
 #[path = "start_icons.rs"]
 mod start_icons;
 #[path = "start_keys.rs"]
@@ -37,6 +39,7 @@ mod start_search;
 #[path = "start_window.rs"]
 mod start_window;
 
+use start_footer_layout::*;
 use start_layout::*;
 use start_search::Entry;
 use start_window::start_proc;
