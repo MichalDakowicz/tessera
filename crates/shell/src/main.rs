@@ -31,6 +31,7 @@ mod alpha;
 mod bar;
 mod cfg;
 mod clock;
+mod groups;
 mod input;
 mod labels;
 mod layout;
@@ -53,6 +54,7 @@ mod wins;
 
 use bar::*;
 use cfg::*;
+use groups::*;
 use input::*;
 use layout::*;
 use menu::*;

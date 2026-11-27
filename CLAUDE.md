@@ -16,7 +16,8 @@ crates/shell   tessera.exe, the resident process.
   bar.rs         bar window: wndproc, docking, config apply, clock timer
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
-  wins.rs        open-window tracking, rescans, grouping windows under pins
+  wins.rs        open-window tracking, rescans, redraws
+  groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
