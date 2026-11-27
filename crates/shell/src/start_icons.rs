@@ -135,6 +135,23 @@ pub(super) fn tiles_missing(st: &Start, tiles: &[Pin], px: i32) -> bool {
         .any(|t| t.target.as_deref().is_some_and(|k| st.icons[Size::Tile as usize].get(k).is_none_or(|i| !i.fits(px))))
 }
 
+/// A cached row icon at the requested size.
+pub(super) fn row_icon<'a>(st: &'a Start, path: &str, px: i32) -> Option<&'a Icon> {
+    st.icons[Size::Row as usize].get(path).map(Rc::as_ref).filter(|i| i.fits(px))
+}
+
+pub(super) fn rows_missing(st: &Start, shown: usize, px: i32) -> bool {
+    missing_rows(&st.results, shown, |i| row_icon(st, &st.index[i].path, px).is_none()).next().is_some()
+}
+
+fn missing_rows<'a>(
+    results: &'a [usize],
+    shown: usize,
+    missing: impl Fn(usize) -> bool + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    results.iter().take(shown).copied().filter(move |&i| missing(i))
+}
+
 /// Ask for the missing tile images once; `load_tiles` fetches them after this paint.
 pub(super) fn request_tiles(hwnd: HWND, st: &mut Start) {
     if !st.icons_pending {
@@ -159,6 +176,7 @@ pub(super) unsafe fn load_tiles(hwnd: HWND) {
 unsafe fn load_missing(hwnd: HWND) {
     let Some(edit) = menu_edit(hwnd) else { return };
     if is_searching(edit) {
+        load_rows(hwnd);
         return;
     }
     let c = client_rect(hwnd);
@@ -192,6 +210,36 @@ unsafe fn load_missing(hwnd: HWND) {
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 
+/// Copy only a bounded batch of missing paths before shell calls can dispatch messages.
+unsafe fn load_rows(hwnd: HWND) {
+    let c = client_rect(hwnd);
+    let (shown, px) = STATE.with(|s| {
+        let s = s.borrow();
+        (max_rows(&c, &metrics(&s)), sc(&s, 28))
+    });
+    let missing: Vec<String> = START.with(|st| {
+        let st = st.borrow();
+        let Some(st) = st.as_ref().filter(|st| st.win == hwnd && !st.closing) else { return vec![] };
+        missing_rows(&st.results, shown, |i| row_icon(st, &st.index[i].path, px).is_none())
+            .map(|i| &st.index[i].path)
+            .take(16)
+            .cloned()
+            .collect()
+    });
+    if missing.is_empty() {
+        return;
+    }
+    START.with(|st| {
+        if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd && !st.closing) {
+            trim(st, missing.len());
+        }
+    });
+    for path in &missing {
+        let _ = get(hwnd, path, px);
+    }
+    let _ = InvalidateRect(Some(hwnd), None, false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +250,13 @@ mod tests {
         assert!(!Icon::File(HICON::default()).is_drawable());
         assert!(!Icon::App(None).is_drawable());
         assert!(Icon::App(None).fits(32), "nothing to resize");
+    }
+
+    #[test]
+    fn only_visible_missing_rows_are_selected() {
+        let rows = [3, 1, 2, 4];
+        assert_eq!(missing_rows(&rows, 3, |i| i % 2 == 0).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(missing_rows(&rows, 0, |_| true).count(), 0);
     }
 
     #[test]
