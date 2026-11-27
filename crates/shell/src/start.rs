@@ -40,6 +40,8 @@ mod start_scan;
 mod start_scroll;
 #[path = "start_search.rs"]
 mod start_search;
+#[path = "start_tiles.rs"]
+mod start_tiles;
 #[path = "start_window.rs"]
 mod start_window;
 
