@@ -87,12 +87,35 @@ pub(crate) unsafe fn hint(hdc: HDC, hwnd: HWND) {
     let mut r = RECT::default();
     // SAFETY: EM_GETRECT fills the RECT the LPARAM points at; `r` outlives the call.
     SendMessageW(hwnd, 0x00B2, None, Some(LPARAM(&mut r as *mut RECT as isize)));
+    // The empty box's caret sits at the formatting rect's left edge; start the hint past it.
+    r.left = hint_left(r.left, caret_width(), GetDpiForWindow(hwnd));
     let font = SendMessageW(hwnd, WM_GETFONT, None, None).0;
     let old = SelectObject(hdc, HGDIOBJ(font as *mut c_void));
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, dim);
     text(hdc, super::start::SEARCH_HINT, &mut r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, old);
+}
+
+/// The system caret width in pixels (SPI_GETCARETWIDTH), 1 when the query fails.
+fn caret_width() -> i32 {
+    let mut w: u32 = 1;
+    // SAFETY: SPI_GETCARETWIDTH writes one DWORD to the pointer; `w` outlives the call.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCARETWIDTH, 0, Some(&mut w as *mut u32 as *mut c_void), Default::default())
+    };
+    if ok.is_ok() {
+        w.max(1) as i32
+    } else {
+        1
+    }
+}
+
+/// Left edge for the hint text in a box whose text starts at `left`: past a caret `caret` px wide
+/// plus a gap of 3 px at 96 DPI scaled to `dpi`, so the blinking caret never covers the hint.
+pub(crate) fn hint_left(left: i32, caret: i32, dpi: u32) -> i32 {
+    let dpi = if dpi == 0 { 96 } else { dpi as i32 };
+    left + caret.max(1) + (3 * dpi + 48) / 96
 }
 
 /// Whether the hint belongs in a box holding `len` characters: only when it is empty and no IME
@@ -181,5 +204,13 @@ mod tests {
         assert!(!hint_visible(1, false));
         assert!(!hint_visible(0, true));
         assert!(!hint_visible(3, true));
+    }
+
+    #[test]
+    fn hint_starts_past_the_caret() {
+        assert_eq!(hint_left(2, 1, 96), 6);
+        assert_eq!(hint_left(2, 1, 120), 7);
+        assert_eq!(hint_left(2, 2, 192), 10);
+        assert_eq!(hint_left(0, 0, 0), 4);
     }
 }
