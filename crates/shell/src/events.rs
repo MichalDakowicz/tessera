@@ -50,7 +50,10 @@ pub(crate) unsafe fn redock(hwnd: HWND) {
 /// Handle activation on the live bar from the shell hook.
 pub(crate) unsafe fn window_activated(hwnd: HWND, active: HWND) {
     if READY.get() {
-        STATE.with(|s| s.borrow_mut().active = active);
+        // The popup and Start menu take the foreground; keep the app that had it.
+        if !own_window(active) {
+            STATE.with(|s| s.borrow_mut().active = active);
+        }
         fullscreen::restore_if_fullscreen_ended(hwnd);
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
@@ -136,7 +139,9 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
         }
         let _ = RegisterShellHookWindow(hwnd);
         let active = GetForegroundWindow();
-        STATE.with(|s| s.borrow_mut().active = active);
+        if !own_window(active) {
+            STATE.with(|s| s.borrow_mut().active = active);
+        }
         rescan(hwnd);
     }
     let rebuild = STATE.with(|s| {

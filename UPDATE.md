@@ -41,3 +41,5 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Brings back the Start search hint when you clear the box, and hides it while typing with an IME
 - Clicking anywhere in the Start search box puts the cursor in it
 - Keeps the selected grid and file warnings when settings reloads outside changes
+- Taskbar buttons can show the window title next to the icon, or down the bar on side bars
+- Buttons that do not fit shrink, then move into an overflow menu instead of under the clock
