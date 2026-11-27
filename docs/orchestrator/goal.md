@@ -1,6 +1,6 @@
 # Goal
 
-_Set 2026-11-18 · status: active · 17/28 bars met_
+_Set 2026-11-18 · status: active · 19/28 bars met_
 
 **Goal.** The taskbar and the Start menu are usable every day and can be restyled from
 tessera-config: every visual setting applies live, without a restart, and looks right in
@@ -26,7 +26,7 @@ hook, on-disk search index.
 - [x] Show or hide the Start button and the clock; clock 24 h / 12 h and date on or off · proof: tester run 1 and 2 (locale pl-PL date, 12 h PM), clock fit unit tests
 - [x] All four edges dock and release their space, in both anchors · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): bottom/top/left/right bar rects and work areas recorded; after stopping, work area returns to full screen minus the Windows taskbar (both anchors covered by the Start placement test of all 8 edge/anchor combos)
 - [x] More buttons than fit: overflow is handled, no button is drawn under the clock or off the bar · proof: layout unit tests (0–1199 px width sweep) and tester run 2026-11-27 (PR #13): shrink then "…", nothing under the clock
-- [ ] The bar recovers from an Explorer restart, a DPI change and a display change, and steps aside for fullscreen apps · proof: tester run 2026-11-27 (PR #14) and on-screen test 2026-11-27 (main at 598bac1, 125 % scale) verified Explorer restart, display change and fullscreen recovery live; DPI change not verified live (Windows rejects a synthetic WM_DPICHANGED)
+- [x] The bar recovers from an Explorer restart, a DPI change and a display change, and steps aside for fullscreen apps · proof: tester run 2026-11-27 (PR #14) and on-screen test 2026-11-27 (main at 598bac1, 125 % scale) verified Explorer restart, display change and fullscreen recovery live; real display-scale change 125 → 150 → 125 → 100 → 125 % on main 598bac1: bar 60/72/48 px, work area reserved each time, fonts/icons rescaled, Start opens and fits, same process throughout, GDI/USER flat after the first Start open
 - [x] Start menu: opens anchored to the Start button on all four edges and both anchors, closes on focus loss and Esc, search with sort, keyboard (type, arrows, Enter), pinned tiles, a power row (lock, sign out, sleep, restart, shut down) and a tessera settings entry · proof: tester run 2026-11-27 (PR #15): opens anchored on all 8 edge/anchor combos, Escape and focus loss close, search with sort, keyboard, pinned tiles, settings entry; power row verified by code review only
 - [x] "Start tessera with Windows" toggle in tessera-config writes and removes the HKCU Run value · proof: on-screen test 2026-11-27 (test/autostart-live, cd6a58b): live round trip — value set to the quoted tessera.exe path, removed, registry identical to before
 - [x] An existing 0.1.0 `config.json` and a missing or broken one all load · proof: core tests (0.1.0 fixture, partial, bad values, UTF-16, garbage); tester runs 2 and 3 broken-file flows, no data lost
@@ -34,7 +34,7 @@ hook, on-disk search index.
 
 ### Looks
 - [x] No raw colour literals in paint code; bar, popups and Start take colours from one palette resolved from the theme · proof: grep of crates/shell/src finds none outside tests; audit 1
-- [ ] Light and dark both look right on the bar, popups and Start menu; no clipped or overlapping text, icons centred · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): explicit Light and Dark screenshots, no clipped/overlapping text, icons centred (one cosmetic: search caret over the hint's first letter — fix in progress on fix/start-caret); pending: search caret overlap fix verified on screen (fix/start-caret)
+- [x] Light and dark both look right on the bar, popups and Start menu; no clipped or overlapping text, icons centred · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): explicit Light and Dark screenshots, no clipped/overlapping text, icons centred; caret fix verified on screen (fix/start-caret: 6 px gap in dark and light, main had 1 px) — PR for fix/start-caret
 - [ ] tessera-config shows plain labels (not enum names), settings grouped in sections, a reset-to-defaults action, and every new setting · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): all pages checked; plain labels, section headers, "Reset appearance and taskbar…" present; gap: Start footer account setting not exposed yet (comes with the popover style work)
 
 ### Feels
