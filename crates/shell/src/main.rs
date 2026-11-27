@@ -32,6 +32,7 @@ mod bar;
 mod cfg;
 mod clock;
 mod focus;
+mod hicon;
 mod input;
 mod layout;
 mod logo;

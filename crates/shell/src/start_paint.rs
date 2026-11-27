@@ -42,6 +42,32 @@ unsafe fn rows(hwnd: HWND, shown: usize, px: i32) -> Vec<Row> {
         .collect()
 }
 
+/// A tile's shell image, with the target it was loaded for.
+type TileIcon = (Option<String>, Option<Rc<start_icons::Icon>>);
+
+/// The shell images of the tiles in `shown`, loaded once per frame before the passes, as the
+/// rows are.
+unsafe fn tiles(hwnd: HWND, shown: std::ops::Range<usize>) -> Vec<TileIcon> {
+    let (targets, px) = STATE.with(|s| {
+        let s = s.borrow();
+        let targets: Vec<_> = s.start_tiles.get(shown).unwrap_or_default().iter().map(|t| t.target.clone()).collect();
+        (targets, sc(&s, 32))
+    });
+    START.with(|st| {
+        if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd && !st.closing) {
+            start_icons::trim(st, targets.len());
+        }
+    });
+    // Shell image extraction may dispatch messages. No menu or bar state is borrowed.
+    targets
+        .into_iter()
+        .map(|t| {
+            let icon = t.as_deref().and_then(|t| start_icons::tile(hwnd, t, px));
+            (t, icon)
+        })
+        .collect()
+}
+
 pub(super) unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
@@ -61,6 +87,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         (top, max_rows(&c, &m), view(false, s.start_tiles.len(), top, &c, &m), sc(&s, 28))
     });
     let list = if searching { rows(hwnd, rows_shown, px) } else { vec![] };
+    let tile_icons = if searching { vec![] } else { tiles(hwnd, tiles_shown.clone()) };
     if menu_edit(hwnd) != Some(edit) {
         let _ = EndPaint(hwnd, &ps);
         return;
@@ -157,7 +184,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     );
                     // Only the rows on screen above the footer, as hit testing and the keys see them.
                     let shown = s.start_tiles.get(tiles_shown.clone()).unwrap_or_default();
-                    for (i, t) in tiles_shown.clone().zip(shown) {
+                    for ((i, t), (target, icon)) in tiles_shown.clone().zip(shown).zip(&tile_icons) {
                         let r = tile_rect(i, top, &c, &m);
                         if sel == Some(i) || st.hover == Some(i) {
                             let mut inner = r;
@@ -165,7 +192,13 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                             fill(mem, &inner, sel_bg);
                         }
                         let icon_r = RECT { bottom: r.top + sc(&s, 56), ..r };
-                        draw_icon(mem, t.icon, &icon_r, sc(&s, 32), None);
+                        let ipx = sc(&s, 32);
+                        // Shell calls pump messages, so a reload may have replaced the tiles since.
+                        let icon = icon.as_deref().filter(|i| i.is_drawable() && *target == t.target);
+                        match icon {
+                            Some(icon) => icon.draw(mem, &icon_r, ipx, (icon_r.right - icon_r.left - ipx) / 2),
+                            None => draw_icon(mem, t.icon, &icon_r, ipx, None),
+                        }
                         let mut lr = RECT {
                             left: r.left + sc(&s, 4),
                             top: r.top + sc(&s, 56),

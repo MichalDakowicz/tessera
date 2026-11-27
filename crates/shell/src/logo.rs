@@ -124,10 +124,15 @@ pub unsafe fn render(px: i32) -> Option<Logo> {
     scale(src, px)
 }
 
-/// Scale an icon to `px` with bicubic filtering into a premultiplied bitmap.
+/// Scale an icon to `px` with bicubic filtering into a premultiplied bitmap. The pixels are
+/// read with their alpha (see `hicon`); GDI+'s own HICON import is only the fallback for
+/// monochrome icons, because it fills a 32-bit icon's transparent area black.
 unsafe fn from_hicon(icon: HICON, px: i32) -> Option<Img> {
     if !started() || icon.is_invalid() {
         return None;
+    }
+    if let Some((bits, w, h)) = super::hicon::pixels(icon) {
+        return from_argb(&bits, w, h, px);
     }
     let mut src: *mut GpBitmap = std::ptr::null_mut();
     if GdipCreateBitmapFromHICON(icon, &mut src) != Status(0) || src.is_null() {
