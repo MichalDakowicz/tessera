@@ -85,6 +85,8 @@ struct Win {
     aumid: Option<String>,
     /// Full path of the exe, used to pin the window.
     path: String,
+    /// Width of `title` in the bar font, px; sizes a titled button on a vertical bar.
+    title_px: i32,
 }
 
 struct Pin {
@@ -135,6 +137,9 @@ struct State {
     font: HFONT,
     /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
     font_aa: HFONT,
+    /// `font` and `font_aa` turned 270 degrees, for titles written down a vertical bar.
+    font_v: HFONT,
+    font_v_aa: HFONT,
     /// The backdrop that actually took effect (None until the material was applied once); it
     /// differs from the configured one when the system could not apply it.
     effective_backdrop: Option<tessera_core::Backdrop>,
@@ -181,6 +186,8 @@ thread_local! {
         dpi: 96,
         font: HFONT::default(),
         font_aa: HFONT::default(),
+        font_v: HFONT::default(),
+        font_v_aa: HFONT::default(),
         effective_backdrop: None,
         start_logo: None,
         img_px: 0,
@@ -228,12 +235,13 @@ fn main() -> Result<()> {
         )?;
 
         let dpi = GetDpiForWindow(hwnd);
-        let make_font = |quality| {
+        // Same face and height for all four; the vertical pair reads top to bottom (270 degrees).
+        let make_font = |quality, angle| {
             CreateFontW(
                 -(9 * dpi as i32 / 72),
                 0,
-                0,
-                0,
+                angle,
+                angle,
                 400,
                 0,
                 0,
@@ -246,14 +254,20 @@ fn main() -> Result<()> {
                 w!("Segoe UI"),
             )
         };
-        let font = make_font(CLEARTYPE_QUALITY);
-        let font_aa = make_font(FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8));
+        let natural = FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8);
+        let font = make_font(CLEARTYPE_QUALITY, 0);
+        let font_aa = make_font(natural, 0);
+        // ClearType may fall back to grayscale on rotated text; the alpha path handles both.
+        let font_v = make_font(CLEARTYPE_QUALITY, 2700);
+        let font_v_aa = make_font(natural, 2700);
         logo::startup();
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);
             s.font = font;
             s.font_aa = font_aa;
+            s.font_v = font_v;
+            s.font_v_aa = font_v_aa;
             s.active = GetForegroundWindow();
         });
         apply_config(hwnd, load_config().unwrap_or_default(), true);
@@ -315,6 +329,8 @@ fn main() -> Result<()> {
         free_pins(&mut tiles);
         let _ = DeleteObject(font.into());
         let _ = DeleteObject(font_aa.into());
+        let _ = DeleteObject(font_v.into());
+        let _ = DeleteObject(font_v_aa.into());
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
         logo::clear_cache();
         logo::shutdown();

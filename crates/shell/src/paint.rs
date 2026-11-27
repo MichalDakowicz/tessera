@@ -232,7 +232,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                     }
                 }
                 if let Some(j) = labels::title_win(&s.wins, s.active, b.kind, &g).filter(|_| b.label) {
-                    labels::draw_title(mem, &s, &r, &front, horiz, &s.wins[j].title);
+                    labels::draw_title(mem, &s, &r, &front, horiz, &s.wins[j].title, frame.alpha());
                 }
             }
             SelectObject(mem, old_font);

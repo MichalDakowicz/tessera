@@ -19,7 +19,7 @@ crates/shell   tessera.exe, the resident process.
   wins.rs        open-window tracking, rescans, grouping windows under pins
   layout.rs      bar metrics and button layout
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
-  labels.rs      window titles on bar buttons, the overflow glyph
+  labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
   paint.rs       bar painting, double buffered
   input.rs       hit testing and left clicks
   menu.rs        bar context menu

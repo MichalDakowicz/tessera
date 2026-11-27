@@ -100,6 +100,18 @@ pub(crate) unsafe fn window_title(h: HWND) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// Width of `text` in `font`, px. Measured on a screen DC; nothing is drawn or pumped.
+pub(crate) unsafe fn text_px(font: HFONT, text: &str) -> i32 {
+    let t: Vec<u16> = text.encode_utf16().collect();
+    let dc = GetDC(None);
+    let old = SelectObject(dc, font.into());
+    let mut size = SIZE::default();
+    let _ = GetTextExtentPoint32W(dc, &t, &mut size);
+    SelectObject(dc, old);
+    ReleaseDC(None, dc);
+    size.cx
+}
+
 pub(crate) unsafe fn window_exe_path(h: HWND) -> String {
     let mut pid = 0u32;
     GetWindowThreadProcessId(h, Some(&mut pid));
@@ -153,11 +165,13 @@ pub(crate) unsafe fn win_img(path: &str, exe: &str, aumid: Option<&str>, px: i32
 pub(crate) unsafe fn make_win(h: HWND) -> Win {
     let path = window_exe_path(h);
     let exe = file_name_lower(Path::new(&path));
-    let px = STATE.with(|s| icon_px(&s.borrow()));
+    let (px, font) = STATE.with(|s| (icon_px(&s.borrow()), s.borrow().font));
     // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
     let aumid = shellimg::window_aumid(h).or_else(|| shellimg::process_aumid(h));
     let img = win_img(&path, &exe, aumid.as_deref(), px);
-    Win { hwnd: h, title: window_title(h), exe, icon: window_icon(h), img, aumid, path }
+    let title = window_title(h);
+    let title_px = text_px(font, &title);
+    Win { hwnd: h, title, exe, icon: window_icon(h), img, aumid, path, title_px }
 }
 
 /// Re-render the images of the open windows at `px`; the old bitmaps are freed
@@ -201,9 +215,12 @@ pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
         let mut s = s.borrow_mut();
         let labels = s.cfg.taskbar.labels == Labels::Titles;
         let in_popup = s.popup_wins.contains(&h);
+        let font = s.font;
         let Some(w) = s.wins.iter_mut().find(|w| w.hwnd == h) else { return (false, false, labels, in_popup) };
         let title_new = w.title != title;
         if title_new {
+            // Measuring on a screen DC pumps no messages, so holding the borrow is fine.
+            w.title_px = text_px(font, &title);
             w.title = title;
         }
         (std::mem::replace(&mut w.icon, icon) != icon, title_new, labels, in_popup)
