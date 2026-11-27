@@ -1,3 +1,4 @@
+pub use crate::popover_windows::WINDOWS;
 use crate::{mix, palette, Theme};
 use serde::{Deserialize, Deserializer, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -7,8 +8,8 @@ pub enum PopoverStyle {
     Windows,
 }
 pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<PopoverStyle, D::Error> {
-    let _ = String::deserialize(d)?;
-    Ok(PopoverStyle::Windows)
+    let value = String::deserialize(d)?;
+    Ok(serde_json::from_value(value.into()).unwrap_or_default())
 }
 pub type Token = u32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,98 +104,6 @@ pub struct PopoverDef {
     pub flags: PopoverFlags,
 }
 
-pub const WINDOWS: PopoverDef = PopoverDef {
-    metrics: PopoverMetrics {
-        radius: 8,
-        item_radius: 4,
-        gap: 12,
-        flyout_pad: 4,
-        start_w: 642,
-        start_h: 726,
-        band_h: 64,
-        footer_h: 64,
-        content_x: 32,
-        field_h: 32,
-        field_x: 32,
-        field_glyph: 16,
-        field_text_x: 44,
-        header_text: 14,
-        header_x: 64,
-        header_top: 34,
-        header_gap: 20,
-        section_gap: 32,
-        tile_w: 96,
-        tile_h: 84,
-        tile_icon: 32,
-        tile_icon_top: 12,
-        tile_label_gap: 8,
-        row_h: 56,
-        row_icon: 32,
-        col_pitch: 288,
-        list_row: 40,
-        list_icon: 24,
-        list_text_x: 48,
-        cell: 40,
-        cell_icon: 16,
-        foot_pad: 52,
-        foot_btn: 40,
-        foot_gap: 4,
-        avatar: 32,
-        glyph: 16,
-        body_text: 14,
-        caption_text: 12,
-        focus_outer: 2,
-        focus_inner: 1,
-        sel_pill_w: 3,
-        sel_pill_h: 16,
-        thumb_w: 2,
-        thumb_inset: 4,
-    },
-    dark: PopoverTokens {
-        surface: 0xFF242424,
-        band: 0xFF1C1C1C,
-        flyout: 0xFF2C2C2C,
-        divider: 0x19000000,
-        border: 0xFF2F2F2F,
-        card: 0xFF2C2C2C,
-        card_edge: 0xFF202020,
-        text: 0xFFFFFFFF,
-        text_secondary: 0xC5FFFFFF,
-        text_tertiary: 0x87FFFFFF,
-        text_disabled: 0x5DFFFFFF,
-        hover: 0x0FFFFFFF,
-        pressed: 0x0AFFFFFF,
-        field: 0xB31E1E1E,
-        field_edge: 0x12FFFFFF,
-        scroll_thumb: 0x8BFFFFFF,
-    },
-    light: PopoverTokens {
-        surface: 0xFFF3F3F3,
-        band: 0xFFEEEEEE,
-        flyout: 0xFFF9F9F9,
-        divider: 0x0F000000,
-        border: 0xFFE5E5E5,
-        card: 0xFFFFFFFF,
-        card_edge: 0xFFE5E5E5,
-        text: 0xE4000000,
-        text_secondary: 0x9E000000,
-        text_tertiary: 0x72000000,
-        text_disabled: 0x5C000000,
-        hover: 0x09000000,
-        pressed: 0x06000000,
-        field: 0xB3FFFFFF,
-        field_edge: 0x12000000,
-        scroll_thumb: 0x72000000,
-    },
-    flags: PopoverFlags {
-        dwm_round: true,
-        dwm_shadow: true,
-        bands: true,
-        start_centre: Centre::WorkArea,
-        flyout_centre: Centre::Anchor,
-        anim: true,
-    },
-};
 pub fn def(style: PopoverStyle) -> &'static PopoverDef {
     match style {
         PopoverStyle::Windows => &WINDOWS,
@@ -305,6 +214,18 @@ mod tests {
         let c = Config::from_json(r##"{"theme":{"popover_style":"glass","accent":"#123456"}}"##).unwrap();
         assert_eq!(c.theme.popover_style, PopoverStyle::Windows);
         assert_eq!(c.theme.accent, "#123456");
+    }
+    #[test]
+    fn unknown_style_preserves_full_config_and_marks_unclean() {
+        let mut expected = Config::default();
+        expected.theme.accent = "#123456".into();
+        expected.start.show_account = false;
+        expected.search.enabled = false;
+        let mut json = serde_json::to_value(&expected).unwrap();
+        json["theme"]["popover_style"] = "glass".into();
+        let (actual, clean) = Config::load_checked(&json.to_string());
+        assert_eq!(actual, expected);
+        assert!(!clean);
     }
     #[test]
     fn blending_and_modes() {
