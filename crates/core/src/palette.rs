@@ -35,6 +35,29 @@ pub fn mix(a: u32, b: u32, pct: u8) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// WCAG relative luminance (0..=1) of a 0xRRGGBB colour.
+fn luminance(c: u32) -> f64 {
+    let lin = |shift: u32| {
+        let v = f64::from((c >> shift) & 0xFF) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
+}
+
+/// White on a dark background, black on a light one: whichever has the higher WCAG contrast.
+fn contrast_text(bg: u32) -> u32 {
+    let l = luminance(bg);
+    if 1.05 / (l + 0.05) > (l + 0.05) / 0.05 {
+        0xFFFFFF
+    } else {
+        0x000000
+    }
+}
+
 pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> Palette {
     let dark = match theme.mode {
         ThemeMode::Dark => true,
@@ -67,10 +90,15 @@ pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> 
         menu_hover: pick(0x404040, 0xD0D0D0),
         menu_sel: pick(0x383838, 0xDCDCDC),
     };
-    if let Some(fg) = theme.foreground.as_deref().and_then(parse_hex) {
+    let fg_set = theme.foreground.as_deref().and_then(parse_hex);
+    let bg_set = theme.background.as_deref().and_then(parse_hex);
+    if let Some(fg) = fg_set {
         p.text = fg;
+    } else if let Some(bg) = bg_set {
+        // A custom bar colour with no text colour: pick the text for contrast, not the theme.
+        p.text = contrast_text(bg);
     }
-    if let Some(bg) = theme.background.as_deref().and_then(parse_hex) {
+    if let Some(bg) = bg_set {
         let fg = p.text;
         p.bar_bg = bg;
         p.hover = mix(bg, fg, 5);
@@ -84,7 +112,7 @@ pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> 
         p.menu_hover = mix(bg, fg, 20);
         p.menu_sel = mix(bg, fg, 15);
     }
-    if theme.foreground.as_deref().and_then(parse_hex).is_some() {
+    if fg_set.is_some() || bg_set.is_some() {
         p.menu_text = p.text;
         p.menu_text_dim = mix(p.menu_bg, p.text, 62);
     }
@@ -181,11 +209,49 @@ mod tests {
     }
 
     #[test]
-    fn background_only_uses_theme_text() {
+    fn light_background_in_light_mode_keeps_black_text() {
         let mut th = t(ThemeMode::Light);
         th.background = Some("FFFFFF".into());
         let p = palette(&th, false, None);
         assert_eq!(p.text, 0x000000);
         assert_eq!(p.hover, mix(0xFFFFFF, 0x000000, 5));
+    }
+
+    #[test]
+    fn dark_background_in_light_mode_gets_white_text() {
+        let mut th = t(ThemeMode::Light);
+        th.background = Some("#203040".into());
+        let p = palette(&th, false, None);
+        let (bg, fg) = (0x203040, 0xFFFFFF);
+        assert_eq!((p.text, p.menu_text), (fg, fg));
+        assert_eq!(p.hover, mix(bg, fg, 5));
+        assert_eq!(p.indicator, mix(bg, fg, 50));
+        assert_eq!(p.menu_text_dim, mix(p.menu_bg, fg, 62));
+    }
+
+    #[test]
+    fn light_background_in_dark_mode_gets_black_text() {
+        let mut th = t(ThemeMode::Dark);
+        th.background = Some("#E0E8F0".into());
+        let p = palette(&th, true, None);
+        assert_eq!((p.text, p.menu_text), (0x000000, 0x000000));
+        assert_eq!(p.hover, mix(0xE0E8F0, 0, 5));
+    }
+
+    #[test]
+    fn explicit_foreground_beats_contrast() {
+        let mut th = t(ThemeMode::Light);
+        th.background = Some("#203040".into());
+        th.foreground = Some("#102030".into());
+        let p = palette(&th, false, None);
+        assert_eq!((p.text, p.menu_text), (0x102030, 0x102030));
+    }
+
+    #[test]
+    fn contrast_threshold() {
+        assert_eq!(contrast_text(0x000000), 0xFFFFFF);
+        assert_eq!(contrast_text(0xFFFFFF), 0x000000);
+        assert_eq!(contrast_text(0x808080), 0x000000);
+        assert_eq!(contrast_text(0x595959), 0xFFFFFF);
     }
 }

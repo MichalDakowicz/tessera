@@ -27,12 +27,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+mod alpha;
 mod bar;
 mod cfg;
 mod clock;
 mod input;
 mod layout;
 mod logo;
+mod material;
 mod menu;
 mod paint;
 mod pins;
@@ -40,6 +42,8 @@ mod popup;
 mod reload;
 mod shellimg;
 mod start;
+mod start_edit;
+mod surface;
 mod theme;
 mod winpins;
 mod wins;
@@ -121,6 +125,11 @@ struct State {
     popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
     font: HFONT,
+    /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
+    font_aa: HFONT,
+    /// The backdrop that actually took effect (None until the material was applied once); it
+    /// differs from the configured one when the system could not apply it.
+    effective_backdrop: Option<tessera_core::Backdrop>,
     /// The Windows logo, rendered from the system SVG at the drawn size.
     start_logo: Option<logo::Logo>,
     /// Icon size in px that `start_logo` and the window images were made at.
@@ -157,6 +166,8 @@ thread_local! {
         popup_imgs: vec![],
         dpi: 96,
         font: HFONT::default(),
+        font_aa: HFONT::default(),
+        effective_backdrop: None,
         start_logo: None,
         img_px: 0,
     });
@@ -203,31 +214,37 @@ fn main() -> Result<()> {
         )?;
 
         let dpi = GetDpiForWindow(hwnd);
-        let font = CreateFontW(
-            -(9 * dpi as i32 / 72),
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            w!("Segoe UI"),
-        );
+        let make_font = |quality| {
+            CreateFontW(
+                -(9 * dpi as i32 / 72),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                quality,
+                0,
+                w!("Segoe UI"),
+            )
+        };
+        let font = make_font(CLEARTYPE_QUALITY);
+        let font_aa = make_font(FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8));
         logo::startup();
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);
             s.font = font;
+            s.font_aa = font_aa;
             s.active = GetForegroundWindow();
         });
         apply_config(hwnd, load_config().unwrap_or_default(), true);
         dock(hwnd, true);
+        material::apply(hwnd, true);
 
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
         let _ = RegisterShellHookWindow(hwnd);
@@ -283,6 +300,7 @@ fn main() -> Result<()> {
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
         let _ = DeleteObject(font.into());
+        let _ = DeleteObject(font_aa.into());
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
         logo::clear_cache();
         logo::shutdown();

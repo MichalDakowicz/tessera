@@ -22,7 +22,13 @@ crates/shell   tessera.exe, the resident process.
   input.rs       hit testing and left clicks
   menu.rs        bar context menu
   popup.rs       group and window-list popup
-  start.rs       Start menu: search box, pinned tiles, ranked results, folder scan
+  start.rs       Start menu: state, open (show), icon cache, theme hooks
+  start_open.rs    Start menu window and edit creation
+  start_layout.rs  Start menu geometry: metrics, search field, tile and row rects
+  start_window.rs  Start menu wndproc and search box subclass, launch, hit testing
+  start_paint.rs   Start menu painting: search box, tiles, result rows
+  start_search.rs  Start menu indexing (apps, folders) and search ranking
+  start_edit.rs    search box hint, IME state and painting (opaque and alpha)
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
   logo.rs        GDI+ drawing: bundled Start logo, scaled icons, rounded rects

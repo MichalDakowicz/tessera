@@ -12,6 +12,9 @@ pub(crate) struct Diff {
     pub rebuild_pins: bool,
     /// The bar must be docked again (edge or thickness).
     pub redock: bool,
+    /// Backdrop, opacity, colours, light/dark or the floating shape changed: the window
+    /// attributes (and the Acrylic tint, which is the whole visible background) must be set again.
+    pub material: bool,
 }
 
 pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
@@ -24,7 +27,11 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
         rebuild_pins: old.grids != new.grids
             || a.sync_windows_pins != b.sync_windows_pins
             || a.icon_size != b.icon_size,
-        redock: a.position != b.position || a.icon_size != b.icon_size,
+        redock: a.position != b.position
+            || a.icon_size != b.icon_size
+            || a.floating != b.floating
+            || (b.floating && a.margin != b.margin),
+        material: old.theme != new.theme || a.floating != b.floating,
     }
 }
 
@@ -101,6 +108,9 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     if d.redock {
         dock(hwnd, false);
     }
+    if d.material {
+        material::apply_all(hwnd);
+    }
     sync_clock(hwnd);
     let _ = InvalidateRect(Some(hwnd), None, true);
     popup::repaint();
@@ -122,7 +132,7 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.theme.corner_radius = a.theme.corner_radius.wrapping_add(1);
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: false });
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: false, material: true });
     }
 
     #[test]
@@ -130,7 +140,7 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.taskbar.icon_size = a.taskbar.icon_size.wrapping_add(8);
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: true });
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: true, material: false });
     }
 
     #[test]
@@ -138,7 +148,7 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.taskbar.position = if a.taskbar.position == Edge::Top { Edge::Left } else { Edge::Top };
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: true });
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: true, material: false });
     }
 
     #[test]
@@ -152,9 +162,40 @@ mod tests {
             rows: 1,
             slots: vec![Slot::Empty],
         });
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: false });
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: false, material: false });
         let mut c = a.clone();
         c.taskbar.sync_windows_pins = !a.taskbar.sync_windows_pins;
         assert!(diff(&a, &c).rebuild_pins);
+    }
+
+    #[test]
+    fn material_and_floating_changes() {
+        let a = Config::default();
+        let mut b = a.clone();
+        b.theme.opacity = 60;
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: false, material: true });
+        let mut c = a.clone();
+        c.theme.backdrop = tessera_core::Backdrop::Mica;
+        assert!(diff(&a, &c).material && !diff(&a, &c).redock);
+        // Colours and light/dark feed the Acrylic tint and the immersive dark attribute.
+        let mut d = a.clone();
+        d.theme.mode = tessera_core::ThemeMode::Light;
+        assert!(diff(&a, &d).material && !diff(&a, &d).redock);
+        let mut e = a.clone();
+        e.theme.background = Some("#102030".into());
+        assert!(diff(&a, &e).material);
+        e.theme.foreground = Some("#FFFFFF".into());
+        e.theme.accent = "#FF0000".into();
+        assert!(diff(&a, &e).material);
+        let mut f = a.clone();
+        f.taskbar.floating = true;
+        assert_eq!(diff(&a, &f), Diff { changed: true, rebuild_pins: false, redock: true, material: true });
+        // Margin matters only while floating.
+        let mut m = a.clone();
+        m.taskbar.margin = a.taskbar.margin + 4;
+        assert!(!diff(&a, &m).redock);
+        let mut m2 = f.clone();
+        m2.taskbar.margin = f.taskbar.margin + 4;
+        assert_eq!(diff(&f, &m2), Diff { changed: true, rebuild_pins: false, redock: true, material: false });
     }
 }

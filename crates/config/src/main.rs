@@ -14,6 +14,7 @@ mod pages;
 mod save;
 mod slots;
 mod system;
+mod watch;
 mod widgets;
 
 use std::time::{Duration, Instant};
@@ -59,6 +60,8 @@ struct App {
     merge_note: Option<String>,
     /// Fingerprint of config.json when it was last read, to notice outside changes cheaply.
     seen: fresh::Stamp,
+    /// Wakes the UI on folder changes; stopped on exit.
+    watcher: Option<watch::Watcher>,
 }
 
 /// Quiet period after the last edit before the file is written.
@@ -74,11 +77,13 @@ fn config_path() -> std::path::PathBuf {
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(ctx: &egui::Context) -> Self {
         let path = config_path();
         fresh::clean_stale_tmp(&path, Duration::from_secs(60));
         let seen = fresh::stamp(&path);
-        Self::from_opened(load::open(&path), seen)
+        let mut app = Self::from_opened(load::open(&path), seen);
+        app.watcher = path.parent().and_then(|d| watch::Watcher::start(d, ctx.clone()));
+        app
     }
 
     fn from_opened(l: load::Opened, seen: fresh::Stamp) -> Self {
@@ -97,6 +102,7 @@ impl App {
             save_error: None,
             merge_note: None,
             seen,
+            watcher: None,
         }
     }
 
@@ -246,6 +252,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.watcher = None;
         if self.dirty {
             self.save();
         }
@@ -257,7 +264,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size([820.0, 600.0]).with_title("tessera settings"),
         ..Default::default()
     };
-    eframe::run_native("tessera settings", opts, Box::new(|_| Ok(Box::new(App::new()))))
+    eframe::run_native("tessera settings", opts, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
 }
 
 #[cfg(test)]

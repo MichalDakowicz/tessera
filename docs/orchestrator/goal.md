@@ -54,7 +54,8 @@ hook, on-disk search index.
 - [ ] handoff.md updated · proof: file
 
 ## Blocked on
-- nothing
+- Acrylic and Mica cannot be seen on this PC: Windows blur is off system-wide (the Windows Start menu and taskbar do not blur either, 2026-11-19, confirmed by the user). Code is in place and falls back to a flat tint. (blocks: the Acrylic/Mica part of the backdrop bar)
 
 ## Changes
 - 2026-11-18: raised to include the Start menu, autostart, floating bar and window labels; backdrop is implemented plus an opacity setting (approved by the user)
+- 2026-11-27: Start footer, popover style system (Windows 11 base) and Recommended/All sections added at the user's request

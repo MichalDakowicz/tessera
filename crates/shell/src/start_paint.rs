@@ -1,0 +1,170 @@
+//! Start menu painting: the search box, the pinned tiles and the result rows. Drawn once
+//! per pass (twice on the alpha path), from data prepared once per frame.
+
+use super::*;
+
+/// One result row, resolved once per frame so both passes draw the same thing.
+struct Row {
+    name: String,
+    sub: String,
+    icon: HICON,
+}
+
+/// The rows to draw in `c`, with their icons loaded. Done once per frame, before the passes.
+unsafe fn rows(st: &mut Start, c: &RECT, m: &Metrics) -> Vec<Row> {
+    let shown = st.results.len().min(max_rows(c, m));
+    trim_icons(st, shown);
+    (0..shown)
+        .map(|i| {
+            let (name, path, is_app) = {
+                let e = &st.index[st.results[i]];
+                (e.name.clone(), e.path.clone(), e.is_app)
+            };
+            let sub = if is_app { format!("App · {path}") } else { path.clone() };
+            let icon = icon_for(st, &path);
+            Row { name, sub, icon }
+        })
+        .collect()
+}
+
+pub(super) unsafe fn paint(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let c = client_rect(hwnd);
+    let spec = STATE.with(|s| material::spec(&s.borrow(), false));
+    let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
+    let mem = frame.mem;
+    // Nothing to draw (the menu is already closed): leave the window as it is.
+    if !is_open() {
+        surface::cancel(frame);
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
+
+    // Per-frame data, taken once: the mode, the field rectangle and the result rows.
+    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
+    let prep = STATE.with(|s| {
+        let s = s.borrow();
+        START.with(|st| {
+            let mut st = st.borrow_mut();
+            let st = st.as_mut()?;
+            let m = metrics(&s);
+            let list = if searching { rows(st, &c, &m) } else { vec![] };
+            Some((searching, list))
+        })
+    });
+    let Some((searching, list)) = prep else {
+        surface::cancel(frame);
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    };
+
+    for pass in 0..frame.passes() {
+        frame.select(pass);
+        STATE.with(|s| {
+            let s = s.borrow();
+            START.with(|st| {
+                let st = st.borrow();
+                let Some(st) = st.as_ref() else { return };
+                let p = s.pal;
+                let (bg, fg, dim, sel_bg, accent) = (
+                    frame.bg(pass, rgb(p.menu_bg)),
+                    rgb(p.menu_text),
+                    rgb(p.menu_text_dim),
+                    rgb(p.menu_sel),
+                    rgb(p.accent),
+                );
+                fill(mem, &c, bg);
+                // The search box: a 1 px outline and the fill, drawn here; the edit control sits
+                // inside it on the same fill.
+                let field = field_rect(&c, &metrics(&s));
+                fill(mem, &field, rgb(p.face_edge));
+                let mut inner = field;
+                let _ = InflateRect(&mut inner, -1, -1);
+                fill(mem, &inner, rgb(field_bg(&p)));
+                let old = SelectObject(mem, if frame.alpha() { s.font_aa } else { s.font }.into());
+                SetBkMode(mem, TRANSPARENT);
+                let m = metrics(&s);
+                let px = sc(&s, 28);
+
+                if searching {
+                    if list.is_empty() {
+                        let mut r = RECT { left: 0, top: m.top, right: c.right, bottom: m.top + m.row * 2 };
+                        SetTextColor(mem, dim);
+                        let msg = if st.scanning { "Searching…" } else { "No results" };
+                        text(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                    for (i, row) in list.iter().enumerate() {
+                        let r = row_rect(i, &c, &m);
+                        if st.sel == i || st.hover == Some(i) {
+                            fill(mem, &r, sel_bg);
+                            if st.sel == i {
+                                let bar = RECT {
+                                    left: r.left,
+                                    top: r.top + sc(&s, 8),
+                                    right: r.left + sc(&s, 3),
+                                    bottom: r.bottom - sc(&s, 8),
+                                };
+                                fill(mem, &bar, accent);
+                            }
+                        }
+                        draw_icon(mem, row.icon, &r, px, Some(sc(&s, 14)));
+                        let tx = r.left + sc(&s, 14) + px + sc(&s, 12);
+                        let mut nr = RECT {
+                            left: tx,
+                            top: r.top + sc(&s, 6),
+                            right: r.right - sc(&s, 12),
+                            bottom: r.top + m.row / 2 + sc(&s, 2),
+                        };
+                        SetTextColor(mem, fg);
+                        text(mem, &row.name, &mut nr, DT_SINGLELINE | DT_END_ELLIPSIS);
+                        let mut pr = RECT {
+                            left: tx,
+                            top: r.top + m.row / 2,
+                            right: r.right - sc(&s, 12),
+                            bottom: r.bottom - sc(&s, 4),
+                        };
+                        SetTextColor(mem, dim);
+                        text(mem, &row.sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS);
+                    }
+                } else {
+                    let mut hr =
+                        RECT { left: m.pad, top: m.top - sc(&s, 4), right: c.right, bottom: m.top + sc(&s, 16) };
+                    SetTextColor(mem, dim);
+                    text(
+                        mem,
+                        if s.start_tiles.is_empty() {
+                            "Pin items with a Start menu grid in tessera settings"
+                        } else {
+                            "Pinned"
+                        },
+                        &mut hr,
+                        DT_SINGLELINE,
+                    );
+                    for (i, t) in s.start_tiles.iter().enumerate() {
+                        let r = tile_rect(i, &c, &m);
+                        let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
+                        if st.hover == Some(i) {
+                            let mut inner = r;
+                            let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));
+                            fill(mem, &inner, sel_bg);
+                        }
+                        let icon_r = RECT { bottom: r.top + sc(&s, 56), ..r };
+                        draw_icon(mem, t.icon, &icon_r, sc(&s, 32), None);
+                        let mut lr = RECT {
+                            left: r.left + sc(&s, 4),
+                            top: r.top + sc(&s, 56),
+                            right: r.right - sc(&s, 4),
+                            bottom: r.bottom - sc(&s, 4),
+                        };
+                        SetTextColor(mem, fg);
+                        text(mem, &t.label, &mut lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
+                }
+                SelectObject(mem, old);
+            });
+        });
+    }
+    surface::end(frame, hdc);
+    let _ = EndPaint(hwnd, &ps);
+}
