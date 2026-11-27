@@ -40,21 +40,52 @@ pub(crate) fn should_restore(close: Close, prev: Option<Prev>) -> bool {
     wanted && prev.is_some_and(|p| p.alive && !p.minimised)
 }
 
-/// Whether `h` belongs to this process.
-unsafe fn own(h: HWND) -> bool {
-    let mut pid = 0u32;
-    // SAFETY: a stale or null handle only leaves `pid` at zero.
-    GetWindowThreadProcessId(h, Some(&mut pid));
-    pid == GetCurrentProcessId()
+/// A remembered window with the process and thread that owned it then, so a handle Windows
+/// has since recycled for another window is not mistaken for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Saved {
+    pub hwnd: HWND,
+    pub pid: u32,
+    pub tid: u32,
 }
 
-/// The foreground window to come back to, or null when it is tessera's own or there is none.
-pub(crate) unsafe fn remember() -> HWND {
+impl Saved {
+    pub(crate) const NONE: Saved = Saved { hwnd: HWND(std::ptr::null_mut()), pid: 0, tid: 0 };
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Saved::NONE
+    }
+}
+
+/// Whether a window whose owner now reads `(pid, tid)` is still the one `saved` remembered.
+/// A zero id means the handle no longer names a window.
+pub(crate) fn same_owner(saved: &Saved, pid: u32, tid: u32) -> bool {
+    tid != 0 && pid != 0 && pid == saved.pid && tid == saved.tid
+}
+
+/// The owning `(pid, tid)` of `h`, zeros for a stale or null handle.
+unsafe fn owner(h: HWND) -> (u32, u32) {
+    let mut pid = 0u32;
+    // SAFETY: a stale or null handle only returns zero and leaves `pid` at zero.
+    let tid = GetWindowThreadProcessId(h, Some(&mut pid));
+    (pid, tid)
+}
+
+/// Whether `h` belongs to this process.
+unsafe fn own(h: HWND) -> bool {
+    owner(h).0 == GetCurrentProcessId()
+}
+
+/// The foreground window to come back to, or none when it is tessera's own or there is none.
+pub(crate) unsafe fn remember() -> Saved {
     let h = GetForegroundWindow();
-    if h.0.is_null() || own(h) {
-        HWND::default()
+    let (pid, tid) = owner(h);
+    if h.0.is_null() || pid == 0 || pid == GetCurrentProcessId() {
+        Saved::NONE
     } else {
-        h
+        Saved { hwnd: h, pid, tid }
     }
 }
 
@@ -76,14 +107,17 @@ pub(crate) unsafe fn taker(me: HWND, lparam: LPARAM, bar: HWND) -> Taker {
 
 /// Hand the foreground back to `prev` if the close calls for it. `SetForegroundWindow` pumps
 /// messages, so call this with no STATE or START borrow held.
-pub(crate) unsafe fn hand_back(prev: HWND, close: Close) {
-    // SAFETY: `IsWindow` and `IsIconic` accept stale handles and only report on them.
-    let state = (!prev.0.is_null()).then(|| {
-        let alive = IsWindow(Some(prev)).as_bool();
-        Prev { alive, minimised: alive && IsIconic(prev).as_bool() }
+pub(crate) unsafe fn hand_back(prev: Saved, close: Close) {
+    let h = prev.hwnd;
+    // SAFETY: `IsWindow`, `GetWindowThreadProcessId` and `IsIconic` accept stale handles and
+    // only report on them.
+    let state = (!h.0.is_null()).then(|| {
+        let (pid, tid) = owner(h);
+        let alive = IsWindow(Some(h)).as_bool() && same_owner(&prev, pid, tid);
+        Prev { alive, minimised: alive && IsIconic(h).as_bool() }
     });
     if should_restore(close, state) {
-        let _ = SetForegroundWindow(prev);
+        let _ = SetForegroundWindow(h);
     }
 }
 
@@ -112,5 +146,15 @@ mod tests {
         assert!(!should_restore(Close::Cancel, None));
         assert!(!should_restore(Close::Cancel, Some(Prev { alive: false, minimised: false })));
         assert!(!should_restore(Close::Cancel, Some(Prev { alive: true, minimised: true })));
+    }
+
+    #[test]
+    fn recycled_handle_is_not_the_saved_window() {
+        let saved = Saved { hwnd: HWND(8 as *mut c_void), pid: 40, tid: 41 };
+        assert!(same_owner(&saved, 40, 41));
+        assert!(!same_owner(&saved, 40, 99), "same process, other thread");
+        assert!(!same_owner(&saved, 77, 41), "other process");
+        assert!(!same_owner(&saved, 0, 0), "handle no longer a window");
+        assert!(!same_owner(&Saved::NONE, 0, 0));
     }
 }

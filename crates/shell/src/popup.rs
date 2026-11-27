@@ -6,7 +6,7 @@ pub(crate) const POPUP_CLASS: PCWSTR = w!("TesseraPopup");
 
 thread_local! {
     /// The app that was foreground when the popup opened, for Escape to hand focus back to.
-    static PREV: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+    static PREV: std::cell::Cell<focus::Saved> = const { std::cell::Cell::new(focus::Saved::NONE) };
 }
 
 pub(crate) fn popup_row(s: &State) -> i32 {

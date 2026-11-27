@@ -82,7 +82,7 @@ struct Start {
     scan: start_scan::Results,
     cancel: Arc<AtomicBool>,
     /// The app that was foreground when the menu opened (never tessera's own), or null.
-    prev: HWND,
+    prev: focus::Saved,
 }
 
 thread_local! {
