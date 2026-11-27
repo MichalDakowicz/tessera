@@ -1,11 +1,14 @@
 //! Start menu search: indexing installed apps and user folders, and ranking matches. Pure
 //! functions over `Entry`, no window state.
 
+use std::fs::{DirEntry, Metadata};
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use tessera_core::SearchSort;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 const MAX_FILES: usize = 150_000;
 pub(super) const APPS_FOLDER: &str = r"shell:AppsFolder\";
@@ -38,10 +41,18 @@ impl Entry {
 
 // ---------------------------------------------------------------- indexing
 
-pub(super) fn entry(path: &Path, is_app: bool) -> Option<Entry> {
+fn target_metadata(entry: &DirEntry, path: &Path) -> Option<Metadata> {
+    // Windows already returned size and timestamps with read_dir. Follow reparse points
+    // through the path so links still use their target's size and modified time.
+    match entry.metadata() {
+        Ok(metadata) if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 => Some(metadata),
+        _ => path.metadata().ok(),
+    }
+}
+
+fn entry(path: &Path, is_app: bool, metadata: Option<Metadata>) -> Option<Entry> {
     let name = if is_app { path.file_stem()? } else { path.file_name()? }.to_string_lossy().into_owned();
-    let (mtime, size) = std::fs::metadata(path)
-        .ok()
+    let (mtime, size) = metadata
         .map(|m| {
             (m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()), m.len())
         })
@@ -69,7 +80,8 @@ pub(super) fn scan_apps(cancel: &AtomicBool) -> Option<Vec<Entry>> {
                 return None;
             }
             let p = e.path();
-            if p.is_dir() {
+            let metadata = target_metadata(&e, &p);
+            if metadata.as_ref().is_some_and(Metadata::is_dir) {
                 if depth < 5 {
                     stack.push((p, depth + 1));
                 }
@@ -79,7 +91,7 @@ pub(super) fn scan_apps(cancel: &AtomicBool) -> Option<Vec<Entry>> {
             if matches!(ext.as_str(), "lnk" | "exe" | "url")
                 && !p.to_string_lossy().to_lowercase().contains("uninstall")
             {
-                out.extend(entry(&p, true));
+                out.extend(entry(&p, true, metadata));
             }
         }
     }
@@ -110,7 +122,10 @@ pub(super) fn scan_files(roots: Vec<String>, cancel: &AtomicBool) -> Option<Vec<
             if is_dir && depth < 8 {
                 stack.push((p.clone(), depth + 1));
             }
-            out.extend(entry(&p, false));
+            // Directory records can report a zero size even when a path lookup reports
+            // allocated space. Preserve the size used for ranking directory rows.
+            let metadata = if is_dir { p.metadata().ok() } else { target_metadata(&e, &p) };
+            out.extend(entry(&p, false, metadata));
         }
     }
     if cancel.load(Ordering::Relaxed) {
@@ -187,6 +202,15 @@ mod tests {
     fn cancelled_scan_returns_no_results() {
         assert!(scan_files(vec![], &AtomicBool::new(true)).is_none());
         assert!(scan_files(vec![], &AtomicBool::new(false)).is_some());
+    }
+
+    #[test]
+    fn indexed_directory_uses_path_size() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let src = Path::new(root).join("src");
+        let entries = scan_files(vec![root.into()], &AtomicBool::new(false)).unwrap();
+        let directory = entries.iter().find(|entry| Path::new(&entry.path) == src).unwrap();
+        assert_eq!(directory.size, src.metadata().unwrap().len());
     }
 
     #[test]
