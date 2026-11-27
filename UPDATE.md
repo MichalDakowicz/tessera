@@ -41,6 +41,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Shows a generic app or folder icon on pins whose target is missing
 - Start opens next to its button on every screen edge and stays in the monitor work area
 - Clicking the Start button again closes the menu and keeps it closed, however fast you click
+- Shift+click on Start opens the Windows Start menu even while tessera's Start is open
 - Moves through Start tiles and search results with the arrow keys and opens them with Enter
 - Finds Store apps such as Calculator in Start search, even without a shortcut
 - Start menu has a power button with lock, sign out, sleep, restart and shut down

@@ -112,7 +112,10 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
-pub(crate) use start_click::{press as start_press, release as start_release, Act as StartAct};
+pub(crate) use start_click::{
+    cancel as start_cancel, mouse_activate as start_mouse_activate, press as start_press, release as start_release,
+    Act as StartAct,
+};
 
 /// Open the menu at `button` unless it is open already.
 pub unsafe fn open_menu(bar: HWND, button: RECT) {
