@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use tessera_core::SearchSort;
-use windows::Win32::System::SystemInformation::GetTickCount64;
 
 #[path = "start_apps.rs"]
 mod start_apps;
@@ -76,7 +75,8 @@ struct Start {
 
 thread_local! {
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
-    static FOCUS_LOSS_CLOSE: Cell<Option<u64>> = const { Cell::new(None) };
+    static SUPPRESS_PRESS: Cell<bool> = const { Cell::new(false) };
+    static FOCUS_LOSS_CLOSE: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 pub fn register(hinst: HINSTANCE) -> Result<()> {
@@ -97,17 +97,24 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
-fn just_lost_focus(closed_at: Option<u64>, now: u64) -> bool {
-    closed_at.is_some_and(|tick| now.saturating_sub(tick) < 250)
+fn just_lost_focus(closed_at: Option<u32>, now: u32) -> bool {
+    closed_at.is_some_and(|tick| now.wrapping_sub(tick) < 250)
+}
+
+pub(crate) unsafe fn start_press(is_start: bool) {
+    SUPPRESS_PRESS.set(is_start && just_lost_focus(FOCUS_LOSS_CLOSE.take(), GetMessageTime() as u32));
+}
+
+pub(crate) fn suppress_release() -> bool {
+    SUPPRESS_PRESS.replace(false)
 }
 
 pub unsafe fn toggle_menu(bar: HWND, button: RECT) {
     let open = START.with(|st| st.borrow().as_ref().map(|st| st.win));
-    let closed_at = FOCUS_LOSS_CLOSE.take();
     // SAFETY: the live menu belongs to this thread and the state borrow has ended.
     if let Some(win) = open {
         dismiss(win, false);
-    } else if !just_lost_focus(closed_at, GetTickCount64()) {
+    } else {
         start_open::show(bar, button);
     }
 }
@@ -122,7 +129,7 @@ unsafe fn dismiss(hwnd: HWND, focus_loss: bool) {
     // SAFETY: the menu belongs to this thread. The borrow is over and closing guards re-entry.
     if close {
         if focus_loss {
-            FOCUS_LOSS_CLOSE.set(Some(GetTickCount64()));
+            FOCUS_LOSS_CLOSE.set(Some(GetMessageTime() as u32));
         }
         let _ = DestroyWindow(hwnd);
     }
@@ -130,6 +137,18 @@ unsafe fn dismiss(hwnd: HWND, focus_loss: bool) {
 
 fn menu_edit(hwnd: HWND) -> Option<HWND> {
     START.with(|st| st.borrow().as_ref().filter(|st| st.win == hwnd && !st.closing).map(|st| st.edit))
+}
+
+pub(crate) fn clamp_tiles(len: usize) {
+    let edit = START.with(|st| st.borrow().as_ref().map(|st| st.edit));
+    if edit.is_some_and(|edit| !is_searching(edit)) {
+        START.with(|st| {
+            if let Some(st) = st.borrow_mut().as_mut() {
+                st.sel = st.sel.and_then(|i| len.checked_sub(1).map(|last| i.min(last)));
+                st.hover = None;
+            }
+        });
+    }
 }
 
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).

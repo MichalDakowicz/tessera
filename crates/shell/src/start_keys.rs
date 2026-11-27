@@ -69,7 +69,8 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
         }
         let old = st.sel;
         st.sel = navigate(old, n, cols, key);
-        st.sel != old
+        let hovered = st.hover.take().is_some();
+        st.sel != old || hovered
     });
     if changed {
         let _ = InvalidateRect(Some(hwnd), None, false);

@@ -152,6 +152,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            start::start_press(matches!(hit(hwnd, lparam), Some(Kind::Start)));
             // Pressing one of tessera's own pins may start a drag to reorder it.
             STATE.with(|s| s.borrow_mut().drag_cancelled = false);
             if let Some(Kind::Pin(i)) = hit(hwnd, lparam) {
@@ -172,6 +173,9 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 let _ = ReleaseCapture();
             }
             let up = hit(hwnd, lparam);
+            if start::suppress_release() && matches!(up, Some(Kind::Start)) {
+                return LRESULT(0);
+            }
             if let (Some(from), Some(Kind::Pin(to))) = (dragging, up) {
                 if from != to && reorder_pin(from, to) {
                     return LRESULT(0);

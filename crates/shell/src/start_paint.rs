@@ -30,7 +30,13 @@ unsafe fn rows(hwnd: HWND, shown: usize, px: i32) -> Vec<Row> {
         .into_iter()
         .map(|(name, path, is_app)| {
             let icon = start_icons::get(hwnd, &path, px);
-            let sub = if is_app { format!("App · {path}") } else { path };
+            let sub = if path.starts_with(start_search::APPS_FOLDER) {
+                "App".to_string()
+            } else if is_app {
+                format!("App · {path}")
+            } else {
+                path
+            };
             Row { name, sub, icon }
         })
         .collect()
