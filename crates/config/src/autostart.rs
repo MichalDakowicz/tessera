@@ -156,4 +156,60 @@ mod tests {
         let p = Path::new(r"C:\Program Files\tessera app\tessera.exe");
         assert_eq!(command_for(p), r#""C:\Program Files\tessera app\tessera.exe""#);
     }
+
+    #[test]
+    #[ignore = "changes the current user's Windows startup registry value"]
+    fn live_toggle_round_trip() {
+        struct Restore {
+            key: RunKey,
+            original: Option<(REG_VALUE_TYPE, Vec<u8>)>,
+        }
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe {
+                    match &self.original {
+                        Some((kind, bytes)) => {
+                            RegSetValueExW(self.key.0, VALUE, None, *kind, Some(bytes)).ok().expect("restore Run value")
+                        }
+                        None => {
+                            let result = RegDeleteValueW(self.key.0, VALUE);
+                            if result != ERROR_FILE_NOT_FOUND {
+                                result.ok().expect("remove test Run value");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let key = RunKey::open().expect("open Run key");
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut size = 0;
+        let result = unsafe { RegQueryValueExW(key.0, VALUE, None, Some(&mut kind), None, Some(&mut size)) };
+        let original = if result == ERROR_FILE_NOT_FOUND {
+            None
+        } else {
+            result.ok().expect("query Run value size");
+            let mut bytes = vec![0; size as usize];
+            unsafe { RegQueryValueExW(key.0, VALUE, None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut size)) }
+                .ok()
+                .expect("read original Run value");
+            bytes.truncate(size as usize);
+            Some((kind, bytes))
+        };
+        let _restore = Restore { key, original };
+        let exe = PathBuf::from(
+            std::env::var_os("TESSERA_TEST_EXE").expect("set TESSERA_TEST_EXE to the full path of tessera.exe"),
+        );
+        assert!(exe.is_absolute() && exe.is_file());
+        println!("before status: {:?}", status(Some(&exe)));
+        set_enabled(true, &exe).expect("enable startup");
+        assert_eq!(read_value().as_deref(), Some(command_for(&exe).as_str()));
+        assert_eq!(status(Some(&exe)), Startup::On);
+        println!("on: {:?}", read_value());
+        set_enabled(false, &exe).expect("disable startup");
+        assert_eq!(read_value(), None);
+        assert_eq!(status(Some(&exe)), Startup::Off);
+        println!("off: {:?}", read_value());
+    }
 }
