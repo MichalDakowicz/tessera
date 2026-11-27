@@ -11,6 +11,8 @@ pub struct Palette {
     pub bar_edge: u32,
     pub text: u32,
     pub hover: u32,
+    /// A bar button held down under the pointer: between the bar and `hover`.
+    pub pressed: u32,
     pub active: u32,
     pub face_edge: u32,
     pub indicator: u32,
@@ -78,6 +80,7 @@ pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> 
         bar_edge: pick(0x2D2D2D, 0xD5D5D5),
         text: pick(0xFFFFFF, 0x000000),
         hover: pick(0x242424, 0xE3E3E3),
+        pressed: pick(0x202020, 0xEAEAEA),
         active: pick(0x282828, 0xFFFFFF),
         face_edge: pick(0x363636, 0xD0D0D0),
         indicator: pick(0x8E8E8E, 0x707070),
@@ -102,6 +105,7 @@ pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> 
         let fg = p.text;
         p.bar_bg = bg;
         p.hover = mix(bg, fg, 5);
+        p.pressed = mix(bg, fg, 3);
         p.active = mix(bg, fg, 8);
         p.bar_edge = mix(bg, fg, 10);
         p.face_edge = mix(bg, fg, 13);
@@ -148,6 +152,7 @@ mod tests {
             (p.bar_bg, p.bar_edge, p.text, p.hover, p.active),
             (0x1C1C1C, 0x2D2D2D, 0xFFFFFF, 0x242424, 0x282828)
         );
+        assert_eq!(p.pressed, 0x202020);
         assert_eq!((p.face_edge, p.indicator, p.back_card, p.back_card_edge), (0x363636, 0x8E8E8E, 0x242424, 0x363636));
         assert_eq!(
             (p.menu_bg, p.menu_text, p.menu_text_dim, p.menu_hover, p.menu_sel),
@@ -163,6 +168,7 @@ mod tests {
             (p.bar_bg, p.bar_edge, p.text, p.hover, p.active),
             (0xF0F0F0, 0xD5D5D5, 0x000000, 0xE3E3E3, 0xFFFFFF)
         );
+        assert_eq!(p.pressed, 0xEAEAEA);
         assert_eq!((p.face_edge, p.indicator, p.back_card, p.back_card_edge), (0xD0D0D0, 0x707070, 0xE6E6E6, 0xC8C8C8));
         assert_eq!(
             (p.menu_bg, p.menu_text, p.menu_text_dim, p.menu_hover, p.menu_sel),
@@ -195,6 +201,7 @@ mod tests {
         assert_eq!(p.bar_bg, bg);
         assert_eq!(p.text, fg);
         assert_eq!(p.hover, mix(bg, fg, 5));
+        assert_eq!(p.pressed, mix(bg, fg, 3));
         assert_eq!(p.active, mix(bg, fg, 8));
         assert_eq!(p.bar_edge, mix(bg, fg, 10));
         assert_eq!(p.face_edge, mix(bg, fg, 13));

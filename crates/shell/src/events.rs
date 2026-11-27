@@ -159,8 +159,10 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
     }
 }
 
-/// Called on the bar's thread, without borrows held across window destruction.
+/// Called on the bar's thread, without borrows held across window destruction. The tip goes
+/// through `pointer::hide_tip` so the next move over the same button asks for a new hover.
 pub(crate) unsafe fn close_transients() {
+    pointer::hide_tip();
     popup::close();
     start::close_for_geometry();
 }

@@ -73,6 +73,8 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     if !d.changed && !force_pins {
         return;
     }
+    // The buttons may move or change; the tip would point at the old one.
+    tooltip::hide();
     let rebuild = force_pins || d.rebuild_pins;
     if rebuild {
         // Popup rows index the pin list that is about to be replaced.
@@ -88,7 +90,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         s.pal = pal;
         // Any applied change can move the buttons (Start alignment, edge, sizes), so the hover
         // is stale; the next mouse move sets it again.
-        s.hover = None;
+        s.pointer = pointer::Pointer::default();
         if rebuild {
             dragging = s.drag.take().is_some();
             s.drag_cancelled |= dragging;

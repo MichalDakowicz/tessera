@@ -21,6 +21,8 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
+    // The tip sits above the topmost band; it would cover the popup.
+    crate::pointer::hide_tip();
     let work = work_area(bar);
     let (w, h, edge, px, todo, border) = STATE.with(|s| {
         let mut s = s.borrow_mut();
