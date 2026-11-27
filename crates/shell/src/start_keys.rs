@@ -76,7 +76,7 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
         let old = (st.sel, st.top);
         st.sel = navigate(st.sel, n, cols, key);
         if let (false, Some(i)) = (searching, st.sel) {
-            let top = start_scroll::clamp_top(st.top, n, cols, rows);
+            let top = tile_top(st.top, tiles, &c, &m);
             st.top = start_scroll::follow(top, i / cols, rows);
         }
         let hovered = st.hover.take().is_some();

@@ -52,12 +52,13 @@ unsafe fn activate(hwnd: HWND, i: usize) {
     let searching = is_searching(edit);
     let c = client_rect(hwnd);
     let m = STATE.with(|s| metrics(&s.borrow()));
-    let top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
+    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
     let len = if searching {
         START.with(|st| st.borrow().as_ref().map_or(0, |st| st.results.len()))
     } else {
         STATE.with(|s| s.borrow().start_tiles.len())
     };
+    let top = tile_top(raw_top, len, &c, &m);
     if !view(searching, len, top, &c, &m).contains(&i) {
         return;
     }
@@ -104,8 +105,10 @@ unsafe fn hit(hwnd: HWND, p: POINT) -> Option<usize> {
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let mut items = view(searching, item_count(st, &s, searching), st.top, &c, &m);
-            items.find(|&i| contains(&item_rect(i, searching, st.top, &c, &m), p))
+            let len = item_count(st, &s, searching);
+            let top = tile_top(st.top, len, &c, &m);
+            let mut items = view(searching, len, top, &c, &m);
+            items.find(|&i| contains(&item_rect(i, searching, top, &c, &m), p))
         })
     })
 }
@@ -118,15 +121,15 @@ unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     }
     let delta = (wparam.0 >> 16) as u16 as i16 as i32;
     let c = client_rect(hwnd);
-    let (len, cols, rows) = STATE.with(|s| {
+    let (len, m) = STATE.with(|s| {
         let s = s.borrow();
-        let m = metrics(&s);
-        (s.start_tiles.len(), tile_cols(&c, &m), tile_rows(&c, &m))
+        (s.start_tiles.len(), metrics(&s))
     });
+    let (cols, rows) = (tile_cols(&c, &m), tile_rows(&c, &m));
     let moved = START.with(|st| {
         let mut st = st.borrow_mut();
         let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
-        let old = start_scroll::clamp_top(st.top, len, cols, rows);
+        let old = tile_top(st.top, len, &c, &m);
         (st.top, st.wheel) = start_scroll::wheel(st.top, st.wheel, delta, len, cols, rows);
         st.top != old
     });

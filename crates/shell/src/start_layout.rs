@@ -116,6 +116,13 @@ pub(super) fn tile_rows(c: &RECT, m: &Metrics) -> usize {
     (room.max(0) / m.tile_h.max(1)) as usize
 }
 
+/// The first tile row on screen for `len` tiles: the stored offset `top` clamped to the
+/// current geometry. Painting, hit testing, keys and launching all take the offset from here,
+/// so a stale one (fewer pins, a smaller menu) never puts tiles somewhere `view` does not.
+pub(super) fn tile_top(top: usize, len: usize, c: &RECT, m: &Metrics) -> usize {
+    start_scroll::clamp_top(top, len, tile_cols(c, m), tile_rows(c, m))
+}
+
 /// Which of `len` items the current view shows: result rows up to `max_rows`, tiles in the
 /// rows above the footer from tile row `top` on. Painting, hit testing and launching all use it.
 pub(super) fn view(searching: bool, len: usize, top: usize, c: &RECT, m: &Metrics) -> Range<usize> {
@@ -222,6 +229,23 @@ pub(super) mod tests {
         // A stale offset past the end is pulled back.
         assert_eq!(view(false, 30, 9, &c, &m), 5..30);
         assert_eq!(view(true, 30, 9, &c, &m), 0..9);
+    }
+
+    #[test]
+    fn shrinking_pins_clamps_the_offset() {
+        let m = sample();
+        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
+        // Scrolled three rows down over 50 pins (10 rows), then the pins shrink to 27 (6 rows).
+        assert_eq!(tile_top(3, 50, &c, &m), 3);
+        let top = tile_top(3, 27, &c, &m);
+        assert_eq!(top, 1);
+        let shown = view(false, 27, top, &c, &m);
+        assert_eq!(shown, 5..27);
+        // The first visible tile sits in the first grid slot, not above the heading.
+        assert_eq!(tile_rect(shown.start, top, &c, &m), tile_rect(0, 0, &c, &m));
+        // Fewer pins than one screen: back to the top.
+        assert_eq!(tile_top(3, 12, &c, &m), 0);
+        assert_eq!(view(false, 12, tile_top(3, 12, &c, &m), &c, &m), 0..12);
     }
 
     #[test]

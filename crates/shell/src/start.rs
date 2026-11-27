@@ -149,16 +149,24 @@ fn menu_edit(hwnd: HWND) -> Option<HWND> {
     START.with(|st| st.borrow().as_ref().filter(|st| st.win == hwnd && !st.closing).map(|st| st.edit))
 }
 
-pub(crate) fn clamp_tiles(len: usize) {
-    let edit = START.with(|st| st.borrow().as_ref().map(|st| st.edit));
-    if edit.is_some_and(|edit| !is_searching(edit)) {
-        START.with(|st| {
-            if let Some(st) = st.borrow_mut().as_mut() {
+/// The pins changed to `len` tiles: pull the scroll offset back into range for the menu's
+/// current geometry (searching or not, so the grid is right when the query is cleared) and,
+/// while the tiles are shown, the selection onto a tile that still exists.
+pub(crate) unsafe fn clamp_tiles(len: usize) {
+    let Some((win, edit)) = START.with(|st| st.borrow().as_ref().map(|st| (st.win, st.edit))) else { return };
+    // SAFETY: the menu's windows belong to this thread; no borrow is held across the reads.
+    let searching = is_searching(edit);
+    let c = client_rect(win);
+    let m = STATE.with(|s| metrics(&s.borrow()));
+    START.with(|st| {
+        if let Some(st) = st.borrow_mut().as_mut() {
+            st.top = tile_top(st.top, len, &c, &m);
+            if !searching {
                 st.sel = st.sel.and_then(|i| len.checked_sub(1).map(|last| i.min(last)));
                 st.hover = None;
             }
-        });
-    }
+        }
+    });
 }
 
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).

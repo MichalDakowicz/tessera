@@ -53,11 +53,12 @@ pub(super) unsafe fn paint(hwnd: HWND) {
 
     // Per-frame data, taken once: the mode, the field rectangle and the result rows.
     let searching = is_searching(edit);
-    let top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
-    let (rows_shown, tiles_shown, px) = STATE.with(|s| {
+    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
+    let (top, rows_shown, tiles_shown, px) = STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        (max_rows(&c, &m), view(false, s.start_tiles.len(), top, &c, &m), sc(&s, 28))
+        let top = tile_top(raw_top, s.start_tiles.len(), &c, &m);
+        (top, max_rows(&c, &m), view(false, s.start_tiles.len(), top, &c, &m), sc(&s, 28))
     });
     let list = if searching { rows(hwnd, rows_shown, px) } else { vec![] };
     if menu_edit(hwnd) != Some(edit) {
