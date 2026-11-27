@@ -42,13 +42,13 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     }
 
     // Per-frame data, taken once: the mode, the field rectangle and the result rows.
+    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
     let prep = STATE.with(|s| {
         let s = s.borrow();
         START.with(|st| {
             let mut st = st.borrow_mut();
             let st = st.as_mut()?;
             let m = metrics(&s);
-            let searching = is_searching(st.edit);
             let list = if searching { rows(st, &c, &m) } else { vec![] };
             Some((searching, list))
         })

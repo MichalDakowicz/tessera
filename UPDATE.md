@@ -32,4 +32,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Picks readable white or black text automatically when you set your own bar colour
 - Outlines the Start search box and keeps typing in it visible on a translucent menu
 - Draws text on translucent bars and menus with natural, evenly spaced letters
+- Keeps vivid custom text colours true at letter edges, with no faint light fringe
+- Brings back the Start search hint when you clear the box, and hides it while typing with an IME
+- Clicking anywhere in the Start search box puts the cursor in it
 - Keeps the selected grid and file warnings when settings reloads outside changes

@@ -2,6 +2,7 @@
 //! functions over `Entry`, no window state.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use tessera_core::SearchSort;
@@ -61,14 +62,20 @@ pub(super) fn scan_apps() -> Vec<Entry> {
     out
 }
 
-pub(super) fn scan_files(roots: Vec<String>) -> Vec<Entry> {
+pub(super) fn scan_files(roots: Vec<String>, cancel: &AtomicBool) -> Option<Vec<Entry>> {
     let mut out = vec![];
     let mut stack: Vec<(PathBuf, u32)> = roots.into_iter().map(|r| (PathBuf::from(r), 0)).collect();
     while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             if out.len() >= MAX_FILES {
-                return out;
+                return Some(out);
             }
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
@@ -82,7 +89,11 @@ pub(super) fn scan_files(roots: Vec<String>) -> Vec<Entry> {
             out.extend(entry(&p, false));
         }
     }
-    out
+    if cancel.load(Ordering::Relaxed) {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 // ---------------------------------------------------------------- search
@@ -142,6 +153,12 @@ mod tests {
 
     fn app(name: &str) -> Entry {
         Entry { lname: name.to_lowercase(), name: name.into(), path: String::new(), is_app: true, mtime: 0, size: 0 }
+    }
+
+    #[test]
+    fn cancelled_scan_returns_no_results() {
+        assert!(scan_files(vec![], &AtomicBool::new(true)).is_none());
+        assert!(scan_files(vec![], &AtomicBool::new(false)).is_some());
     }
 
     #[test]
