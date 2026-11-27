@@ -43,6 +43,10 @@ pub(crate) fn file_name_lower(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+/// # Safety
+///
+/// `wp` is NUL-terminated for `SHGetFileInfoW`; the returned `HICON` (when valid) is owned by the
+/// caller and must be freed with `DestroyIcon`.
 pub(crate) unsafe fn file_icon(p: &Path) -> HICON {
     let wp = wide(&p.to_string_lossy());
     let mut info = SHFILEINFOW::default();
@@ -58,6 +62,10 @@ pub(crate) unsafe fn file_icon(p: &Path) -> HICON {
 
 /// The icon for a pin at `p`, or the shell's generic application (or folder) icon when the
 /// target is missing, so the pin never draws as a bare label.
+///
+/// # Safety
+///
+/// The returned `HICON` (when valid) is owned by the caller and must be freed with `DestroyIcon`.
 pub(crate) unsafe fn pin_icon(p: &Path, is_app: bool) -> HICON {
     let icon = file_icon(p);
     if !icon.is_invalid() {
@@ -68,6 +76,11 @@ pub(crate) unsafe fn pin_icon(p: &Path, is_app: bool) -> HICON {
 
 /// The shell's stock icon `id` (a generic application, folder or file), owned by the caller;
 /// null on failure.
+///
+/// # Safety
+///
+/// `id` must be a valid `SHSTOCKICONID`; the returned `HICON` (when valid) is owned by the caller
+/// and must be freed with `DestroyIcon`.
 pub(crate) unsafe fn stock_icon(id: SHSTOCKICONID) -> HICON {
     let mut info = SHSTOCKICONINFO { cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
     // SAFETY: `info` is sized for the call; the returned HICON is owned like file_icon's.
