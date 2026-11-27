@@ -47,8 +47,6 @@ mod menu;
 mod overflow;
 mod paint;
 mod pins;
-// Units 3 and 4 wire the popovers to these helpers, and unit 7 wires the animation.
-#[allow(dead_code)]
 mod popover;
 mod popup;
 mod popup_open;

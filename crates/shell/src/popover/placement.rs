@@ -5,13 +5,20 @@ use windows::Win32::Foundation::RECT;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
+    #[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 4"))]
     Start(Anchor),
+    #[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 3"))]
     Flyout,
 }
 
 /// The 12 DIP gap is passed in pixels. The work-area edge on the bar side is
 /// the inner edge of the app bar. The button only anchors flyouts along the bar.
+/// An empty work area yields a zero-size rectangle at its origin.
+#[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 3"))]
 pub(crate) fn place(kind: Kind, edge: Edge, work: RECT, button: RECT, w: i32, h: i32, gap: i32) -> RECT {
+    if work.left >= work.right || work.top >= work.bottom {
+        return RECT { right: work.left, bottom: work.top, ..work };
+    }
     let (left, right) = inset(work.left, work.right, gap);
     let (top, bottom) = inset(work.top, work.bottom, gap);
     let w = w.clamp(0, right - left);
@@ -100,6 +107,13 @@ mod tests {
     fn keeps_a_nonempty_window_inside_a_tiny_work_area() {
         let work = rect(4, 6, 5, 8);
         assert_eq!(place(Kind::Flyout, Edge::Right, work, BUTTON, 200, 100, 12), work);
+    }
+
+    #[test]
+    fn places_no_window_in_an_empty_or_inverted_work_area() {
+        for work in [rect(4, 6, 4, 8), rect(4, 6, 3, 8), rect(4, 6, 5, 6), rect(4, 6, 5, 4)] {
+            assert_eq!(place(Kind::Flyout, Edge::Right, work, BUTTON, 200, 100, 12), rect(4, 6, 4, 6));
+        }
     }
 
     #[test]

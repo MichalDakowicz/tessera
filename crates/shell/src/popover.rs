@@ -10,20 +10,13 @@ use windows::Win32::Graphics::Dwm::{
 
 use crate::{theme, State};
 
-mod animation;
-mod fonts;
-mod placement;
-
-// Units 3 and 4 use the fonts and placement, and unit 7 uses the animation.
-#[allow(unused_imports)]
-pub(crate) use self::{
-    animation::{anim, ANIM_DURATION},
-    fonts::Fonts,
-    placement::{place, Kind},
-};
+pub(crate) mod animation;
+pub(crate) mod fonts;
+pub(crate) mod placement;
 
 /// Pixel metrics and opaque 0xRRGGBB colours, resolved at open for allocation-free paint.
 #[derive(Clone, Copy)]
+#[expect(dead_code, reason = "wired in unit 3")]
 pub(crate) struct Style {
     pub m: Px,
     pub c: PopoverPalette,
@@ -32,6 +25,7 @@ pub(crate) struct Style {
 
 /// All style metrics rounded to whole pixels at the popover's DPI.
 #[derive(Clone, Copy)]
+#[expect(dead_code, reason = "wired in unit 3")]
 pub(crate) struct Px {
     pub radius: i32,
     pub item_radius: i32,
@@ -131,17 +125,19 @@ impl Px {
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 3"))]
 pub(crate) fn resolve(s: &State) -> Style {
     let theme = &s.cfg.theme;
     let d = def(theme.popover_style);
     Style { m: Px::new(&d.metrics, s.dpi), c: popover_palette(theme, s.pal.dark, s.pal.accent), f: d.flags }
 }
 
-/// Request DWM rounding and the palette's border. A false result lets the caller keep its
-/// fallback border. For the system shadow, register the class with CS_DROPSHADOW when
+/// Request DWM rounding and, if accepted, the palette's border. The result reports whether
+/// DWM accepted rounding. For the system shadow, register the class with CS_DROPSHADOW when
 /// `st.f.dwm_shadow` is set. Windows then follows the user's shadow preference.
 ///
 /// `hwnd` must be a live popover window. The attribute pointers remain valid for each call.
+#[expect(dead_code, reason = "wired in unit 3")]
 pub(crate) unsafe fn frame(hwnd: HWND, st: &Style) -> bool {
     if !st.f.dwm_round {
         return false;
@@ -158,8 +154,13 @@ pub(crate) unsafe fn frame(hwnd: HWND, st: &Style) -> bool {
         return false;
     }
     let border = theme::rgb(st.c.border);
-    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, std::ptr::from_ref(&border).cast(), size_of_val(&border) as u32)
-        .is_ok()
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_BORDER_COLOR,
+        std::ptr::from_ref(&border).cast(),
+        size_of_val(&border) as u32,
+    );
+    true
 }
 
 #[cfg(test)]

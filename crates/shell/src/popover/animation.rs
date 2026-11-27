@@ -5,10 +5,12 @@ use std::time::Duration;
 use tessera_core::Edge;
 use windows::Win32::Foundation::POINT;
 
+#[expect(dead_code, reason = "wired in unit 7")]
 pub(crate) const ANIM_DURATION: Duration = Duration::from_millis(167);
 
 /// Offset from the placed position and opacity at `progress` (0 hidden, 1 shown).
 /// Sample from 0 to 1 to open, or 1 to 0 to close. `travel` is in pixels.
+#[cfg_attr(not(test), expect(dead_code, reason = "wired in unit 7"))]
 pub(crate) fn anim(edge: Edge, travel: i32, progress: f64) -> (POINT, u8) {
     let progress = progress.clamp(0.0, 1.0);
     // Fluent's cubic-bezier(0, 0, 0, 1) has x = t³ and y = 3t² - 2t³.
