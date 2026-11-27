@@ -193,6 +193,23 @@ pub struct Watch {
     key: HKEY,
 }
 
+struct DirGuard(HANDLE);
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = FindCloseChangeNotification(self.0);
+        }
+    }
+}
+struct EventGuard(HANDLE);
+impl Drop for EventGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 impl Watch {
     /// # Safety
     ///
@@ -206,10 +223,13 @@ impl Watch {
             FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
         )
         .ok()?;
-        let reg_event = CreateEventW(None, false, false, None).ok()?;
+        let dir = DirGuard(dir);
+        let reg_event = EventGuard(CreateEventW(None, false, false, None).ok()?);
         let mut key = HKEY::default();
         RegOpenKeyExW(HKEY_CURRENT_USER, TASKBAND, None, KEY_NOTIFY, &mut key).ok().ok()?;
-        let w = Watch { dir, reg_event, key };
+        let w = Watch { dir: dir.0, reg_event: reg_event.0, key };
+        std::mem::forget(dir);
+        std::mem::forget(reg_event);
         if !w.rearm_reg() {
             return None;
         }

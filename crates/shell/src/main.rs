@@ -292,15 +292,39 @@ fn main() -> Result<()> {
         'outer: loop {
             let r = MsgWaitForMultipleObjects(Some(&handles), false, INFINITE, QS_ALLINPUT);
             if wait_failed(r.0, handles.len()) {
+                let block = block_after_wait_failure(handles.len());
                 handles.clear();
                 if let Some(h) = watch.take() {
                     let _ = FindCloseChangeNotification(h);
                 }
                 win_pins = None;
+                if block {
+                    let result = GetMessageW(&mut msg, None, 0, 0).0;
+                    if result <= 0 {
+                        break 'outer;
+                    }
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
                 continue;
             }
+            // Retry once per successful wake; no timer or retry loop is needed.
+            // A failed retry waits for another event before trying again.
+            let old_count = handles.len();
             let idx = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
-            if idx < handles.len() {
+            if watch.is_none() {
+                watch = FindFirstChangeNotificationW(
+                    PCWSTR(dir_w.as_ptr()),
+                    false,
+                    FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
+                )
+                .ok();
+                if let Some(h) = watch {
+                    handles.push(h);
+                    reload(hwnd); // Pick up changes made while the watch was unavailable.
+                }
+            }
+            if idx < old_count {
                 let h = handles[idx];
                 if Some(h) == watch {
                     if FindNextChangeNotification(h).is_err() {
@@ -344,6 +368,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn block_after_wait_failure(count: usize) -> bool {
+    count == 0
+}
+
 // WAIT_FAILED or an abandoned handle cannot be safely retried.
 fn wait_failed(result: u32, count: usize) -> bool {
     result == u32::MAX || (result >= 0x80 && (result - 0x80) < count as u32)
@@ -353,6 +381,8 @@ fn wait_failed(result: u32, count: usize) -> bool {
 mod wait_tests {
     #[test]
     fn retires_failed_or_abandoned_waits() {
+        assert!(super::block_after_wait_failure(0));
+        assert!(!super::block_after_wait_failure(2));
         assert!(super::wait_failed(u32::MAX, 2));
         assert!(super::wait_failed(0x81, 2));
         assert!(!super::wait_failed(2, 2));
