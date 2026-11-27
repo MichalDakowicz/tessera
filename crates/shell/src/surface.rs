@@ -64,6 +64,14 @@ pub(crate) fn release(slot: Slot) {
     }
 }
 
+/// Discard a frame buffer as soon as the window's dimensions change, even if paint is delayed.
+pub(crate) fn release_if_resized(slot: Slot, w: i32, h: i32) {
+    let resized = SURFS.with(|s| s.borrow()[slot as usize].as_ref().is_some_and(|x| x.w != w || x.h != h));
+    if resized {
+        release(slot);
+    }
+}
+
 /// # Safety
 ///
 /// Creates an owned top-down 32-bit DIB section of `w` by `h` pixels; caller frees the `HBITMAP`.
@@ -170,7 +178,7 @@ impl Frame {
 ///
 /// # Safety
 ///
-/// `hdc` must be a live window DC on the UI thread; finish the `Frame` with `end` or `cancel` before `release(slot)` or another `begin` for the same slot (which can release its DIBs).
+/// `hdc` must be a live destination DC on the UI thread; finish the `Frame` with `end` or `cancel` before `release(slot)` or another `begin` for the same slot (which can release its DIBs).
 pub(crate) unsafe fn begin(slot: Slot, hdc: HDC, w: i32, h: i32, spec: Option<Spec>) -> Frame {
     let mem = CreateCompatibleDC(Some(hdc));
     let sized = w > 0 && h > 0;

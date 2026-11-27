@@ -58,6 +58,11 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             paint(hwnd);
             LRESULT(0)
         }
+        WM_SIZE => {
+            let client = client_rect(hwnd);
+            surface::release_if_resized(surface::Slot::Bar, client.right, client.bottom);
+            LRESULT(0)
+        }
         WM_ERASEBKGND => LRESULT(1),
         // On the material path stay "active" to DWM so Mica and Acrylic do not fall back to their
         // inactive solid colour; the default keeps the normal activation.

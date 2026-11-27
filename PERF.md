@@ -19,3 +19,31 @@ Goal: lowest possible CPU and RAM. Resident shell component, so idle cost is the
 ## Measuring
 - `Get-Process tessera | Select CPU, PrivateMemorySize64, WorkingSet64`
 - Task Manager "Memory" column is private working set; check with menu hidden and shown.
+
+### Config reload memory
+
+On current Windows 11, run the offscreen release profile without launching the bar:
+
+```powershell
+cargo test -p tessera --release --bin tessera reload_memory -- --ignored --nocapture --test-threads=1
+```
+
+The profile draws a 1920 px bar with four window entries and cycles between zero pins at
+24 px and 20 System32 app pins at 64 px with titles. It reports private working set, private
+commit, Win32 heap totals, and handles. It uses the real shell icon extraction and GDI+
+paths without opening the bar or touching the saved config.
+
+Reload replaces the pin and tile vectors and drops stale scaled images. Button widths
+are per-frame allocations and each tracked window stores one measured title width.
+`shellimg` has no app-owned cache. GDI+ stays initialized for the process lifetime.
+
+One opaque run measured private working set at 2,324 → 4,076 → 3,688 KiB. After five
+cycles it was 3,716 KiB. Handles returned to 56 GDI and 6 USER, and the default heap's
+allocated bytes settled at 598 KiB across reloads. The first heavy load warms Windows
+graphics and Shell paths, and heap commit can stay above the live allocations. The probe
+does not attribute every resident page or reproduce the full on-screen delta.
+
+The alpha bar releases its DIBs at resize. Before the smaller repaint, private working
+set measured 4,976 KiB before the fix and 3,724 KiB after it. In trials,
+`HeapCompact` reduced private working set by at most 4 KiB, so reload leaves the default
+heap alone. See [Microsoft's HeapCompact documentation](https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapcompact).

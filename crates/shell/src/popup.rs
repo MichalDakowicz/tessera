@@ -75,8 +75,8 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
         s.popup_prev = HWND::default();
         s.popup_focus = focus::Saved::NONE;
         s.popup_view = Default::default();
-        s.popup_wins.clear();
-        s.popup_pins.clear();
+        s.popup_wins = Vec::new();
+        s.popup_pins = Vec::new();
         s.popup_overflow = false;
         s.popup_down = false;
         Some((std::mem::take(&mut s.popup_imgs), s.popup_look.take()))

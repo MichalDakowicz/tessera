@@ -51,7 +51,12 @@ fn face_radius(radius: i32, r: &RECT) -> i32 {
 pub(crate) unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
-    let client = client_rect(hwnd);
+    paint_frame(hdc, client_rect(hwnd));
+    let _ = EndPaint(hwnd, &ps);
+}
+
+/// Paint the bar into a live destination DC on the UI thread.
+pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
     let (cw, ch) = (client.right, client.bottom);
 
     let spec = STATE.with(|s| material::spec(&s.borrow(), true));
@@ -234,5 +239,4 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     }
 
     surface::end(frame, hdc);
-    let _ = EndPaint(hwnd, &ps);
 }

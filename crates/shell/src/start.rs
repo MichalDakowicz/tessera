@@ -168,7 +168,7 @@ fn menu_edit(hwnd: HWND) -> Option<HWND> {
 /// The pins changed to `len` tiles: pull the scroll offset back into range for the menu's
 /// current geometry (searching or not, so the grid is right when the query is cleared) and,
 /// while the tiles are shown, the selection onto a tile that still exists.
-pub(crate) unsafe fn clamp_tiles(len: usize) {
+pub(crate) unsafe fn clamp_tiles(len: usize, targets_changed: bool) {
     let Some((win, edit)) = START.with(|st| st.borrow().as_ref().map(|st| (st.win, st.edit))) else { return };
     // SAFETY: the menu's windows belong to this thread; no borrow is held across the reads.
     let searching = is_searching(edit);
@@ -176,6 +176,9 @@ pub(crate) unsafe fn clamp_tiles(len: usize) {
     let m = STATE.with(|s| metrics(&s.borrow()));
     START.with(|st| {
         if let Some(st) = st.borrow_mut().as_mut() {
+            if targets_changed {
+                st.icons[start_icons::Size::Tile as usize] = HashMap::new();
+            }
             st.top = tile_top(st.top, len, &c, &m);
             if !searching {
                 st.sel = st.sel.and_then(|i| len.checked_sub(1).map(|last| i.min(last)));
