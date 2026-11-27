@@ -88,7 +88,8 @@ struct Start {
 thread_local! {
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
     static SUPPRESS_PRESS: Cell<bool> = const { Cell::new(false) };
-    static FOCUS_LOSS_CLOSE: Cell<Option<u32>> = const { Cell::new(None) };
+    /// `GetTickCount64` when the menu last closed because it lost activation.
+    static FOCUS_LOSS_CLOSE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 pub fn register(hinst: HINSTANCE) -> Result<()> {
@@ -109,12 +110,19 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
-fn just_lost_focus(closed_at: Option<u32>, now: u32) -> bool {
-    closed_at.is_some_and(|tick| now.wrapping_sub(tick) < 250)
+/// A Start press within this long of a focus-loss close is the press that caused it.
+const FOCUS_LOSS_WINDOW_MS: u64 = 250;
+
+/// Whether a press at `now` follows a focus-loss close at `closed_at`. Both are read from
+/// the same live clock (`GetTickCount64`), never `GetMessageTime`: the close runs inside a
+/// sent WM_ACTIVATE, where the message time is that of whatever was last posted, which can
+/// be seconds old. A close stamped after the press (clock granularity) still counts.
+fn just_lost_focus(closed_at: Option<u64>, now: u64) -> bool {
+    closed_at.is_some_and(|tick| now.saturating_sub(tick) < FOCUS_LOSS_WINDOW_MS)
 }
 
 pub(crate) unsafe fn start_press(is_start: bool) {
-    SUPPRESS_PRESS.set(is_start && just_lost_focus(FOCUS_LOSS_CLOSE.take(), GetMessageTime() as u32));
+    SUPPRESS_PRESS.set(is_start && just_lost_focus(FOCUS_LOSS_CLOSE.take(), GetTickCount64()));
 }
 
 pub(crate) fn suppress_release() -> bool {
@@ -144,7 +152,7 @@ unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
     // so the WM_ACTIVATE that SetForegroundWindow sends here closes nothing twice.
     if let Some(prev) = prev {
         if matches!(why, focus::Close::Activated(_)) {
-            FOCUS_LOSS_CLOSE.set(Some(GetMessageTime() as u32));
+            FOCUS_LOSS_CLOSE.set(Some(GetTickCount64()));
         }
         // While the menu is still foreground, so Windows lets the hand-back through.
         focus::hand_back(prev, why);
@@ -240,5 +248,26 @@ mod tests {
         assert!(just_lost_focus(Some(0), 0));
         assert!(just_lost_focus(Some(500), 749));
         assert!(!just_lost_focus(Some(500), 750));
+    }
+
+    /// The close runs in a sent WM_ACTIVATE while the press is still being delivered, so it
+    /// happens a few ms before the bar sees WM_LBUTTONDOWN. Stamped from the live clock it
+    /// suppresses the release; the message time there was the last posted message's, often
+    /// seconds old, which is why the menu used to reopen.
+    #[test]
+    fn sent_activation_close_is_stamped_from_the_live_clock() {
+        let press = 90_000u64;
+        let close_live = press - 3;
+        assert!(just_lost_focus(Some(close_live), press));
+        let close_stale_message_time = press - 4_000;
+        assert!(!just_lost_focus(Some(close_stale_message_time), press));
+    }
+
+    #[test]
+    fn close_stamped_after_press_still_suppresses() {
+        // Tick granularity can put the close a tick after the press stamp.
+        assert!(just_lost_focus(Some(1_016), 1_000));
+        // An old close never suppresses a later, unrelated press.
+        assert!(!just_lost_focus(Some(1_000), 10_000));
     }
 }
