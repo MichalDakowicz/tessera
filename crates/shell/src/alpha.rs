@@ -139,6 +139,16 @@ fn lerp(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// Turn the two GDI passes into premultiplied per-pixel alpha, written into `black`.
+/// The 0xRRGGBB to paint in `pass` (0 over black, 1 over white) so that `argb` (0xAARRGGBB,
+/// straight) comes out of the pair at its own alpha: its premultiplied colour over black, plus
+/// the white that shows through over white.
+pub(crate) fn ink(argb: u32, pass: usize) -> u32 {
+    let a = argb >> 24;
+    let lift = if pass == 0 { 0 } else { 255 - a };
+    let ch = |s: u32| ((((argb >> s) & 0xFF) * a + 127) / 255 + lift) << s;
+    ch(16) | ch(8) | ch(0)
+}
+
 pub(crate) fn finish_pair(black: &mut [u32], white: &[u32], w: i32, h: i32, spec: &Spec) {
     // The hint stays local: it starts empty on every row and expires `RUN` pixels after the
     // trusted pixel that set it, so it cannot reach another line or another widget's text.
@@ -187,6 +197,15 @@ mod tests {
         let mut b = [black];
         finish_pair(&mut b, &[white], 1, 1, s);
         b[0]
+    }
+
+    #[test]
+    fn ink_comes_out_at_its_own_alpha() {
+        let s = spec(0, None);
+        assert_eq!(one(ink(0x33FF_FFFF, 0), ink(0x33FF_FFFF, 1), &s), 0x3333_3333);
+        assert_eq!(one(ink(0x3300_0000, 0), ink(0x3300_0000, 1), &s), 0x3300_0000);
+        assert_eq!(one(ink(0xFF12_3456, 0), ink(0xFF12_3456, 1), &s), 0xFF12_3456);
+        assert_eq!((ink(0x33FF_FFFF, 0), ink(0x33FF_FFFF, 1)), (0x333333, 0xFFFFFF));
     }
 
     #[test]

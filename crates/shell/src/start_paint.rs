@@ -67,11 +67,16 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let st = st.borrow();
                 let Some(st) = st.as_ref() else { return };
                 let k = &st.look.st.c;
-                // Under glass the bands stay clear like the body; their dividers stay drawn.
+                // Under glass the bands stay clear like the body; their dividers stay drawn,
+                // in text at low alpha so they read over whatever shows through.
                 let body = frame.bg(pass, rgb(k.surface));
-                let band = if frame.alpha() { body } else { rgb(k.band) };
+                let (band, divider) = if frame.alpha() {
+                    (body, frame.ink(pass, k.divider_glass))
+                } else {
+                    (rgb(k.band), rgb(k.divider))
+                };
                 fill(mem, &c, body);
-                bands(mem, &c, &m, band, rgb(k.divider));
+                bands(mem, &c, &m, band, divider);
                 // The footer holds the keyboard selection instead, while it has it.
                 let sel = st.sel.filter(|_| st.foot_sel.is_none());
                 let shown = if searching { 0..st.results.len().min(rows_shown) } else { tiles_shown.clone() };

@@ -78,7 +78,7 @@ pub(super) unsafe fn fills(
         let ring = (selected && st.keyed).then(|| (rgb(k.focus_outer), rgb(k.surface)));
         item(g, mem, &r, colour.map(rgb), ring, m);
         if searching && selected {
-            rfill(g, mem, &pill_rect(&r, m), rgb(k.accent), None, m.pill_w / 2);
+            rfill(g, mem, &pill_rect(&r, m), rgb(k.accent_mark), None, m.pill_w / 2);
         }
     }
 }
