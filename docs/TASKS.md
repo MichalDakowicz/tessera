@@ -7,16 +7,16 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [x] split `shell/src/main.rs` by area with no behaviour change — token diff shows only mod/use lines, bar screenshot unchanged, 7.3 MB / GDI 67 (f3f7946, PR #9)
 
 ## 1. Theme and palette (`feat/visual-settings`)
-- [ ] core: new appearance and taskbar settings with defaults, palette resolver, tests
-- [ ] shell: one palette for bar, popups and Start; System mode and Windows accent, live
-- [ ] shell: icon size, corner radius, spacing, show/hide Start and clock, clock format
-- [ ] shell: backdrop Acrylic / Mica and opacity on bar, popups and Start
-- [ ] shell: floating bar style
-- [x] shell: window title labels and overflow — tests labels_width_cap, shrink_to_icon_only_before_overflow, overflow_slot_exactly_when_icons_do_not_fit, nothing_intersects_the_clock, vertical_titles_go_below_and_keep_the_bar_thin, centred_anchor_with_overflow; clippy 0, release 469504 B (61689d8, 386531f)
-- [ ] config app: plain labels, sections, reset, every new setting, autostart toggle
+- [x] core: new appearance and taskbar settings with defaults, palette resolver, tests — PR #10 (7fab8b8, fd06b4d)
+- [x] shell: one palette for bar, popups and Start; System mode and Windows accent, live — PR #10, PR #12 (1b69df4, ac4991a)
+- [x] shell: icon size, corner radius, spacing, show/hide Start and clock, clock format — PR #10 (1b69df4, 136b99f)
+- [x] shell: backdrop Acrylic / Mica and opacity on bar, popups and Start — PR #12 (1263ce9, 832f374, 8ff7328, cea8497; blur unverified on this PC with Windows blur off)
+- [x] shell: floating bar style — PR #12 (1263ce9)
+- [x] shell: window title labels and overflow — tests labels_width_cap, shrink_to_icon_only_before_overflow, overflow_slot_exactly_when_icons_do_not_fit, nothing_intersects_the_clock, vertical_titles_go_below_and_keep_the_bar_thin, centred_anchor_with_overflow; clippy 0, release 469504 B (61689d8, 386531f, 13cc594, ced7a62, PR #13)
+- [x] config app: plain labels, sections, reset, every new setting, autostart toggle — PR #10, PR #11, PR #12 (f8592ac, ee6089d, 38ff88b, 33ede53)
 
 ## 2. Robustness (`fix/bar-robustness`)
-- [ ] Explorer restart, DPI change, display change, fullscreen apps
+- [x] Explorer restart, DPI change, display change, fullscreen apps — PR #14 (4cf1bc3, f7d30d7, d7f8ba0, da6e008; Explorer restart and fullscreen verified live, DPI and display change unverified live)
 - [ ] tooltips with window titles, hover and pressed states
 
 ## Later (found during the run, outside the goal)
@@ -37,8 +37,11 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] Store app icons fetched on UI thread during paint (measure)
 - [ ] unsafe blocks across the shell lack stated invariants (chore after merges)
 - [ ] main.rs 350 lines and start_window/start/start_layout/start_search slightly over 200
+- [ ] Start open costs ~0.4 s CPU (app index rebuilt per open)
+- [ ] search rows allocate per paint
+- [ ] heap not returned after heavy configs
 
 ## 3. Start menu (`feat/start-menu`)
-- [ ] anchoring on all edges, focus loss, keyboard
-- [x] power row and tessera settings entry — footer_sits_at_the_bottom_and_shrinks_the_rows, footer_rects_scale_with_dpi, settings_never_overlaps_power_on_a_narrow_menu, footer_hit_matches_button_rects, menu_commands_round_trip_and_zero_is_cancel, confirms_sign_out_restart_and_shut_down_only, dispatches_each_action_to_its_call, tab_cycles_content_settings_power, down_past_last_row_enters_footer_and_up_leaves, last_row_of_grid_and_list (de4cd67 + keyboard follow-up)
-- [ ] search finds Store apps without a Start Menu shortcut (typing "cal" does not find Calculator)
+- [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
+- [x] power row and tessera settings entry — footer_sits_at_the_bottom_and_shrinks_the_rows, footer_rects_scale_with_dpi, settings_never_overlaps_power_on_a_narrow_menu, footer_hit_matches_button_rects, menu_commands_round_trip_and_zero_is_cancel, confirms_sign_out_restart_and_shut_down_only, dispatches_each_action_to_its_call, tab_cycles_content_settings_power, down_past_last_row_enters_footer_and_up_leaves, last_row_of_grid_and_list (de4cd67 + keyboard follow-up, PR #15)
+- [x] search finds Store apps without a Start Menu shortcut (typing "cal" does not find Calculator) — PR #15 (523731d, 682fcbc, 154bc92)

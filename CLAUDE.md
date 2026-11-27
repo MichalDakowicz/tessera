@@ -63,28 +63,38 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
 
 ## 1. Current scope (0.1.0, unreleased)
 
-What works now, per UPDATE.md and the merged PRs (#1 to #7):
+What works now, per `UPDATE.md` and the merged PRs (#1 to #15):
 
-- App bar on any screen edge that reserves its space; Start button with the bundled logo,
-  left or centred; clock on a 60 s aligned timer.
-- Running windows as icon buttons, grouped per app, grouped under their pinned app; grouped
-  buttons draw as a card stack. Shell hook events drive all of it.
-- Pins: the `Pinned` grid in config, plus the Windows taskbar pins shown first and read only
-  (`sync_windows_pins`). Context menu: close, pin, unpin, move left/right, settings, exit.
-- Group slots open a popup of their items.
-- Start menu: pinned tiles from `StartMenu` grids, search over installed apps and the
-  folders in `search.index_paths`, sorted by relevance, name, date or size. Built on open,
-  dropped on close. Shift+click on Start sends the Win key instead, for the system Start.
-- Config app pages: Appearance, Taskbar, Grids, Search.
+- App bar on any screen edge (docked or floating with rounded corners and margin) that
+  reserves its space; hideable Start button (left or centred); hideable clock on a 60 s
+  aligned timer (12/24 h, optional date, Windows region format). Recovers from Explorer
+  restarts, DPI/display changes, and steps aside for fullscreen apps.
+- Running windows as icon-only or icon + title buttons (vertical on side bars), grouped
+  per app and under pinned apps with an active highlight; overflowing buttons shrink then
+  move into an overflow menu. Shell hook events drive all of it.
+- Pins: `Pinned` grid in config plus read-only Windows taskbar pins (`sync_windows_pins`).
+  Context menu: close, pin, unpin, move left/right, settings, exit. Group slots open a popup.
+- Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
+  custom accent/bar/text colours, icon size, corner radius, spacing, opacity, and
+  `theme.backdrop` Solid / Acrylic / Mica on bar, popups, and Start (Acrylic/Mica blur
+  is unverified on a PC with Windows blur off).
+- Start menu: opens anchored to Start on every edge, toggles on Start click, closes on Esc
+  and focus loss (handing focus back to the previous app), keyboard navigation (arrows, Tab,
+  Enter); scrollable pinned tiles from `StartMenu` grids; search over installed apps, Store
+  apps, and `search.index_paths`, sorted by relevance, name, date or size. Built on open,
+  dropped on close. Shift+click sends Win key. Windows 11-style footer with tessera
+  settings entry and power menu (lock, sign out, sleep, restart, shut down, with confirmation
+  for sign out, restart and shut down; power actions verified by code review).
+- Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar, Grids,
+  Search; live reload, external-edit merge, and `config.json.bad` backup on parse error.
 
 In the schema but not honoured by the shell yet. Do not claim these work:
 
-- `theme.backdrop` acrylic and mica (only solid is drawn).
-- `ThemeMode::System` (treated as dark; the system setting is not read).
 - Grid placements `next_to_start` and `next_to_tray` (only `in_taskbar` and `start_menu`).
 
-Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
-bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk search index.
+Not built at all: notification area / tray icons, window thumbnails on hover, tooltips on
+bar buttons, multi-monitor bars, virtual desktop filtering, a Win key that opens tessera's
+Start, on-disk search index.
 
 ## 2. Efficiency rules
 
@@ -180,9 +190,8 @@ not there either, say so and stop before claiming a build passed.
 
 ## 10. Code shape
 
-- Roughly 200 lines per file as a soft cap. `shell/src/main.rs` has been split by area (see
-  section 0); `start.rs` is about 600 and should be split the next time it is touched, in its
-  own `chore/` commit before the feature change.
+- Roughly 200 lines per file as a soft cap. `shell/src/main.rs` and `start.rs` have been
+  split by area (see section 0); keep new code in focused modules under ~200 lines.
 - Keep `unsafe` Win32 calls in small functions with the invariant stated. Never hold a
   `STATE` borrow across a call that can pump messages (`ShellExecute`, `SetForegroundWindow`,
   `SendMessage`, `DestroyWindow`, `TrackPopupMenu`).
