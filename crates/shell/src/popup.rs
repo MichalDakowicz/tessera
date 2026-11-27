@@ -52,6 +52,11 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
 /// Open the overflow popup: rows for the hidden `pins`, then the hidden windows.
 pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
     open(bar, 0, pins, wins, button);
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        // Only if the popup opened: its window rows then stand for whole window groups.
+        s.popup_overflow = !s.popup_hwnd.0.is_null();
+    });
 }
 
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
@@ -154,6 +159,7 @@ fn clear_popup_state(hwnd: HWND) {
         s.popup_hwnd = HWND::default();
         s.popup_wins.clear();
         s.popup_pins.clear();
+        s.popup_overflow = false;
         Some(std::mem::take(&mut s.popup_imgs))
     });
     // Only the current popup owns the cached frame; a stale one must leave the new one's alone.
@@ -188,23 +194,32 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            // A window row focuses that window; a group row launches its item; an overflow pin
-            // row does what clicking the pin does, anchored to the overflow button.
-            let (win, target, pin_row) = STATE.with(|s| {
+            // A window row does what its bar button does (focus, or minimise the foreground
+            // window); in the overflow popup it stands for its group and opens it like the group
+            // button. A group row launches its item; an overflow pin row does what clicking the
+            // pin does. Both reopen anchored to the overflow button.
+            let (win, target, pin_row, active, overflow) = STATE.with(|s| {
                 let s = s.borrow();
-                let Some((pin, Some(i))) = s.popup else { return (None, None, None) };
+                let (active, overflow) = (s.active, s.popup_overflow);
+                let Some((pin, Some(i))) = s.popup else { return (None, None, None, active, overflow) };
                 if !is_list(&s) {
-                    (None, s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone()), None)
+                    let t = s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone());
+                    (None, t, None, active, overflow)
                 } else if i < s.popup_pins.len() {
-                    (None, None, Some(s.popup_pins[i]))
+                    (None, None, Some(s.popup_pins[i]), active, overflow)
                 } else {
-                    (s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None)
+                    (s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None, active, overflow)
                 }
             });
             let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
             let _ = DestroyWindow(hwnd);
-            if let Some(h) = win {
-                toggle(h, HWND::default());
+            match win {
+                Some(h) if overflow && !bar.0.is_null() => {
+                    let ws = STATE.with(|s| group_hwnds(&s.borrow(), h));
+                    click_windows(bar, Kind::Overflow, ws, active);
+                }
+                Some(h) => toggle(h, active),
+                None => {}
             }
             if let Some(i) = pin_row.filter(|_| !bar.0.is_null()) {
                 open_pin(bar, i, Kind::Overflow);

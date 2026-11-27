@@ -54,16 +54,21 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
     }
 }
 
-/// Pins and windows of the window groups that have no button on the bar, in bar order.
+/// Rows of the overflow popup: the pins with no button on the bar, then one window for each
+/// window group with no button (its title window; clicking the row opens the whole group).
 fn hidden(hwnd: HWND, s: &State) -> (Vec<usize>, Vec<HWND>) {
     // SAFETY: GetClientRect only reads the bar window; it pumps no messages.
-    let shown = layout(&unsafe { client_rect(hwnd) }, s);
+    let c = unsafe { client_rect(hwnd) };
+    let g = Groups::of(s);
+    let (pins, grps) = hidden_items(&layout_for(&c, s, &g), s.pins.len(), g.grp.len());
+    let wins = grps.into_iter().filter_map(|i| labels::title_win(&s.wins, s.active, Kind::Win(i), &g));
+    (pins, wins.map(|j| s.wins[j].hwnd).collect())
+}
+
+/// Pin and window-group indices without a button among `shown`, each in bar order.
+fn hidden_items(shown: &[Btn], pins: usize, groups: usize) -> (Vec<usize>, Vec<usize>) {
     let vis = |k: Kind| shown.iter().any(|b| b.kind == k);
-    let pins = (0..s.pins.len()).filter(|&i| !vis(Kind::Pin(i))).collect();
-    let grp = groups(s);
-    let wins =
-        grp.iter().enumerate().filter(|(g, _)| !vis(Kind::Win(*g))).flat_map(|(_, ws)| ws).map(|&j| s.wins[j].hwnd);
-    (pins, wins.collect())
+    ((0..pins).filter(|&i| !vis(Kind::Pin(i))).collect(), (0..groups).filter(|&g| !vis(Kind::Win(g))).collect())
 }
 
 /// Click on pin `i`: launch it, or show its running windows or its group items in a popup
@@ -112,4 +117,35 @@ pub(crate) unsafe fn button_screen_rect(hwnd: HWND, kind: Kind) -> Option<RECT> 
     let _ = ClientToScreen(hwnd, &mut tl);
     let _ = ClientToScreen(hwnd, &mut br);
     Some(RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::tests::base;
+    use crate::layout::{compute, LayoutIn};
+
+    #[test]
+    fn hidden_items_are_the_rest_in_bar_order() {
+        // 3 pins and 4 groups on a bar with room for Start and four more slots.
+        let i = LayoutIn { pins: 3, wins: 4, w: 100 + 24 + 5 * 48 - 4, ..base() };
+        let shown = compute(&i);
+        let kinds: Vec<Kind> = shown.iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [Kind::Start, Kind::Pin(0), Kind::Pin(1), Kind::Pin(2), Kind::Overflow, Kind::Clock]);
+        assert_eq!(hidden_items(&shown, 3, 4), (vec![], vec![0, 1, 2, 3]));
+        // Fewer slots: the last pins join the hidden list, still in order.
+        let shown = compute(&LayoutIn { w: 100 + 24 + 3 * 48 - 4, ..i });
+        assert_eq!(hidden_items(&shown, 3, 4), (vec![1, 2], vec![0, 1, 2, 3]));
+        // Every pin and group is either on the bar or in the list, never both.
+        for w in 0..600 {
+            let shown = compute(&LayoutIn { w, ..LayoutIn { pins: 3, wins: 4, ..base() } });
+            let (hp, hg) = hidden_items(&shown, 3, 4);
+            for p in 0..3 {
+                assert!(hp.contains(&p) != shown.iter().any(|b| b.kind == Kind::Pin(p)), "{w} pin {p}");
+            }
+            for g in 0..4 {
+                assert!(hg.contains(&g) != shown.iter().any(|b| b.kind == Kind::Win(g)), "{w} group {g}");
+            }
+        }
+    }
 }

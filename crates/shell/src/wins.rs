@@ -70,6 +70,13 @@ impl Groups {
     }
 }
 
+/// The windows of the unpinned group that holds `h`, or just `h` when it is in none.
+pub(crate) fn group_hwnds(s: &State, h: HWND) -> Vec<HWND> {
+    let Some(j) = s.wins.iter().position(|w| w.hwnd == h) else { return vec![] };
+    let grp = groups(s).into_iter().find(|g| g.contains(&j));
+    grp.map_or_else(|| vec![h], |g| g.iter().map(|&k| s.wins[k].hwnd).collect())
+}
+
 pub(crate) unsafe fn window_icon(h: HWND) -> HICON {
     for kind in [1usize, 2, 0] {
         let mut r = 0usize;

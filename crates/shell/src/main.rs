@@ -126,6 +126,8 @@ struct State {
     popup_wins: Vec<HWND>,
     /// Pins listed before `popup_wins` by the overflow popup.
     popup_pins: Vec<usize>,
+    /// The popup is the overflow list: each of `popup_wins` stands for its window group.
+    popup_overflow: bool,
     /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
     /// or for a group the shell images of items whose file icon failed (parallel to its items).
     popup_imgs: Vec<Option<logo::Img>>,
@@ -174,6 +176,7 @@ thread_local! {
         drag_cancelled: false,
         popup_wins: vec![],
         popup_pins: vec![],
+        popup_overflow: false,
         popup_imgs: vec![],
         dpi: 96,
         font: HFONT::default(),
