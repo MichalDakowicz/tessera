@@ -32,7 +32,7 @@ _Updated 2026-11-27_
    - Light/dark screenshots (bar, popups, Start menu).
    - Config app page screenshots.
    - DPI/display live test (needs user OK).
-   - Final checks (`fmt`, `clippy`, `test`, `build --release`), final Opus audit + goal review, and remaining `Shipped` bars.
+   - Final checks (`fmt`, `clippy`, `test`, `build --release`), final audit + goal review, and remaining `Shipped` bars.
 2. `feat/popover-style` units 3–8.
 3. Leftovers from `docs/TASKS.md`.
 
