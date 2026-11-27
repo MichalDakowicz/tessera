@@ -1,5 +1,6 @@
-//! Enabling `SE_SHUTDOWN_NAME` on tessera's own token before sleep, restart and shut down. The
-//! result interpretation is pure and tested; the token calls never run in tests.
+//! Enabling `SE_SHUTDOWN_NAME` on tessera's own token for sleep, restart and shut down, and
+//! putting it back as it was afterwards. The result interpretation is pure and tested; the
+//! token calls never run in tests.
 
 use super::*;
 use windows::Win32::Foundation::{GetLastError, ERROR_NOT_ALL_ASSIGNED, WIN32_ERROR};
@@ -27,23 +28,51 @@ impl Drop for Token {
     }
 }
 
-/// Enable `SE_SHUTDOWN_NAME` on this process's token, which sleep, restart and shut down need.
-/// True only when the privilege is now enabled.
-pub(super) unsafe fn enable_shutdown() -> bool {
-    let mut raw = HANDLE::default();
-    if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut raw).is_err() {
-        return false;
+/// Whether `AdjustTokenPrivileges` changed anything that has to be put back: it lists in the
+/// previous state only the privileges it modified, so none when it was already enabled.
+fn restore_needed(prev: &TOKEN_PRIVILEGES) -> bool {
+    prev.PrivilegeCount > 0
+}
+
+/// `SE_SHUTDOWN_NAME` enabled on this process's token for as long as this lives. Dropping it
+/// puts the privilege back to the state it had before, so the resident shell does not keep it
+/// after the action returns or fails.
+pub(super) struct ShutdownPrivilege {
+    tok: Token,
+    prev: TOKEN_PRIVILEGES,
+}
+
+impl Drop for ShutdownPrivilege {
+    fn drop(&mut self) {
+        if restore_needed(&self.prev) {
+            // SAFETY: the token is still open (fields drop after this) and `prev` is the
+            // one-entry state AdjustTokenPrivileges filled in; no previous state is asked for.
+            unsafe {
+                let _ = AdjustTokenPrivileges(self.tok.0, false, Some(&self.prev), 0, None, None);
+            }
+        }
     }
+}
+
+/// Enable `SE_SHUTDOWN_NAME` on this process's token, which sleep, restart and shut down need.
+/// `Some` only when the privilege is now enabled; keep it alive across the action.
+pub(super) unsafe fn enable_shutdown() -> Option<ShutdownPrivilege> {
+    let mut raw = HANDLE::default();
+    OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut raw).ok()?;
     let tok = Token(raw);
     let mut tp = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
     tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut tp.Privileges[0].Luid).is_err() {
-        return false;
-    }
-    // SAFETY: `tp` holds one entry as PrivilegeCount says; no previous state is asked for.
-    // GetLastError is read before any other call can overwrite it.
-    let ok = AdjustTokenPrivileges(tok.0, false, Some(&tp), 0, None, None).is_ok();
-    privilege_enabled(ok, GetLastError())
+    LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut tp.Privileges[0].Luid).ok()?;
+    let mut prev = TOKEN_PRIVILEGES::default();
+    let mut len = 0u32;
+    let size = std::mem::size_of::<TOKEN_PRIVILEGES>() as u32;
+    // SAFETY: `tp` holds one entry as PrivilegeCount says, and `prev` has room for the one entry
+    // the call can modify. GetLastError is read before any other call can overwrite it.
+    let ok = AdjustTokenPrivileges(tok.0, false, Some(&tp), size, Some(&mut prev), Some(&mut len)).is_ok();
+    let enabled = privilege_enabled(ok, GetLastError());
+    // Built even when not enabled, so whatever did change is put back as it drops.
+    let guard = ShutdownPrivilege { tok, prev: if ok { prev } else { TOKEN_PRIVILEGES::default() } };
+    enabled.then_some(guard)
 }
 
 #[cfg(test)]
@@ -57,5 +86,11 @@ mod tests {
         assert!(!privilege_enabled(true, ERROR_NOT_ALL_ASSIGNED));
         assert!(!privilege_enabled(false, ERROR_ACCESS_DENIED));
         assert!(!privilege_enabled(false, ERROR_SUCCESS));
+    }
+
+    #[test]
+    fn restores_only_a_privilege_the_call_changed() {
+        assert!(!restore_needed(&TOKEN_PRIVILEGES::default()));
+        assert!(restore_needed(&TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() }));
     }
 }

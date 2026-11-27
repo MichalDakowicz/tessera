@@ -109,16 +109,23 @@ pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
     }
 }
 
-/// Enable the privilege the action needs, then run it; on failure warn, owned by `owner` (the
-/// bar), and do nothing else.
+/// Enable the privilege the action needs, run it, and put the privilege back once it returns;
+/// on failure warn, owned by `owner` (the bar), and do nothing else.
 unsafe fn act(action: Power, owner: Option<HWND>) {
-    if action.privileged() && !start_privilege::enable_shutdown() {
-        let t = wide(&action.denied());
-        // SAFETY: `t` is terminated and outlives the modal call; it pumps messages, no borrow is held.
-        MessageBoxW(owner, PCWSTR(t.as_ptr()), w!("tessera"), MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
-        return;
-    }
+    let privilege = if action.privileged() {
+        let Some(p) = start_privilege::enable_shutdown() else {
+            let t = wide(&action.denied());
+            // SAFETY: `t` is terminated and outlives the modal call; it pumps messages, no borrow is held.
+            MessageBoxW(owner, PCWSTR(t.as_ptr()), w!("tessera"), MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+            return;
+        };
+        Some(p)
+    } else {
+        None
+    };
     run(action.call());
+    // The calls check the privilege when made, so it is dropped (restored) right after.
+    drop(privilege);
 }
 
 /// Ask `question` with Yes and No, No the default. True only on Yes.
