@@ -39,3 +39,6 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Clicking the Start button again closes the menu
 - Moves through Start tiles and search results with the arrow keys and opens them with Enter
 - Finds Store apps such as Calculator in Start search, even without a shortcut
+- Start menu has a power button with lock, sign out, sleep, restart and shut down
+- Asks before signing out, restarting or shutting down from the Start power button
+- Start menu opens tessera settings from its footer

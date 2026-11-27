@@ -1,0 +1,191 @@
+//! The power menu behind the Start footer's power button: lock, sign out, sleep, restart and
+//! shut down. What each action needs (a confirmation, which call) is a pure table with tests;
+//! the Win32 calls sit in small functions below it and are never reached from tests.
+
+use super::*;
+use windows::core::s;
+use windows::Win32::Security::{
+    AdjustTokenPrivileges, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES, TOKEN_QUERY,
+};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::Shutdown::{
+    ExitWindowsEx, LockWorkStation, EWX_HYBRID_SHUTDOWN, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS,
+    SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Power {
+    Lock,
+    SignOut,
+    Sleep,
+    Restart,
+    ShutDown,
+}
+
+/// The Win32 call behind an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Call {
+    Lock,
+    Sleep,
+    /// `ExitWindowsEx` with these flags; `privilege` enables `SE_SHUTDOWN_NAME` first.
+    Exit {
+        flags: EXIT_WINDOWS_FLAGS,
+        privilege: bool,
+    },
+}
+
+impl Power {
+    /// Menu order, as on the Windows Start menu's power button.
+    const ALL: [Power; 5] = [Power::Lock, Power::SignOut, Power::Sleep, Power::Restart, Power::ShutDown];
+
+    fn label(self) -> &'static str {
+        match self {
+            Power::Lock => "Lock",
+            Power::SignOut => "Sign out",
+            Power::Sleep => "Sleep",
+            Power::Restart => "Restart",
+            Power::ShutDown => "Shut down",
+        }
+    }
+
+    /// Menu command id, from 1 so that 0 stays "menu cancelled".
+    fn cmd(self) -> usize {
+        Power::ALL.iter().position(|&p| p == self).map_or(0, |i| i + 1)
+    }
+
+    fn from_cmd(cmd: usize) -> Option<Power> {
+        Power::ALL.get(cmd.checked_sub(1)?).copied()
+    }
+
+    /// The Yes/No question asked before acting; `None` acts at once.
+    fn confirm(self) -> Option<&'static str> {
+        match self {
+            Power::SignOut => Some("Sign out now?"),
+            Power::Restart => Some("Restart now?"),
+            Power::ShutDown => Some("Shut down now?"),
+            Power::Lock | Power::Sleep => None,
+        }
+    }
+
+    fn call(self) -> Call {
+        match self {
+            Power::Lock => Call::Lock,
+            Power::Sleep => Call::Sleep,
+            Power::SignOut => Call::Exit { flags: EWX_LOGOFF, privilege: false },
+            Power::Restart => Call::Exit { flags: EWX_REBOOT, privilege: true },
+            // Hybrid keeps Fast Startup, as the Windows Start menu does.
+            Power::ShutDown => Call::Exit { flags: EWX_SHUTDOWN | EWX_HYBRID_SHUTDOWN, privilege: true },
+        }
+    }
+}
+
+/// Show the power menu for the open Start menu `hwnd`, anchored to `button` (client coordinates).
+/// On a choice, Start closes first, then the question (if any) is asked, then the action runs.
+/// No borrow is held across TrackPopupMenuEx, MessageBoxW or the action.
+pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
+    let Ok(menu) = CreatePopupMenu() else { return };
+    for p in Power::ALL {
+        let t = wide(p.label());
+        let _ = AppendMenuW(menu, MF_STRING, p.cmd(), PCWSTR(t.as_ptr()));
+    }
+    let mut pts = [POINT { x: button.left, y: button.top }, POINT { x: button.right, y: button.bottom }];
+    MapWindowPoints(Some(hwnd), None, &mut pts);
+    let ex = RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y };
+    let tpm = TPMPARAMS { cbSize: std::mem::size_of::<TPMPARAMS>() as u32, rcExclude: ex };
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_VERTICAL;
+    let cmd = TrackPopupMenuEx(menu, flags.0, ex.right, ex.top, hwnd, Some(&tpm)).0 as usize;
+    let _ = DestroyMenu(menu);
+    let Some(action) = Power::from_cmd(cmd) else { return };
+    let owner = GetWindow(hwnd, GW_OWNER).ok();
+    dismiss(hwnd, false);
+    if action.confirm().is_none_or(|q| confirmed(owner, q)) {
+        run(action.call());
+    }
+}
+
+/// Ask `question` with Yes and No, No the default. True only on Yes.
+unsafe fn confirmed(owner: Option<HWND>, question: &str) -> bool {
+    let t = wide(question);
+    // SAFETY: `t` is terminated and outlives the modal call; it pumps messages, no borrow is held.
+    let style = MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+    MessageBoxW(owner, PCWSTR(t.as_ptr()), w!("tessera"), style) == IDYES
+}
+
+/// Perform `call`. Each Win32 call is asynchronous and needs no state.
+unsafe fn run(call: Call) {
+    match call {
+        Call::Lock => {
+            let _ = LockWorkStation();
+        }
+        Call::Sleep => sleep(),
+        Call::Exit { flags, privilege } => {
+            if privilege {
+                enable_shutdown();
+            }
+            let _ = ExitWindowsEx(flags, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+        }
+    }
+}
+
+/// `SetSuspendState(FALSE, FALSE, FALSE)` from powrprof.dll, loaded from System32 only for this
+/// call so the resident shell does not map it.
+unsafe fn sleep() {
+    let Ok(lib) = LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
+    if let Some(f) = GetProcAddress(lib, s!("SetSuspendState")) {
+        // SAFETY: the export is `BOOLEAN WINAPI SetSuspendState(BOOLEAN, BOOLEAN, BOOLEAN)`.
+        let f: unsafe extern "system" fn(u8, u8, u8) -> u8 = std::mem::transmute(f);
+        f(0, 0, 0);
+    }
+    let _ = FreeLibrary(lib);
+}
+
+/// Enable `SE_SHUTDOWN_NAME` on this process's token, which restart and shut down need. The token
+/// handle is opened and closed here.
+unsafe fn enable_shutdown() {
+    let mut tok = HANDLE::default();
+    if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut tok).is_err() {
+        return;
+    }
+    let mut tp = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut tp.Privileges[0].Luid).is_ok() {
+        let _ = AdjustTokenPrivileges(tok, false, Some(&tp), 0, None, None);
+    }
+    let _ = CloseHandle(tok);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_commands_round_trip_and_zero_is_cancel() {
+        for p in Power::ALL {
+            assert_eq!(Power::from_cmd(p.cmd()), Some(p));
+        }
+        assert_eq!(Power::from_cmd(0), None);
+        assert_eq!(Power::from_cmd(6), None);
+        assert_eq!(Power::Lock.cmd(), 1);
+        assert_eq!(Power::ShutDown.cmd(), 5);
+    }
+
+    #[test]
+    fn confirms_sign_out_restart_and_shut_down_only() {
+        assert_eq!(Power::Lock.confirm(), None);
+        assert_eq!(Power::Sleep.confirm(), None);
+        assert_eq!(Power::SignOut.confirm(), Some("Sign out now?"));
+        assert_eq!(Power::Restart.confirm(), Some("Restart now?"));
+        assert_eq!(Power::ShutDown.confirm(), Some("Shut down now?"));
+    }
+
+    #[test]
+    fn dispatches_each_action_to_its_call() {
+        assert_eq!(Power::Lock.call(), Call::Lock);
+        assert_eq!(Power::Sleep.call(), Call::Sleep);
+        assert_eq!(Power::SignOut.call(), Call::Exit { flags: EWX_LOGOFF, privilege: false });
+        assert_eq!(Power::Restart.call(), Call::Exit { flags: EWX_REBOOT, privilege: true });
+        let off = Call::Exit { flags: EXIT_WINDOWS_FLAGS(0x1 | 0x40_0000), privilege: true };
+        assert_eq!(Power::ShutDown.call(), off);
+    }
+}

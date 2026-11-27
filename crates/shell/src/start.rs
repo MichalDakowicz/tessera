@@ -17,6 +17,8 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 
 #[path = "start_apps.rs"]
 mod start_apps;
+#[path = "start_footer.rs"]
+mod start_footer;
 #[path = "start_icons.rs"]
 mod start_icons;
 #[path = "start_keys.rs"]
@@ -27,6 +29,8 @@ mod start_layout;
 mod start_open;
 #[path = "start_paint.rs"]
 mod start_paint;
+#[path = "start_power.rs"]
+mod start_power;
 #[path = "start_scan.rs"]
 mod start_scan;
 #[path = "start_search.rs"]
@@ -53,6 +57,13 @@ struct Start {
     results: Vec<usize>,
     sel: Option<usize>,
     hover: Option<usize>,
+    /// Footer buttons under the mouse, pressed, and holding the keyboard selection. While
+    /// `foot_sel` is set, Enter acts on it instead of `sel`.
+    foot_hover: Option<Foot>,
+    foot_down: Option<Foot>,
+    foot_sel: Option<Foot>,
+    /// Icon font for the footer glyphs, deleted on close.
+    glyph: HFONT,
     icons: HashMap<String, Rc<start_icons::Icon>>,
     brush: HBRUSH,
     sort: SearchSort,

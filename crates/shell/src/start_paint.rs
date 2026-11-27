@@ -87,6 +87,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 SetBkMode(mem, TRANSPARENT);
                 let m = metrics(&s);
                 let px = sc(&s, 28);
+                // The footer holds the keyboard selection instead, while it has it.
+                let sel = st.sel.filter(|_| st.foot_sel.is_none());
 
                 if searching {
                     if list.is_empty() {
@@ -97,9 +99,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     }
                     for (i, row) in list.iter().enumerate() {
                         let r = row_rect(i, &c, &m);
-                        if st.sel == Some(i) || st.hover == Some(i) {
+                        if sel == Some(i) || st.hover == Some(i) {
                             fill(mem, &r, sel_bg);
-                            if st.sel == Some(i) {
+                            if sel == Some(i) {
                                 let bar = RECT {
                                     left: r.left,
                                     top: r.top + sc(&s, 8),
@@ -147,7 +149,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     for (i, t) in s.start_tiles.iter().enumerate() {
                         let r = tile_rect(i, &c, &m);
                         let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
-                        if st.sel == Some(i) || st.hover == Some(i) {
+                        if sel == Some(i) || st.hover == Some(i) {
                             let mut inner = r;
                             let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));
                             fill(mem, &inner, sel_bg);
@@ -164,6 +166,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         text(mem, &t.label, &mut lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                     }
                 }
+                let font = if frame.alpha() { s.font_aa } else { s.font };
+                start_footer::paint(mem, &c, &s, st, bg, font);
                 SelectObject(mem, old);
             });
         });

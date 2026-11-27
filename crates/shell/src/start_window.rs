@@ -82,6 +82,10 @@ unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
+        // Tiles can run under the footer, which is drawn over them.
+        if p.y >= footer_rect(&c, &m).top {
+            return None;
+        }
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
@@ -149,6 +153,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            start_footer::on_move(hwnd, lparam);
             let h = hit(hwnd, lparam);
             let changed = START.with(|st| {
                 let mut st = st.borrow_mut();
@@ -165,9 +170,11 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_LBUTTONDOWN => {
             focus_field(hwnd, lparam);
+            start_footer::on_down(hwnd, lparam);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            start_footer::on_up(hwnd, lparam);
             if let Some(i) = hit(hwnd, lparam) {
                 activate(hwnd, i);
             }
@@ -187,6 +194,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
                 drop(st.icons);
                 logo::clear_cache();
                 let _ = DeleteObject(st.brush.into());
+                let _ = DeleteObject(st.glyph.into());
             }
             LRESULT(0)
         }
