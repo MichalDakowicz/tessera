@@ -131,6 +131,7 @@ pub struct PopoverPalette {
     pub flyout_hover: u32,
     pub flyout_pressed: u32, // over `flyout`
     pub band_hover: u32,     // footer buttons, over `band`
+    pub band_pressed: u32,
     pub field: u32,
     pub field_edge: u32,
     pub field_text_tertiary: u32,
@@ -169,6 +170,7 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
         flyout_hover: over(t.hover, flyout),
         flyout_pressed: over(t.pressed, flyout),
         band_hover: over(t.hover, band),
+        band_pressed: over(t.pressed, band),
         field,
         field_edge: over(t.field_edge, field),
         field_text_tertiary: over(t.text_tertiary, field),
@@ -190,6 +192,7 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
         p.flyout_hover = p.hover;
         p.flyout_pressed = p.pressed;
         p.band_hover = p.hover;
+        p.band_pressed = p.pressed;
         p.field = p.surface;
         p.field_edge = old.face_edge;
         p.field_text_tertiary = p.text_tertiary;
