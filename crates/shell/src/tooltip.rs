@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
-use crate::tip_text::{place, size, write, Tip};
+use crate::tip_text::{may_show, place, size, write, Busy, Tip};
 
 const TIP_CLASS: PCWSTR = w!("TesseraTip");
 
@@ -78,16 +78,25 @@ pub(crate) unsafe fn hide() {
 }
 
 /// WM_MOUSEHOVER: show the tip for the button under the pointer, unless a press or a pin drag
-/// is in progress. Returns whether the tip is up.
+/// is in progress or Start or a popup is open (the tip would sit above them). Returns whether
+/// the tip is up.
 pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
     let tip = HWND_TIP.get();
-    if tip.is_invalid() || wparam.0 as u32 & pointer::MK_LBUTTON != 0 {
+    if tip.is_invalid() {
         return false;
     }
+    // START and STATE are separate cells; neither borrow outlives its closure.
+    let start_open = start::is_open();
     let Some((kind, edge, look, max_w, gap)) = STATE.with(|s| {
         let s = s.borrow();
-        let busy = s.pointer.pressed.is_some() || s.drag.is_some();
-        let k = s.pointer.hover.filter(|_| !busy)?;
+        let ok = may_show(Busy {
+            button_down: wparam.0 as u32 & pointer::MK_LBUTTON != 0,
+            pressed: s.pointer.pressed.is_some(),
+            dragging: s.drag.is_some(),
+            start_open,
+            popup_open: !s.popup_hwnd.is_invalid(),
+        });
+        let k = s.pointer.hover.filter(|_| ok)?;
         let p = s.pal;
         let look = Look {
             bg: rgb(p.menu_bg),
@@ -98,6 +107,7 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
         };
         Some((k, s.cfg.taskbar.position, look, sc(&s, 360), sc(&s, 6)))
     }) else {
+        hide();
         return false;
     };
     let mut buf = BUF.take();

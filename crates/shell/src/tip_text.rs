@@ -71,6 +71,22 @@ pub(crate) fn place(edge: Edge, btn: RECT, size: (i32, i32), work: RECT, gap: i3
     (x.min(work.right - w).max(work.left), y.min(work.bottom - h).max(work.top))
 }
 
+/// What can keep the tip down when the pointer rests on a button.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Busy {
+    pub button_down: bool,
+    pub pressed: bool,
+    pub dragging: bool,
+    pub start_open: bool,
+    pub popup_open: bool,
+}
+
+/// Whether the tip may show: not mid press or drag, and not over the open Start menu or a
+/// popup, since the tip goes to the top of the topmost band.
+pub(crate) fn may_show(b: Busy) -> bool {
+    !(b.button_down || b.pressed || b.dragging || b.start_open || b.popup_open)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +168,20 @@ mod tests {
         // Near the bottom of a side bar it moves up.
         let btn = RECT { left: 0, top: 1020, right: 48, bottom: 1068 };
         assert_eq!(place(Edge::Left, btn, (100, 60), WORK, 6).1, 1032 - 60);
+    }
+
+    #[test]
+    fn may_show_only_when_idle_and_nothing_open() {
+        assert!(may_show(Busy::default()));
+        let cases = [
+            Busy { button_down: true, ..Default::default() },
+            Busy { pressed: true, ..Default::default() },
+            Busy { dragging: true, ..Default::default() },
+            Busy { start_open: true, ..Default::default() },
+            Busy { popup_open: true, ..Default::default() },
+        ];
+        for b in cases {
+            assert!(!may_show(b));
+        }
     }
 }
