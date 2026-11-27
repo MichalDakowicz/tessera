@@ -37,6 +37,14 @@ pub(crate) unsafe fn text_px(font: HFONT, text: &str) -> i32 {
     size.cx
 }
 
+/// `h` belongs to tessera itself (bar, popup, Start menu, its menus). Those never count as the
+/// active application: clicks on them must still see the app that was active before.
+pub(crate) unsafe fn own_window(h: HWND) -> bool {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(h, Some(&mut pid));
+    pid != 0 && pid == GetCurrentProcessId()
+}
+
 pub(crate) unsafe fn window_exe_path(h: HWND) -> String {
     let mut pid = 0u32;
     GetWindowThreadProcessId(h, Some(&mut pid));

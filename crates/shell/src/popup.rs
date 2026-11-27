@@ -119,7 +119,16 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     let sw = GetSystemMetrics(SM_CXSCREEN);
     let sh = GetSystemMetrics(SM_CYSCREEN);
     let (x, y) = (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)));
-    STATE.with(|s| s.borrow_mut().popup = Some((pin, None)));
+    // The popup takes the foreground below; remember the app that had it, so a window row
+    // minimises that app as its bar button would. Fall back to the last known active app when
+    // tessera itself is in front (e.g. a popup reopened from the overflow list).
+    let fg = GetForegroundWindow();
+    let prev = if fg.0.is_null() || own_window(fg) { STATE.with(|s| s.borrow().active) } else { fg };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.popup = Some((pin, None));
+        s.popup_prev = prev;
+    });
     let Ok(hinst) = GetModuleHandleW(None) else {
         clear_popup_state(HWND::default());
         return;
@@ -157,6 +166,7 @@ fn clear_popup_state(hwnd: HWND) {
         }
         s.popup = None;
         s.popup_hwnd = HWND::default();
+        s.popup_prev = HWND::default();
         s.popup_wins.clear();
         s.popup_pins.clear();
         s.popup_overflow = false;
@@ -200,7 +210,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             // pin does. Both reopen anchored to the overflow button.
             let (win, target, pin_row, active, overflow) = STATE.with(|s| {
                 let s = s.borrow();
-                let (active, overflow) = (s.active, s.popup_overflow);
+                let (active, overflow) = (s.popup_prev, s.popup_overflow);
                 let Some((pin, Some(i))) = s.popup else { return (None, None, None, active, overflow) };
                 if !is_list(&s) {
                     let t = s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone());

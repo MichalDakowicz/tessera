@@ -122,6 +122,8 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
     popup_hwnd: HWND,
+    /// The application window that was active when the popup opened; row clicks toggle against it.
+    popup_prev: HWND,
     /// Index of the local pin being dragged to a new place.
     drag: Option<usize>,
     /// A reload cancelled the drag: the next button-up must not click.
@@ -179,6 +181,7 @@ thread_local! {
         hover: None,
         popup: None,
         popup_hwnd: HWND::default(),
+        popup_prev: HWND::default(),
         drag: None,
         drag_cancelled: false,
         popup_wins: vec![],

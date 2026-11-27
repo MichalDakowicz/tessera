@@ -79,8 +79,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         match wparam.0 {
             HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED => rescan(hwnd),
             HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {
-                STATE.with(|s| s.borrow_mut().active = HWND(lparam.0 as *mut c_void));
-                let _ = InvalidateRect(Some(hwnd), None, false);
+                let h = HWND(lparam.0 as *mut c_void);
+                // The popup and Start menu take the foreground; keep the app that had it.
+                if !own_window(h) {
+                    STATE.with(|s| s.borrow_mut().active = h);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             }
             HSHELL_REDRAW => {
                 let h = HWND(lparam.0 as *mut c_void);
