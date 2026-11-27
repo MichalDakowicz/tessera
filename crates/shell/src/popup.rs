@@ -113,6 +113,9 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
         clear_popup_state(HWND::default());
         return;
     };
+    // Before the popup exists: WS_VISIBLE can activate it during creation, and Escape then
+    // needs the app the user was in, not the popup.
+    PREV.set(focus::remember());
     let Ok(p) = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         POPUP_CLASS,
@@ -127,12 +130,12 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
         Some(hinst.into()),
         None,
     ) else {
+        PREV.set(focus::Saved::NONE);
         clear_popup_state(HWND::default());
         return;
     };
     STATE.with(|s| s.borrow_mut().popup_hwnd = p);
     material::apply(p, false);
-    PREV.set(focus::remember());
     let _ = SetForegroundWindow(p);
 }
 
