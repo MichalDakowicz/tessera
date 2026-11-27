@@ -64,7 +64,7 @@ struct Start {
     /// Footer buttons under the mouse, pressed, and holding the keyboard selection. While
     /// `foot_sel` is set, Enter acts on it instead of `sel`.
     foot_hover: Option<Foot>,
-    foot_down: Option<Foot>,
+    press: Option<Press>,
     foot_sel: Option<Foot>,
     /// Icon font for the footer glyphs, deleted on close.
     glyph: HFONT,

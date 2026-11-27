@@ -1,5 +1,6 @@
-//! Start menu footer geometry: the strip along the bottom of the menu and its two buttons.
-//! Pure maths over `RECT`; painting and input live in `start_footer`.
+//! Start menu footer geometry: the strip along the bottom of the menu and its two buttons, and
+//! the rule for which zone a mouse release acts on. Pure; painting and input live in
+//! `start_footer`.
 
 use super::*;
 
@@ -31,6 +32,42 @@ pub(super) fn foot_rect(f: Foot, c: &RECT, m: &Metrics) -> RECT {
 /// The footer button under `p`, if any.
 pub(super) fn foot_at(p: POINT, c: &RECT, m: &Metrics) -> Option<Foot> {
     [Foot::Settings, Foot::Power].into_iter().find(|&f| contains(&foot_rect(f, c, m), p))
+}
+
+/// Where a left-button press in the menu started: the content above the footer, or the footer
+/// strip with the button under it (`None` between the buttons).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Content,
+    Foot(Option<Foot>),
+}
+
+/// What a left-button release does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Release {
+    Foot(Foot),
+    Item(usize),
+    Nothing,
+}
+
+/// The zone a press at `p` starts in.
+pub(super) fn press_at(p: POINT, c: &RECT, m: &Metrics) -> Press {
+    if p.y >= footer_rect(c, m).top {
+        Press::Foot(foot_at(p, c, m))
+    } else {
+        Press::Content
+    }
+}
+
+/// A release acts only in the zone its press started in: a footer button when pressed and
+/// released on it, an item under the release when the press was in the content. A release that
+/// started on the footer, or with no press recorded (cancelled or lost capture), does nothing.
+pub(super) fn release(press: Option<Press>, up_foot: Option<Foot>, up_item: Option<usize>) -> Release {
+    match press {
+        Some(Press::Foot(Some(f))) if up_foot == Some(f) => Release::Foot(f),
+        Some(Press::Content) => up_item.map_or(Release::Nothing, Release::Item),
+        _ => Release::Nothing,
+    }
 }
 
 #[cfg(test)]
@@ -68,6 +105,29 @@ mod tests {
         let c = RECT { left: 0, top: 0, right: 840, bottom: 990 };
         assert_eq!(foot_rect(Foot::Settings, &c, &m), RECT { left: 24, top: 912, right: 204, bottom: 972 });
         assert_eq!(foot_rect(Foot::Power, &c, &m), RECT { left: 756, top: 912, right: 816, bottom: 972 });
+    }
+
+    #[test]
+    fn press_zone_is_footer_strip_or_content() {
+        let m = sample();
+        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
+        assert_eq!(press_at(POINT { x: 20, y: 620 }, &c, &m), Press::Foot(Some(Foot::Settings)));
+        assert_eq!(press_at(POINT { x: 300, y: 600 }, &c, &m), Press::Foot(None));
+        assert_eq!(press_at(POINT { x: 300, y: 595 }, &c, &m), Press::Content);
+    }
+
+    #[test]
+    fn release_acts_only_in_the_zone_the_press_started_in() {
+        use Foot::*;
+        let foot = Some(Press::Foot(Some(Settings)));
+        assert_eq!(release(foot, Some(Settings), None), Release::Foot(Settings));
+        assert_eq!(release(foot, Some(Power), None), Release::Nothing);
+        // Pressed on a footer button, released over a tile: consumed.
+        assert_eq!(release(foot, None, Some(3)), Release::Nothing);
+        assert_eq!(release(Some(Press::Foot(None)), None, Some(3)), Release::Nothing);
+        assert_eq!(release(Some(Press::Content), None, Some(3)), Release::Item(3));
+        assert_eq!(release(Some(Press::Content), Some(Settings), None), Release::Nothing);
+        assert_eq!(release(None, Some(Settings), Some(3)), Release::Nothing);
     }
 
     #[test]

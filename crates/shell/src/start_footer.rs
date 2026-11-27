@@ -59,7 +59,7 @@ pub(super) unsafe fn paint(mem: HDC, c: &RECT, s: &State, st: &Start, bg: COLORR
     SetTextColor(mem, rgb(p.menu_text));
     for f in [Foot::Settings, Foot::Power] {
         let r = foot_rect(f, c, &m);
-        if st.foot_down == Some(f) {
+        if st.press == Some(Press::Foot(Some(f))) {
             fill(mem, &r, rgb(p.menu_hover));
         } else if st.foot_sel == Some(f) || st.foot_hover == Some(f) {
             fill(mem, &r, rgb(p.menu_sel));
@@ -81,13 +81,13 @@ pub(super) unsafe fn paint(mem: HDC, c: &RECT, s: &State, st: &Start, bg: COLORR
 }
 
 /// The footer button under `lparam`, in client coordinates.
-unsafe fn at(hwnd: HWND, lparam: LPARAM) -> Option<Foot> {
+pub(super) unsafe fn at(hwnd: HWND, lparam: LPARAM) -> Option<Foot> {
     let c = client_rect(hwnd);
     STATE.with(|s| foot_at(point(lparam), &c, &metrics(&s.borrow())))
 }
 
-/// Update one footer field of the open menu `hwnd` and repaint when it changed.
-unsafe fn set(hwnd: HWND, pick: impl FnOnce(&mut Start) -> &mut Option<Foot>, v: Option<Foot>) {
+/// Update one mouse field of the open menu `hwnd` and repaint when it changed.
+unsafe fn set<T: Copy + PartialEq>(hwnd: HWND, pick: impl FnOnce(&mut Start) -> &mut Option<T>, v: Option<T>) {
     let changed = START.with(|st| {
         let mut st = st.borrow_mut();
         let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
@@ -102,17 +102,28 @@ pub(super) unsafe fn on_move(hwnd: HWND, lparam: LPARAM) {
     set(hwnd, |st| &mut st.foot_hover, at(hwnd, lparam));
 }
 
+/// Mouse press: record the zone it started in and capture the mouse until the release.
 pub(super) unsafe fn on_down(hwnd: HWND, lparam: LPARAM) {
-    set(hwnd, |st| &mut st.foot_down, at(hwnd, lparam));
+    let c = client_rect(hwnd);
+    let press = STATE.with(|s| press_at(point(lparam), &c, &metrics(&s.borrow())));
+    set(hwnd, |st| &mut st.press, Some(press));
+    // No borrow is held: capture changes send messages to the windows involved.
+    SetCapture(hwnd);
 }
 
-/// Mouse release: activates the button that was pressed if the release is on it too.
-pub(super) unsafe fn on_up(hwnd: HWND, lparam: LPARAM) {
-    let down = START.with(|st| st.borrow_mut().as_mut().and_then(|st| st.foot_down.take()));
+/// Mouse release: take the recorded press and release the capture. The caller decides with
+/// `release` what, if anything, the release acts on.
+pub(super) unsafe fn end_press(hwnd: HWND) -> Option<Press> {
+    let press = START.with(|st| st.borrow_mut().as_mut().filter(|st| st.win == hwnd).and_then(|st| st.press.take()));
     let _ = InvalidateRect(Some(hwnd), None, false);
-    if let Some(f) = down.filter(|&f| at(hwnd, lparam) == Some(f)) {
-        activate(hwnd, f);
-    }
+    // Sends WM_CAPTURECHANGED to this window; the press is already taken and no borrow is held.
+    let _ = ReleaseCapture();
+    press
+}
+
+/// Capture lost or mode cancelled: forget the press so no later release acts on it.
+pub(super) unsafe fn cancel_press(hwnd: HWND) {
+    set(hwnd, |st| &mut st.press, None);
 }
 
 /// Run footer button `f`: open tessera settings, or the power menu. No borrow is held.

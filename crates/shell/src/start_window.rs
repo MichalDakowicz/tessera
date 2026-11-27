@@ -180,11 +180,21 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            start_footer::on_up(hwnd, lparam);
-            if let Some(i) = hit(hwnd, lparam) {
-                activate(hwnd, i);
+            let press = start_footer::end_press(hwnd);
+            match release(press, start_footer::at(hwnd, lparam), hit(hwnd, lparam)) {
+                Release::Foot(f) => start_footer::activate(hwnd, f),
+                Release::Item(i) => activate(hwnd, i),
+                Release::Nothing => {}
             }
             LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            start_footer::cancel_press(hwnd);
+            LRESULT(0)
+        }
+        WM_CANCELMODE => {
+            start_footer::cancel_press(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         // Losing focus (click elsewhere) dismisses the menu.
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {

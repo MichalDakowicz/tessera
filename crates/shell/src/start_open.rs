@@ -18,7 +18,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             sel: None,
             hover: None,
             foot_hover: None,
-            foot_down: None,
+            press: None,
             foot_sel: None,
             glyph: STATE.with(|s| start_footer::glyph_font(sc(&s.borrow(), 16))),
             icons: HashMap::new(),
