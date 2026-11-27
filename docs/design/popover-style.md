@@ -404,9 +404,9 @@ Main is `feat/bar-material`; in-flight branches are named where their files diff
 | 2 | Colours | `Palette::menu_bg` `#202020`, `menu_text_dim` `#A0A0A0`, `menu_hover` `#404040`, `menu_sel` `#383838`, outline `face_edge` `#363636` | section 1.2 / 1.7 roles | `crates/core/src/palette.rs` (menu_* kept until unused) |
 | 3 | Corners | square; popups round only on the glass path with radius 0 | DWM 8 | `material.rs` `set_backdrop`, `spec`, `border` |
 | 4 | Shadow | none (`WS_BORDER` only) | DWM soft shadow | class registration in `main.rs` (popup class) and `start.rs::register` (`CS_DROPSHADOW`) |
-| 5 | Fonts | one 12 DIP Segoe UI (`main.rs` `make_font`) for everything | Segoe UI Variable 12 / 14 / 14 Semibold + icon font | new `popover::Fonts`; reuse `start_footer::glyph_font` and `face_is` (feat/start-menu) |
+| 5 | Fonts | one 12 DIP Segoe UI (`main.rs` `make_font`) for everything | Segoe UI Variable 12 / 14 / 14 Semibold + icon font | new `popover::fonts::Fonts`; reuse `start_footer::glyph_font` and `face_is` (feat/start-menu) |
 | 6 | Start size | 560 × 660 | 642 × 726 | `start_open.rs::create` |
-| 7 | Start placement | aligned to the Start button, no gap; Center centres on the button | 12 gap; Center centres on the work area | `start_layout.rs::menu_rect` (feat/start-menu) → `popover::place` |
+| 7 | Start placement | aligned to the Start button, no gap; Center centres on the button | 12 gap; Center centres on the work area | `start_layout.rs::menu_rect` (feat/start-menu) → `popover::placement::place` |
 | 8 | Search band | none: field on the body colour | 64 band, `band` colour, 1 px divider | `start_paint.rs::paint`, `start_layout.rs::metrics` |
 | 9 | Search field | 36 tall square box, outline `face_edge`, no glyph, edit at 10 px | 32 pill radius 16, `field`/`field_edge`, glyph `E721` at 16, text at 44, placeholder tertiary | `start_paint.rs`, `start_layout.rs::field_rect` / `edit_pos`, `start.rs::field_bg`, `start_edit.rs::hint` |
 | 10 | Section headers | none | "Pinned" 14 Semibold at x 64 | `start_paint.rs` |
@@ -418,7 +418,7 @@ Main is `feat/bar-material`; in-flight branches are named where their files diff
 | 16 | Overflow popup | same as group, scrolls with the wheel, no scroll indicator | as group + 2 px thumb | `popup_paint.rs`, `popup_rows.rs` (feat/bar-labels) |
 | 17 | Empty group text | primary colour, 12 DIP | `text_secondary`, Body 14 | `popup_paint.rs` |
 | 18 | Retheme | `popup::repaint`, `start::retheme` repaint with the new `Palette` | also re-resolve `Style` | `theme.rs::retheme` |
-| 19 | Animation | none | Windows slides and fades | kept as none (1.9) |
+| 19 | Animation | none | slide and fade on open, quicker fade on close | unit 7 (1.9) |
 
 ## 4. Implementation plan
 
@@ -439,20 +439,21 @@ working set (bar only and with the popover open), GDI handle count and exe size 
 
 ### Unit 2 — shell style resolver, DWM frame, placement (`feat/popover-style`, scope `taskbar`)
 
-- Files: new `crates/shell/src/popover.rs`; `material.rs` (`set_backdrop`, `spec`, `border` for
-  popovers); `main.rs` and `start.rs::register` (`CS_DROPSHADOW`); `theme.rs::retheme`.
+- Files: new `crates/shell/src/popover.rs` and its helper modules, registered in `main.rs`.
 - Content: `Style`, `Px`, `resolve`, `Fonts`, `frame`, `place` with tests for all four edges and
   both Start alignments, the 12 gap and the clamp.
-- Accept: group popup and Start open with 8 DIP rounded corners, the DWM border colour and a soft
-  shadow, at 100 % and 125 %; Solid, Acrylic and Mica all still render; Windows 10 path (attribute
-  refused) keeps `WS_BORDER`; screenshots cropped to the popover, deleted after.
+- Accept: style resolution and placement tests pass.
+- Integration moves to units 3 and 4 for `CS_DROPSHADOW` class registration, material
+  backdrops and retheme. In those units, check the 8 DIP corners, DWM border colour and soft
+  shadow at 100 % and 125 %, verify Solid, Acrylic and Mica, and keep `WS_BORDER` when DWM
+  refuses rounding on Windows 10. Crop screenshots to the popover and delete them afterwards.
 - Perf: no handle while closed; open adds nothing yet (fonts come in units 3 and 4). Exe +< 4 KB.
 
 ### Unit 3 — group and overflow popup restyle (after `feat/bar-labels` merges; scope `taskbar`)
 
 - Files: `popup_open.rs` (size from `Style`, `place` with `Kind::Flyout`), `popup_paint.rs`
   (flyout fill, inset rounded hover via `logo::fill_round`, Body font, secondary empty text, thumb),
-  `popup_rows.rs` (`place` replaced by `popover::place`; row and pad from `Style`).
+  `popup_rows.rs` (`place` replaced by `popover::placement::place`; row and pad from `Style`).
 - Accept: popup centred on its button, 12 above a bottom bar (and mirrored on the other three
   edges), rows 40, hover rounded and inset, text 14, overflow thumb only when it scrolls; wheel
   scrolling unchanged; existing popup tests updated, new placement tests pass.
@@ -500,10 +501,11 @@ tessera has no recent-file source today; "All" could reuse the app index the sea
 builds. Each is its own unit with its own perf budget (the index is built on open already; recent
 files would need a read of the user's Recent folder on open).
 
-### Unit 7 — open animation
+### Unit 7 — open and close animation
 
-Use a roughly 167 ms slide + fade (`anim: true`), with a short timer killed at the end.
-Respect `SystemParametersInfo` with `SPI_GETCLIENTAREAANIMATION`: when off, do not animate.
+Open with a roughly 167 ms slide and fade (`anim: true`). Close with a shorter fade and
+zero travel. Stop the timer when either animation ends. Query `SystemParametersInfo` with
+`SPI_GETCLIENTAREAANIMATION` and skip both animations when the setting is off.
 
 ### Unit 8 — config app (when a second style exists; scope `config`)
 
@@ -525,5 +527,6 @@ Dropdown on the Appearance page writing `theme.popover_style`.
 - Footer: account picture and display name on the left by default, with a setting to hide them; clicking opens Lock / Sign out.
 - Settings: a gear icon just left of the power button.
 - Recommended and All sections: in scope now (recent items from the user's Windows Recent folder, read off the UI thread).
-- Open/close animation: slide + fade like Windows (~167 ms), using a timer that runs only while animating and stops afterwards.
+- Open with a slide and fade (~167 ms) and close with a shorter fade in place. Run the timer
+  only while animating and respect the system animation setting.
 - Defaults chosen by the orchestrator: when the bar is centred, Start is centred on the screen like Windows; group/overflow popup text uses the Windows flyout size (14).
