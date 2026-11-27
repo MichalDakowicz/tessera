@@ -13,15 +13,23 @@ this repo is run; the rules below are adapted from it.
 crates/core    shared config schema (serde). The contract between the two apps.
 crates/shell   tessera.exe, the resident process.
   main.rs        module list, State/Kind/Btn, the STATE thread_local, the main loop
-  bar.rs         bar window: wndproc, docking, config apply, clock timer
+  bar.rs         bar window: wndproc, input, clock timer
+  appbar.rs      Explorer app-bar registration and position negotiation
+  events.rs      Explorer restart, display, DPI, and app-bar callbacks
+  dpi.rs         bar fonts rebuilt for the current DPI
+  fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
-  wins.rs        open-window tracking, rescans, grouping windows under pins
+  wins.rs        open-window tracking, rescans, redraws
+  groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
+  overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
+  labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
   paint.rs       bar painting, double buffered
   input.rs       hit testing and left clicks
   menu.rs        bar context menu
   popup.rs       group and window-list popup
+  popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
   start_layout.rs  Start menu geometry: metrics, search field, tile and row rects

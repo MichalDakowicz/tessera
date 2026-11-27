@@ -83,6 +83,7 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
                         img: None,
                         aumid,
                         path,
+                        title_px: 0,
                     });
                 }
             }

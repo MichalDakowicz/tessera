@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Anchor, Config, Edge, Grid, Palette, Placement, Slot, PINNED_GRID};
+use tessera_core::{Anchor, Config, Edge, Grid, Labels, Palette, Placement, Slot, PINNED_GRID};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -28,19 +28,29 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod alpha;
+mod appbar;
 mod bar;
 mod cfg;
 mod clock;
+mod dpi;
+mod events;
 mod focus;
+mod fullscreen;
+mod groups;
 mod hicon;
 mod input;
+mod labels;
 mod layout;
 mod logo;
 mod material;
 mod menu;
+mod overflow;
 mod paint;
 mod pins;
 mod popup;
+mod popup_open;
+mod popup_paint;
+mod popup_rows;
 mod reload;
 mod shellimg;
 mod start;
@@ -52,12 +62,15 @@ mod wins;
 
 use bar::*;
 use cfg::*;
+use groups::*;
 use input::*;
 use layout::*;
 use menu::*;
 use paint::*;
 use pins::*;
 use popup::*;
+use popup_open::*;
+use popup_paint::*;
 use reload::*;
 use theme::*;
 use wins::*;
@@ -83,6 +96,8 @@ struct Win {
     aumid: Option<String>,
     /// Full path of the exe, used to pin the window.
     path: String,
+    /// Width of `title` in the bar font, px; sizes a titled button on a vertical bar.
+    title_px: i32,
 }
 
 struct Pin {
@@ -116,19 +131,32 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
     popup_hwnd: HWND,
+    /// The application window that was active when the popup opened; row clicks toggle against it.
+    popup_prev: HWND,
+    /// The foreground window and its owner, for Escape to hand focus back safely.
+    popup_focus: focus::Saved,
+    /// Rows the popup has room for and how far it is scrolled.
+    popup_view: popup_rows::View,
     /// Index of the local pin being dragged to a new place.
     drag: Option<usize>,
     /// A reload cancelled the drag: the next button-up must not click.
     drag_cancelled: bool,
     /// When non-empty the popup lists these windows instead of a group's items.
     popup_wins: Vec<HWND>,
-    /// Row icons made when the popup opens: window images rescaled (parallel to `popup_wins`),
+    /// Pins listed before `popup_wins` by the overflow popup.
+    popup_pins: Vec<usize>,
+    /// The popup is the overflow list: each of `popup_wins` stands for its window group.
+    popup_overflow: bool,
+    /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
     /// or for a group the shell images of items whose file icon failed (parallel to its items).
     popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
     font: HFONT,
     /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
     font_aa: HFONT,
+    /// `font` and `font_aa` turned 270 degrees, for titles written down a vertical bar.
+    font_v: HFONT,
+    font_v_aa: HFONT,
     /// The backdrop that actually took effect (None until the material was applied once); it
     /// differs from the configured one when the system could not apply it.
     effective_backdrop: Option<tessera_core::Backdrop>,
@@ -143,12 +171,16 @@ enum Kind {
     Start,
     Pin(usize),
     Win(usize),
+    /// Lists the buttons that do not fit on the bar.
+    Overflow,
     Clock,
 }
 
 struct Btn {
     r: RECT,
     kind: Kind,
+    /// Drawn with its window title next to (or under) the icon.
+    label: bool,
 }
 
 thread_local! {
@@ -162,13 +194,20 @@ thread_local! {
         hover: None,
         popup: None,
         popup_hwnd: HWND::default(),
+        popup_prev: HWND::default(),
+        popup_focus: focus::Saved::NONE,
+        popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },
         drag: None,
         drag_cancelled: false,
         popup_wins: vec![],
+        popup_pins: vec![],
+        popup_overflow: false,
         popup_imgs: vec![],
         dpi: 96,
         font: HFONT::default(),
         font_aa: HFONT::default(),
+        font_v: HFONT::default(),
+        font_v_aa: HFONT::default(),
         effective_backdrop: None,
         start_logo: None,
         img_px: 0,
@@ -200,6 +239,7 @@ fn main() -> Result<()> {
         };
         RegisterClassW(&pc);
         start::register(hinst.into())?;
+        events::register_messages();
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class,
@@ -215,42 +255,11 @@ fn main() -> Result<()> {
             None,
         )?;
 
-        let dpi = GetDpiForWindow(hwnd);
-        let make_font = |quality| {
-            CreateFontW(
-                -(9 * dpi as i32 / 72),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                quality,
-                0,
-                w!("Segoe UI"),
-            )
-        };
-        let font = make_font(CLEARTYPE_QUALITY);
-        let font_aa = make_font(FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8));
         logo::startup();
-        STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            s.dpi = dpi.max(96);
-            s.font = font;
-            s.font_aa = font_aa;
-            s.active = GetForegroundWindow();
-        });
+        dpi::init(hwnd);
         apply_config(hwnd, load_config().unwrap_or_default(), true);
-        dock(hwnd, true);
+        events::start(hwnd);
         material::apply(hwnd, true);
-
-        SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
-        let _ = RegisterShellHookWindow(hwnd);
-        rescan(hwnd);
 
         // Wake on config changes without a thread or a timer.
         let dir = config_dir();
@@ -301,8 +310,8 @@ fn main() -> Result<()> {
         free_pins(&mut pins);
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
-        let _ = DeleteObject(font.into());
-        let _ = DeleteObject(font_aa.into());
+        dpi::free_fonts();
+        surface::release(surface::Slot::Bar);
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
         logo::clear_cache();
         logo::shutdown();

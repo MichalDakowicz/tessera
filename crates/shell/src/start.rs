@@ -124,10 +124,19 @@ pub unsafe fn open_menu(bar: HWND, button: RECT) {
 
 /// Close the menu if it is open, as Escape does.
 pub unsafe fn close_menu() {
+    close_open(focus::Close::Cancel);
+}
+
+/// Close a menu whose anchor or fonts are changing, without transferring focus.
+pub(crate) unsafe fn close_for_geometry() {
+    close_open(focus::Close::GeometryChanged);
+}
+
+unsafe fn close_open(why: focus::Close) {
     let open = START.with(|st| st.borrow().as_ref().map(|st| st.win));
     // SAFETY: the live menu belongs to this thread and the state borrow has ended.
     if let Some(win) = open {
-        dismiss(win, focus::Close::Cancel);
+        dismiss(win, why);
     }
 }
 

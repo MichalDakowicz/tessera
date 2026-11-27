@@ -22,6 +22,8 @@ pub(crate) enum Close {
     Cancel,
     /// Something was launched or a command run; that owns the foreground now.
     Launch,
+    /// The bar moved or its DPI changed, so the menu's geometry is stale.
+    GeometryChanged,
     /// The menu lost activation to this window.
     Activated(Taker),
 }
@@ -153,6 +155,7 @@ mod tests {
     #[test]
     fn launch_or_switch_leaves_focus_alone() {
         assert!(!should_restore(Close::Launch, UP));
+        assert!(!should_restore(Close::GeometryChanged, UP));
         assert!(!should_restore(Close::Activated(Taker::Foreign), UP));
         assert!(!should_restore(Close::Activated(Taker::OwnOther), UP));
     }

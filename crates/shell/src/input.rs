@@ -43,35 +43,55 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
             });
             click_windows(hwnd, kind, wins, active);
         }
-        Kind::Pin(i) => {
-            let (target, wins, active) = STATE.with(|s| {
-                let s = s.borrow();
-                let ws: Vec<HWND> = pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect();
-                (s.pins[i].target.clone(), ws, s.active)
-            });
-            if target.is_none() {
-                let c = client_rect(hwnd);
-                let r =
-                    STATE.with(|s| layout(&c, &s.borrow()).into_iter().find(|b| b.kind == Kind::Pin(i)).map(|b| b.r));
-                if let Some(r) = r {
-                    let mut tl = POINT { x: r.left, y: r.top };
-                    let mut br = POINT { x: r.right, y: r.bottom };
-                    let _ = ClientToScreen(hwnd, &mut tl);
-                    let _ = ClientToScreen(hwnd, &mut br);
-                    show_popup(hwnd, i, vec![], RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y });
-                }
-                return;
-            }
-            if wins.is_empty() {
-                if let Some(t) = target {
-                    let t = wide(&t);
-                    ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
-                }
-            } else {
-                click_windows(hwnd, kind, wins, active);
+        Kind::Pin(i) => open_pin(hwnd, i, kind),
+        Kind::Overflow => {
+            let (pins, wins) = STATE.with(|s| hidden(hwnd, &s.borrow()));
+            if let Some(r) = button_screen_rect(hwnd, Kind::Overflow) {
+                show_list(hwnd, pins, wins, r);
             }
         }
         Kind::Clock => {}
+    }
+}
+
+/// Rows of the overflow popup: the pins with no button on the bar, then one window for each
+/// window group with no button (its title window; clicking the row opens the whole group).
+fn hidden(hwnd: HWND, s: &State) -> (Vec<usize>, Vec<HWND>) {
+    // SAFETY: GetClientRect only reads the bar window; it pumps no messages.
+    let c = unsafe { client_rect(hwnd) };
+    let g = Groups::of(s);
+    let (pins, grps) = hidden_items(&layout_for(&c, s, &g), s.pins.len(), g.grp.len());
+    let wins = grps.into_iter().filter_map(|i| labels::title_win(&s.wins, s.active, Kind::Win(i), &g));
+    (pins, wins.map(|j| s.wins[j].hwnd).collect())
+}
+
+/// Pin and window-group indices without a button among `shown`, each in bar order.
+fn hidden_items(shown: &[Btn], pins: usize, groups: usize) -> (Vec<usize>, Vec<usize>) {
+    let vis = |k: Kind| shown.iter().any(|b| b.kind == k);
+    ((0..pins).filter(|&i| !vis(Kind::Pin(i))).collect(), (0..groups).filter(|&g| !vis(Kind::Win(g))).collect())
+}
+
+/// Click on pin `i`: launch it, or show its running windows or its group items in a popup
+/// anchored to the button `at` (the pin itself, or the overflow button when it is hidden).
+pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
+    let Some((target, wins, active)) = STATE.with(|s| {
+        let s = s.borrow();
+        let ws: Vec<HWND> = pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect();
+        s.pins.get(i).map(|p| (p.target.clone(), ws, s.active))
+    }) else {
+        return;
+    };
+    match target {
+        None => {
+            if let Some(r) = button_screen_rect(hwnd, at) {
+                show_popup(hwnd, i, vec![], r);
+            }
+        }
+        Some(t) if wins.is_empty() => {
+            let t = wide(&t);
+            ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+        }
+        Some(_) => click_windows(hwnd, at, wins, active),
     }
 }
 
@@ -97,4 +117,35 @@ pub(crate) unsafe fn button_screen_rect(hwnd: HWND, kind: Kind) -> Option<RECT> 
     let _ = ClientToScreen(hwnd, &mut tl);
     let _ = ClientToScreen(hwnd, &mut br);
     Some(RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::tests::base;
+    use crate::layout::{compute, LayoutIn};
+
+    #[test]
+    fn hidden_items_are_the_rest_in_bar_order() {
+        // 3 pins and 4 groups on a bar with room for Start and four more slots.
+        let i = LayoutIn { pins: 3, wins: 4, w: 100 + 24 + 5 * 48 - 4, ..base() };
+        let shown = compute(&i);
+        let kinds: Vec<Kind> = shown.iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [Kind::Start, Kind::Pin(0), Kind::Pin(1), Kind::Pin(2), Kind::Overflow, Kind::Clock]);
+        assert_eq!(hidden_items(&shown, 3, 4), (vec![], vec![0, 1, 2, 3]));
+        // Fewer slots: the last pins join the hidden list, still in order.
+        let shown = compute(&LayoutIn { w: 100 + 24 + 3 * 48 - 4, ..i });
+        assert_eq!(hidden_items(&shown, 3, 4), (vec![1, 2], vec![0, 1, 2, 3]));
+        // Every pin and group is either on the bar or in the list, never both.
+        for w in 0..600 {
+            let shown = compute(&LayoutIn { w, ..LayoutIn { pins: 3, wins: 4, ..base() } });
+            let (hp, hg) = hidden_items(&shown, 3, 4);
+            for p in 0..3 {
+                assert!(hp.contains(&p) != shown.iter().any(|b| b.kind == Kind::Pin(p)), "{w} pin {p}");
+            }
+            for g in 0..4 {
+                assert!(hg.contains(&g) != shown.iter().any(|b| b.kind == Kind::Win(g)), "{w} group {g}");
+            }
+        }
+    }
 }

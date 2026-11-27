@@ -58,3 +58,4 @@ hook, on-disk search index.
 
 ## Changes
 - 2026-11-18: raised to include the Start menu, autostart, floating bar and window labels; backdrop is implemented plus an opacity setting (approved by the user)
+- 2026-11-27: Start footer, popover style system (Windows 11 base) and Recommended/All sections added at the user's request
