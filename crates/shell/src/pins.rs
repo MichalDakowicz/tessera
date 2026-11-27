@@ -46,7 +46,7 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
             });
             Some(Pin {
                 exe,
-                icon: file_icon(&resolved),
+                icon: pin_icon(&resolved, is_app),
                 img: image(&|| shellimg::from_path(&resolved, px)),
                 ..blank(name, Some(path.clone()))
             })

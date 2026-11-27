@@ -38,6 +38,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Keeps vivid custom text colours true at letter edges, with no faint light fringe
 - Brings back the Start search hint when you clear the box, and hides it while typing with an IME
 - Clicking anywhere in the Start search box puts the cursor in it
+- Shows a generic app or folder icon on pins whose target is missing
 - Start opens next to its button on every screen edge and stays in the monitor work area
 - Clicking the Start button again closes the menu
 - Moves through Start tiles and search results with the arrow keys and opens them with Enter
