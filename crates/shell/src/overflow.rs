@@ -188,7 +188,23 @@ mod tests {
         let overflow = kinds.last() == Some(&Kind::Overflow);
         let shown = kinds.len() - overflow as usize;
         assert_eq!(kinds[..shown], all[..shown]);
-        assert_eq!(overflow, shown < all.len() && !kinds.is_empty(), "{len}");
+        // Start stays whenever the space between the pads can hold it.
+        let clock = if horiz { 100 } else { 48 };
+        let start_fits = len - clock - 24 >= 44;
+        assert_eq!(kinds.first() == Some(&Kind::Start), start_fits, "{len}");
+        // Overflow exactly when something is hidden and a slot is left after Start for it.
+        assert_eq!(overflow, shown < all.len() && kinds.len() > start_fits as usize, "{len}");
+        assert!(!overflow || kinds.len() >= 2);
+    }
+
+    #[test]
+    fn start_never_overflows() {
+        // Room for Start and one more slot: Start stays, the overflow slot takes the other.
+        let v = compute(&LayoutIn { w: 100 + 24 + 44 + 4 + 44, ..base() });
+        assert_eq!(v.iter().map(|b| b.kind).collect::<Vec<_>>(), [Kind::Start, Kind::Overflow, Kind::Clock]);
+        // Room for Start alone: Start, nothing else.
+        let v = compute(&LayoutIn { w: 100 + 24 + 44, ..base() });
+        assert_eq!(v.iter().map(|b| b.kind).collect::<Vec<_>>(), [Kind::Start, Kind::Clock]);
     }
 
     #[test]

@@ -64,6 +64,7 @@ const LABEL_MIN: i32 = 30;
 /// The full bar breadth is the hit area; the visible face is inset by the painter.
 /// Buttons never reach the clock or the bar end: titles shrink first, then the buttons that
 /// still do not fit leave the bar and the last visible slot becomes `Kind::Overflow`.
+/// Start never overflows: it is placed first whenever it fits, and the rest share what is left.
 pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     let horiz = is_horizontal(i.edge);
     let thick = thickness(i.icon, i.dpi);
@@ -85,13 +86,8 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
                 _ => false,
             }
     };
-    let kinds = || {
-        i.show_start
-            .then_some(Kind::Start)
-            .into_iter()
-            .chain((0..i.pins).map(Kind::Pin))
-            .chain((0..i.wins).map(Kind::Win))
-    };
+    // Pins, then window groups: the buttons that shrink and overflow. Start is never among them.
+    let kinds = || (0..i.pins).map(Kind::Pin).chain((0..i.wins).map(Kind::Win));
     let clock_len = match (i.show_clock, horiz) {
         (false, _) => 0,
         (true, true) => scale(100, i.dpi),
@@ -107,12 +103,16 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     } else {
         (bw + scale(LABEL_LINE, i.dpi), bw + scale(LABEL_LINE, i.dpi))
     };
+    // Start comes first and stays whenever it fits at all; the rest fit into what is left.
+    let start = i.show_start && limit - pad >= bw;
+    let avail = limit - pad - if start { bw + gap } else { 0 };
     let n = kinds().count();
     let k = kinds().filter(|&k| labelled(k)).count();
-    let f = overflow::fit(n, k, bw, full, min_label, gap, limit - pad);
+    let f = overflow::fit(n, k, bw, full, min_label, gap, avail);
     let titled = |k: Kind| labelled(k) && f.lw > bw;
-    let slots = f.shown + f.overflow as usize;
-    let len = kinds().take(f.shown).map(|k| if titled(k) { f.lw } else { bw }).sum::<i32>()
+    let slots = start as usize + f.shown + f.overflow as usize;
+    let len = start as i32 * bw
+        + kinds().take(f.shown).map(|k| if titled(k) { f.lw } else { bw }).sum::<i32>()
         + f.overflow as i32 * bw
         + (slots as i32 - 1).max(0) * gap;
     // Left anchors the group at the start of the bar (the default); Center is the Windows 11 look.
@@ -122,7 +122,8 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     }
     let mut v = Vec::with_capacity(slots + 1);
     let shown = kinds().take(f.shown).map(|k| (k, titled(k)));
-    for (kind, label) in shown.chain(f.overflow.then_some((Kind::Overflow, false))) {
+    let start = start.then_some((Kind::Start, false));
+    for (kind, label) in start.into_iter().chain(shown).chain(f.overflow.then_some((Kind::Overflow, false))) {
         let l = if label { f.lw } else { bw };
         v.push(Btn { r: mk(pos, l), kind, label });
         pos += l + gap;
