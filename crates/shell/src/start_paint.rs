@@ -35,14 +35,14 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
     let mem = frame.mem;
     // Nothing to draw (the menu is already closed): leave the window as it is.
-    if !is_open() {
+    let Some(edit) = menu_edit(hwnd) else {
         surface::cancel(frame);
         let _ = EndPaint(hwnd, &ps);
         return;
-    }
+    };
 
     // Per-frame data, taken once: the mode, the field rectangle and the result rows.
-    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
+    let searching = is_searching(edit);
     let prep = STATE.with(|s| {
         let s = s.borrow();
         START.with(|st| {
@@ -96,9 +96,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     }
                     for (i, row) in list.iter().enumerate() {
                         let r = row_rect(i, &c, &m);
-                        if st.sel == i || st.hover == Some(i) {
+                        if st.sel == Some(i) || st.hover == Some(i) {
                             fill(mem, &r, sel_bg);
-                            if st.sel == i {
+                            if st.sel == Some(i) {
                                 let bar = RECT {
                                     left: r.left,
                                     top: r.top + sc(&s, 8),
@@ -144,7 +144,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     for (i, t) in s.start_tiles.iter().enumerate() {
                         let r = tile_rect(i, &c, &m);
                         let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
-                        if st.hover == Some(i) {
+                        if st.sel == Some(i) || st.hover == Some(i) {
                             let mut inner = r;
                             let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));
                             fill(mem, &inner, sel_bg);

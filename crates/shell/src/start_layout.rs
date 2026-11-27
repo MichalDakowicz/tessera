@@ -77,8 +77,12 @@ pub(super) fn max_rows(c: &RECT, m: &Metrics) -> usize {
     (((c.bottom - m.top - m.pad) / m.row).max(1)) as usize
 }
 
+pub(super) fn tile_cols(c: &RECT, m: &Metrics) -> usize {
+    ((c.right - m.pad * 2) / m.tile_w).max(1) as usize
+}
+
 pub(super) fn tile_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
-    let cols = (((c.right - m.pad * 2) / m.tile_w).max(1)) as usize;
+    let cols = tile_cols(c, m);
     let (col, row) = ((i % cols) as i32, (i / cols) as i32);
     let x = m.pad + col * m.tile_w;
     let y = m.top + row * m.tile_h;

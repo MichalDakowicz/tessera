@@ -37,3 +37,4 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Clicking anywhere in the Start search box puts the cursor in it
 - Start opens next to its button on every screen edge and stays in the monitor work area
 - Clicking the Start button again closes the menu
+- Moves through Start tiles and search results with the arrow keys and opens them with Enter

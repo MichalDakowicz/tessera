@@ -16,6 +16,8 @@ use tessera_core::SearchSort;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Shell::SetWindowSubclass;
 
+#[path = "start_keys.rs"]
+mod start_keys;
 #[path = "start_layout.rs"]
 mod start_layout;
 #[path = "start_open.rs"]
@@ -44,12 +46,13 @@ struct Start {
     edit: HWND,
     index: Vec<Entry>,
     results: Vec<usize>,
-    sel: usize,
+    sel: Option<usize>,
     hover: Option<usize>,
     icons: HashMap<String, HICON>,
     brush: HBRUSH,
     sort: SearchSort,
     scanning: bool,
+    closing: bool,
     /// Where the folder scan leaves its result before posting `WM_START_FILES`. Shared with the
     /// scan thread, so the list is freed with whichever side lets go last, even if the menu
     /// closes before the notice arrives.
@@ -89,19 +92,30 @@ pub unsafe fn toggle_menu(bar: HWND, button: RECT) {
     let closed_at = FOCUS_LOSS_CLOSE.take();
     // SAFETY: the live menu belongs to this thread and the state borrow has ended.
     if let Some(win) = open {
-        let _ = DestroyWindow(win);
+        dismiss(win, false);
     } else if !just_lost_focus(closed_at, GetTickCount64()) {
         show(bar, button);
     }
 }
 
-unsafe fn close_on_focus_loss(hwnd: HWND) {
-    let open = START.with(|st| st.borrow().as_ref().is_some_and(|st| st.win == hwnd));
-    // SAFETY: only dismiss the current menu, after releasing the state borrow.
-    if open {
-        FOCUS_LOSS_CLOSE.set(Some(GetTickCount64()));
+unsafe fn dismiss(hwnd: HWND, focus_loss: bool) {
+    let close = START.with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
+        st.closing = true;
+        true
+    });
+    // SAFETY: the menu belongs to this thread. The borrow is over and closing guards re-entry.
+    if close {
+        if focus_loss {
+            FOCUS_LOSS_CLOSE.set(Some(GetTickCount64()));
+        }
         let _ = DestroyWindow(hwnd);
     }
+}
+
+fn menu_edit(hwnd: HWND) -> Option<HWND> {
+    START.with(|st| st.borrow().as_ref().filter(|st| st.win == hwnd && !st.closing).map(|st| st.edit))
 }
 
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
@@ -184,12 +198,13 @@ unsafe fn show(bar: HWND, button: RECT) {
             edit,
             index: scan_apps(),
             results: Vec::new(),
-            sel: 0,
+            sel: None,
             hover: None,
             icons: HashMap::new(),
             brush: CreateSolidBrush(bg),
             sort,
             scanning,
+            closing: false,
             files: files.clone(),
             cancel: cancel.clone(),
         });
