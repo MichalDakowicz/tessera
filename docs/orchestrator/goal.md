@@ -1,6 +1,6 @@
 # Goal
 
-_Set 2026-11-18 · status: active · 18/28 bars met_
+_Set 2026-11-18 · status: active · 17/28 bars met_
 
 **Goal.** The taskbar and the Start menu are usable every day and can be restyled from
 tessera-config: every visual setting applies live, without a restart, and looks right in
@@ -34,7 +34,7 @@ hook, on-disk search index.
 
 ### Looks
 - [x] No raw colour literals in paint code; bar, popups and Start take colours from one palette resolved from the theme · proof: grep of crates/shell/src finds none outside tests; audit 1
-- [x] Light and dark both look right on the bar, popups and Start menu; no clipped or overlapping text, icons centred · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): explicit Light and Dark screenshots, no clipped/overlapping text, icons centred (one cosmetic: search caret over the hint's first letter — fix in progress on fix/start-caret)
+- [ ] Light and dark both look right on the bar, popups and Start menu; no clipped or overlapping text, icons centred · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): explicit Light and Dark screenshots, no clipped/overlapping text, icons centred (one cosmetic: search caret over the hint's first letter — fix in progress on fix/start-caret); pending: search caret overlap fix verified on screen (fix/start-caret)
 - [ ] tessera-config shows plain labels (not enum names), settings grouped in sections, a reset-to-defaults action, and every new setting · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): all pages checked; plain labels, section headers, "Reset appearance and taskbar…" present; gap: Start footer account setting not exposed yet (comes with the popover style work)
 
 ### Feels
