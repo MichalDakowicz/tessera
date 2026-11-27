@@ -21,6 +21,7 @@ thread_local! {
     /// An IME composition is in progress in the search box (the box can be empty meanwhile).
     static COMPOSING: Cell<bool> = const { Cell::new(false) };
     /// Whether the hint was showing when last checked, to repaint only when that flips.
+    static INITED: Cell<bool> = const { Cell::new(false) };
     static SHOWN: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -31,14 +32,18 @@ pub(crate) fn init() {
     SHOWN.with(|c| c.set(true));
     // SAFETY: plain per-thread initialisation, no pointers involved.
     unsafe {
-        let _ = BufferedPaintInit();
+        if BufferedPaintInit().is_ok() {
+            INITED.with(|v| v.set(true));
+        }
     }
 }
 
 pub(crate) fn exit() {
     // SAFETY: pairs the `BufferedPaintInit` of `init`.
     unsafe {
-        let _ = BufferedPaintUnInit();
+        if INITED.with(|v| v.replace(false)) {
+            let _ = BufferedPaintUnInit();
+        }
     }
 }
 
@@ -143,26 +148,12 @@ pub(crate) fn redraws(msg: u32, wparam: WPARAM) -> bool {
     const WM_UNDO: u32 = 0x0304;
     const EM_SETSEL: u32 = 0x00B1;
     const EM_REPLACESEL: u32 = 0x00C2;
-    const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
     const WM_IME_COMPOSITION: u32 = 0x010F;
     match msg {
         WM_MOUSEMOVE => wparam.0 & 1 != 0,
-        WM_CHAR
-        | WM_KEYDOWN
-        | WM_SETTEXT
-        | WM_SETFOCUS
-        | WM_KILLFOCUS
-        | WM_LBUTTONDOWN
-        | WM_LBUTTONUP
-        | WM_LBUTTONDBLCLK
-        | WM_CUT
-        | WM_PASTE
-        | WM_CLEAR
-        | WM_UNDO
-        | EM_SETSEL
-        | EM_REPLACESEL
-        | WM_IME_COMPOSITION
-        | WM_IME_ENDCOMPOSITION => true,
+        WM_CHAR | WM_KEYDOWN | WM_SETTEXT | WM_SETFOCUS | WM_KILLFOCUS | WM_LBUTTONDOWN | WM_LBUTTONUP
+        | WM_LBUTTONDBLCLK | WM_CUT | WM_PASTE | WM_CLEAR | WM_UNDO | EM_SETSEL | EM_REPLACESEL
+        | WM_IME_COMPOSITION => true,
         _ => false,
     }
 }
@@ -180,6 +171,7 @@ mod tests {
         assert!(!redraws(WM_MOUSEMOVE, WPARAM(0)));
         assert!(!redraws(WM_PAINT, WPARAM(0)));
         assert!(!redraws(WM_TIMER, WPARAM(0)));
+        assert!(!redraws(0x010E, WPARAM(0)));
     }
 
     #[test]

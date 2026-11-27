@@ -96,6 +96,10 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         return LRESULT(0);
     }
     match msg {
+        start::WM_START_FILES => {
+            start::files_ready();
+            LRESULT(0)
+        }
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)

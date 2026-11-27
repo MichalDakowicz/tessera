@@ -45,9 +45,10 @@ pub(super) unsafe extern "system" fn edit_proc(
 unsafe fn recompute(hwnd: HWND) {
     let c = client_rect(hwnd);
     let rows = STATE.with(|s| max_rows(&c, &metrics(&s.borrow())));
-    let edit = START.with(|st| {
+    let edit = START.with(|st| st.borrow().as_ref().map(|st| st.edit));
+    let q = edit.map(edit_text).unwrap_or_default();
+    START.with(|st| {
         st.borrow_mut().as_mut().map(|st| {
-            let q = edit_text(st.edit);
             st.results = search(&st.index, &q, st.sort, rows);
             st.sel = 0;
             st.hover = None;
@@ -71,11 +72,12 @@ unsafe fn open_path(path: &str) {
 
 /// Launch item `i` of the current view and close the menu.
 unsafe fn activate(hwnd: HWND, i: usize) {
+    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
     let path = STATE.with(|s| {
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            if is_searching(st.edit) {
+            if searching {
                 st.results.get(i).map(|&r| st.index[r].path.clone())
             } else {
                 s.borrow().start_tiles.get(i).and_then(|t| t.target.clone())
@@ -106,13 +108,13 @@ unsafe fn focus_field(hwnd: HWND, lparam: LPARAM) {
 unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let p = point(lparam);
     let c = client_rect(hwnd);
+    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let searching = is_searching(st.edit);
             let n = if searching { st.results.len().min(max_rows(&c, &m)) } else { item_count(st, &s, false) };
             (0..n).find(|&i| {
                 let mut r = item_rect(i, searching, &c, &m);
@@ -221,6 +223,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             surface::release(surface::Slot::Start);
             START.with(|st| {
                 if let Some(mut st) = st.borrow_mut().take() {
+                    st.cancel.store(true, Ordering::Relaxed);
                     for (_, h) in st.icons.drain() {
                         if !h.is_invalid() {
                             let _ = DestroyIcon(h);
