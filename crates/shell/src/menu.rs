@@ -1,6 +1,7 @@
 //! The bar context menu and the lookups behind it.
 
 use super::*;
+use std::os::windows::ffi::OsStrExt;
 
 pub(crate) const CMD_CLOSE: usize = 1;
 pub(crate) const CMD_SETTINGS: usize = 2;
@@ -109,7 +110,8 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
 /// Launch tessera-config.exe from tessera.exe's folder. Call with no state borrow held.
 pub(crate) unsafe fn open_settings(owner: Option<HWND>) {
     if let Some(exe) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("tessera-config.exe"))) {
-        let d = wide(&exe.to_string_lossy());
+        // Kept as UTF-16 end to end, so a path that is not valid Unicode still resolves.
+        let d: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: `d` is terminated and outlives the call.
         ShellExecuteW(owner, w!("open"), PCWSTR(d.as_ptr()), None, None, SW_SHOWNORMAL);
     }
