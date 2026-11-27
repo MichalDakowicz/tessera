@@ -42,3 +42,4 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Start menu has a power button with lock, sign out, sleep, restart and shut down
 - Asks before signing out, restarting or shutting down from the Start power button
 - Start menu opens tessera settings from its footer
+- Reaches the Start footer buttons with Tab or Down and opens them with Enter

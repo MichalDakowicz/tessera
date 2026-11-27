@@ -25,6 +25,9 @@ unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
         if !q.is_empty() || reset_selection {
             st.hover = None;
         }
+        if reset_selection {
+            st.foot_sel = None;
+        }
     });
     if reset_selection {
         if start_edit::wanted() {
@@ -124,12 +127,14 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             match VIRTUAL_KEY(wparam.0 as u16) {
                 VK_ESCAPE => dismiss(hwnd, false),
                 VK_RETURN => {
-                    let sel = START.with(|st| st.borrow().as_ref().and_then(|s| s.sel));
-                    if let Some(sel) = sel {
-                        activate(hwnd, sel);
+                    let sel = START.with(|st| st.borrow().as_ref().map(|s| (s.foot_sel, s.sel)));
+                    match sel {
+                        Some((Some(f), _)) => start_footer::activate(hwnd, f),
+                        Some((None, Some(i))) => activate(hwnd, i),
+                        _ => {}
                     }
                 }
-                key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) => move_selection(hwnd, key),
+                key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_TAB) => move_selection(hwnd, key),
                 _ => {}
             }
             LRESULT(0)

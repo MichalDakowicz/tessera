@@ -1,6 +1,40 @@
-//! Keyboard movement in the current Start view.
+//! Keyboard movement in the current Start view and its footer.
 
 use super::*;
+
+/// Where the footer selection goes on `key` from `foot` (`None` is the content above). Tab and
+/// Shift+Tab cycle content, settings, power; Down from the content's last row (`at_bottom`)
+/// enters the footer, Up leaves it, Left and Right move inside it. `None` when the key is not
+/// the footer's to handle.
+fn foot_step(foot: Option<Foot>, key: VIRTUAL_KEY, shift: bool, at_bottom: bool) -> Option<Option<Foot>> {
+    use Foot::*;
+    Some(match (foot, key) {
+        (None, VK_TAB) => Some(if shift { Power } else { Settings }),
+        (Some(Settings), VK_TAB) => (!shift).then_some(Power),
+        (Some(Power), VK_TAB) => shift.then_some(Settings),
+        (None, VK_DOWN) if at_bottom => Some(Settings),
+        (None, _) => return None,
+        (Some(_), VK_UP) => None,
+        (Some(_), VK_LEFT) => Some(Settings),
+        (Some(_), VK_RIGHT) => Some(Power),
+        (f, _) => f,
+    })
+}
+
+/// Whether `sel` is on the last row of `len` items in `cols` columns, or there is nothing to
+/// select, so Down has nowhere to go but the footer.
+fn on_last_row(sel: Option<usize>, len: usize, cols: usize) -> bool {
+    match (sel, len.checked_sub(1)) {
+        (_, None) => true,
+        (Some(i), Some(last)) => i / cols.max(1) >= last / cols.max(1),
+        (None, Some(_)) => false,
+    }
+}
+
+/// The footer button holding the keyboard selection in the open menu, if any.
+pub(super) fn foot_sel() -> Option<Foot> {
+    START.with(|st| st.borrow().as_ref().and_then(|st| st.foot_sel))
+}
 
 fn navigate(sel: Option<usize>, len: usize, cols: usize, key: VIRTUAL_KEY) -> Option<usize> {
     let last = len.checked_sub(1)?;
@@ -19,6 +53,7 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
     let Some(edit) = menu_edit(hwnd) else { return };
     // SAFETY: read the controls on the owning UI thread, before borrowing menu or bar state.
     let searching = is_searching(edit);
+    let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
     let c = client_rect(hwnd);
     let (tiles, m) = STATE.with(|s| {
         let s = s.borrow();
@@ -29,6 +64,9 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
         let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
         let (n, cols) =
             if searching { (st.results.len().min(max_rows(&c, &m)), 1) } else { (tiles, tile_cols(&c, &m)) };
+        if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols)) {
+            return std::mem::replace(&mut st.foot_sel, foot) != foot;
+        }
         let old = st.sel;
         st.sel = navigate(old, n, cols, key);
         st.sel != old
@@ -56,6 +94,40 @@ mod tests {
         assert_eq!(navigate(Some(9), 12, 5, VK_UP), Some(4));
         assert_eq!(navigate(Some(9), 12, 5, VK_DOWN), Some(11));
         assert_eq!(navigate(Some(4), 12, 5, VK_UP), Some(0));
+    }
+
+    #[test]
+    fn tab_cycles_content_settings_power() {
+        use Foot::*;
+        assert_eq!(foot_step(None, VK_TAB, false, false), Some(Some(Settings)));
+        assert_eq!(foot_step(Some(Settings), VK_TAB, false, false), Some(Some(Power)));
+        assert_eq!(foot_step(Some(Power), VK_TAB, false, false), Some(None));
+        assert_eq!(foot_step(None, VK_TAB, true, false), Some(Some(Power)));
+        assert_eq!(foot_step(Some(Power), VK_TAB, true, false), Some(Some(Settings)));
+        assert_eq!(foot_step(Some(Settings), VK_TAB, true, false), Some(None));
+    }
+
+    #[test]
+    fn down_past_last_row_enters_footer_and_up_leaves() {
+        use Foot::*;
+        assert_eq!(foot_step(None, VK_DOWN, false, true), Some(Some(Settings)));
+        assert_eq!(foot_step(None, VK_DOWN, false, false), None);
+        assert_eq!(foot_step(None, VK_RIGHT, false, true), None);
+        assert_eq!(foot_step(Some(Settings), VK_RIGHT, false, false), Some(Some(Power)));
+        assert_eq!(foot_step(Some(Power), VK_LEFT, false, false), Some(Some(Settings)));
+        assert_eq!(foot_step(Some(Power), VK_DOWN, false, false), Some(Some(Power)));
+        assert_eq!(foot_step(Some(Power), VK_UP, false, false), Some(None));
+    }
+
+    #[test]
+    fn last_row_of_grid_and_list() {
+        assert!(on_last_row(None, 0, 5));
+        assert!(!on_last_row(None, 12, 5));
+        assert!(!on_last_row(Some(9), 12, 5));
+        assert!(on_last_row(Some(10), 12, 5));
+        assert!(on_last_row(Some(11), 12, 5));
+        assert!(!on_last_row(Some(1), 3, 1));
+        assert!(on_last_row(Some(2), 3, 1));
     }
 
     #[test]

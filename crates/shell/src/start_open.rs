@@ -125,9 +125,8 @@ unsafe extern "system" fn edit_proc(
         WM_KEYDOWN => {
             let key = VIRTUAL_KEY(wparam.0 as u16);
             match key {
-                VK_TAB => return LRESULT(0),
-                VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE => {}
-                VK_LEFT | VK_RIGHT if !is_searching(hwnd) => {}
+                VK_TAB | VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE => {}
+                VK_LEFT | VK_RIGHT if !is_searching(hwnd) || start_keys::foot_sel().is_some() => {}
                 _ => return redraw_edit(hwnd, msg, wparam, lparam),
             }
             // No state borrow is held while forwarding the key to the parent.

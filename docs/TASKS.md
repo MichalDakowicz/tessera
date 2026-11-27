@@ -35,5 +35,5 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 
 ## 3. Start menu (`feat/start-menu`)
 - [ ] anchoring on all edges, focus loss, keyboard
-- [ ] power row and tessera settings entry
+- [x] power row and tessera settings entry — footer_sits_at_the_bottom_and_shrinks_the_rows, footer_rects_scale_with_dpi, settings_never_overlaps_power_on_a_narrow_menu, footer_hit_matches_button_rects, menu_commands_round_trip_and_zero_is_cancel, confirms_sign_out_restart_and_shut_down_only, dispatches_each_action_to_its_call, tab_cycles_content_settings_power, down_past_last_row_enters_footer_and_up_leaves, last_row_of_grid_and_list (de4cd67 + keyboard follow-up)
 - [ ] search finds Store apps without a Start Menu shortcut (typing "cal" does not find Calculator)
