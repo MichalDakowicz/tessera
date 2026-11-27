@@ -27,6 +27,11 @@ fn wide(s: &str) -> Vec<u16> {
 /// The shell is asked for twice the size and the result is scaled down with
 /// bicubic filtering; its own scaler at exactly `px` is visibly rougher. The
 /// shell bitmap has straight alpha, which GDI+ converts correctly.
+///
+/// # Safety
+///
+/// COM and GDI+ must be initialized on the calling thread; `GetDIBits` writes into a `bw * bh * 4`
+/// byte buffer before `bmp` is deleted.
 unsafe fn item_image(parsing_name: &str, px: i32) -> Option<Img> {
     let w = wide(parsing_name);
     let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None::<&IBindCtx>).ok()?;
@@ -63,16 +68,29 @@ unsafe fn item_image(parsing_name: &str, px: i32) -> Option<Img> {
 }
 
 /// Icon for a file or folder path.
+///
+/// # Safety
+///
+/// COM and GDI+ must be initialized on the calling thread.
 pub unsafe fn from_path(path: &Path, px: i32) -> Option<Img> {
     item_image(&path.to_string_lossy(), px)
 }
 
 /// Icon for a packaged or registered app by its AppUserModelID.
+///
+/// # Safety
+///
+/// COM and GDI+ must be initialized on the calling thread.
 pub unsafe fn from_aumid(aumid: &str, px: i32) -> Option<Img> {
     item_image(&format!(r"shell:AppsFolder\{aumid}"), px)
 }
 
 /// The window's explicit AppUserModelID, if it set one.
+///
+/// # Safety
+///
+/// COM must be initialized on the calling thread; `hwnd` may be any window handle, and `CoTaskMemFree`
+/// frees `s` once.
 pub unsafe fn window_aumid(hwnd: HWND) -> Option<String> {
     let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
     // PKEY_AppUserModel_ID
@@ -85,6 +103,10 @@ pub unsafe fn window_aumid(hwnd: HWND) -> Option<String> {
 }
 
 /// AppUserModelID of a packaged (MSIX/Store) app that owns `hwnd`'s process.
+///
+/// # Safety
+///
+/// `hwnd` may be any window handle; `buf` holds `len` = 130 `u16`s and `proc` is closed before return.
 pub unsafe fn process_aumid(hwnd: HWND) -> Option<String> {
     use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};

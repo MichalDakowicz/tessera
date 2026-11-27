@@ -37,6 +37,10 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
 
 /// The config file changed: apply it if it is different from the current one.
 /// A file that exists but cannot be read keeps the current config.
+///
+/// # Safety
+///
+/// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
 pub(crate) unsafe fn reload(hwnd: HWND) {
     if let Some(cfg) = load_config() {
         apply_config(hwnd, cfg, false);
@@ -45,6 +49,10 @@ pub(crate) unsafe fn reload(hwnd: HWND) {
 
 /// The Windows pins changed: with pin sync on they must be rebuilt even if config.json did
 /// not; with it off they are not shown, so this is an ordinary reload.
+///
+/// # Safety
+///
+/// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
 pub(crate) unsafe fn reload_pins(hwnd: HWND) {
     if let Some(cfg) = load_config() {
         let force = cfg.taskbar.sync_windows_pins;
@@ -55,6 +63,11 @@ pub(crate) unsafe fn reload_pins(hwnd: HWND) {
 /// Make `cfg` the current config, redoing only what changed. `force_pins`
 /// rebuilds pins regardless (first run, Windows pin changes). No STATE borrow
 /// is held across the popup close, which pumps messages.
+///
+/// # Safety
+///
+/// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow
+/// held across `popup::close`, `ReleaseCapture`, `material::apply_all`, or `start::retheme`.
 pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     let d = STATE.with(|s| diff(&s.borrow().cfg, &cfg));
     if !d.changed && !force_pins {

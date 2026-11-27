@@ -113,6 +113,9 @@ fn parse_favorites(b: &[u8], dir_has: &dyn Fn(&str) -> bool) -> Vec<Found> {
         .collect()
 }
 
+/// # Safety
+///
+/// Queries HKCU with static `w!` names, sizes `buf` from the reported byte length, and closes `key`.
 unsafe fn read_favorites() -> Option<Vec<u8>> {
     let mut key = HKEY::default();
     if RegOpenKeyExW(HKEY_CURRENT_USER, TASKBAND, None, KEY_READ, &mut key).is_err() {
@@ -132,6 +135,11 @@ unsafe fn read_favorites() -> Option<Vec<u8>> {
 }
 
 /// Target exe of a `.lnk`, so windows can be grouped under its pin.
+///
+/// # Safety
+///
+/// COM must be initialized on the calling thread; `w` is NUL-terminated for `Load` and `buf` is a
+/// 520-`u16` stack buffer for `GetPath`.
 pub unsafe fn lnk_exe(path: &Path) -> Option<String> {
     let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
     let file: IPersistFile = link.cast().ok()?;
@@ -145,6 +153,10 @@ pub unsafe fn lnk_exe(path: &Path) -> Option<String> {
 }
 
 /// The Windows taskbar pins as slots, in the Windows order.
+///
+/// # Safety
+///
+/// Reads HKCU `Taskband\Favorites` via `read_favorites` and inspects local `.lnk` files.
 pub unsafe fn read() -> Vec<Slot> {
     let dir = pinned_dir();
     let Some(blob) = read_favorites() else { return vec![] };
@@ -182,6 +194,10 @@ pub struct Watch {
 }
 
 impl Watch {
+    /// # Safety
+    ///
+    /// Creates `dir`, `reg_event`, and `key` handles owned by `Watch` and closed in `Drop`; `d` is
+    /// NUL-terminated for `FindFirstChangeNotificationW`.
     pub unsafe fn new() -> Option<Watch> {
         let d: Vec<u16> = pinned_dir().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
         let dir = FindFirstChangeNotificationW(
@@ -198,6 +214,9 @@ impl Watch {
         Some(w)
     }
 
+    /// # Safety
+    ///
+    /// `self.key` and `self.reg_event` are live handles owned by `Watch` until `Drop`.
     unsafe fn rearm_reg(&self) {
         let _ = RegNotifyChangeKeyValue(self.key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(self.reg_event), true);
     }
@@ -207,6 +226,11 @@ impl Watch {
     }
 
     /// Call after one of the handles fired.
+    ///
+    /// # Safety
+    ///
+    /// `self.dir`, `self.reg_event`, and `self.key` are live handles owned by `Watch`; `which` is
+    /// one of `self.handles()`.
     pub unsafe fn rearm(&self, which: HANDLE) {
         if which == self.dir {
             let _ = FindNextChangeNotification(self.dir);
@@ -218,6 +242,7 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
+        // SAFETY: `dir`, `reg_event`, and `key` are live handles owned by `Watch` and closed once.
         unsafe {
             let _ = FindCloseChangeNotification(self.dir);
             let _ = CloseHandle(self.reg_event);
@@ -274,6 +299,7 @@ mod live {
     #[test]
     #[ignore]
     fn print_pins() {
+        // SAFETY: initializes COM on this test thread before calling `read` and `lnk_exe`.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(
                 None,
