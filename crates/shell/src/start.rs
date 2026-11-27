@@ -77,6 +77,14 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
+/// Close the Start window on its UI thread. DestroyWindow dispatches with no state borrowed.
+pub(crate) unsafe fn close() {
+    let win = START.with(|s| s.borrow().as_ref().map(|s| s.win));
+    if let Some(win) = win {
+        let _ = DestroyWindow(win);
+    }
+}
+
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
 pub unsafe fn apply_material() {
     let h = START.with(|st| st.borrow().as_ref().map(|st| st.win));
