@@ -7,6 +7,22 @@ pub(crate) const POPUP_CLASS: PCWSTR = w!("TesseraPopup");
 thread_local! {
     /// The app that was foreground when the popup opened, for Escape to hand focus back to.
     static PREV: std::cell::Cell<focus::Saved> = const { std::cell::Cell::new(focus::Saved::NONE) };
+    /// The popup already being closed, so a close path that reenters another (Escape's hand
+    /// back sends WM_ACTIVATE) does not destroy it a second time.
+    static CLOSING: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Claim the close of `hwnd`: true for the first caller only, until the window is destroyed.
+fn claim_close(hwnd: HWND) -> bool {
+    CLOSING.replace(hwnd) != hwnd
+}
+
+/// Close `hwnd` unless another path already does. `DestroyWindow` pumps messages, so call it
+/// with no STATE borrow held.
+unsafe fn close_once(hwnd: HWND) {
+    if claim_close(hwnd) {
+        let _ = DestroyWindow(hwnd);
+    }
 }
 
 pub(crate) fn popup_row(s: &State) -> i32 {
@@ -30,7 +46,7 @@ pub(crate) unsafe fn repaint() {
 pub(crate) unsafe fn close() {
     let h = STATE.with(|s| s.borrow().popup_hwnd);
     if !h.0.is_null() {
-        let _ = DestroyWindow(h);
+        close_once(h);
     }
 }
 
@@ -280,7 +296,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
                     (s.popup_wins.get(i).copied(), None)
                 }
             });
-            let _ = DestroyWindow(hwnd);
+            close_once(hwnd);
             if let Some(h) = win {
                 toggle(h, HWND::default());
             }
@@ -291,20 +307,41 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-            // No borrow is held; the WM_ACTIVATE this sends may already destroy the popup.
-            focus::hand_back(PREV.take(), focus::Close::Cancel);
-            let _ = DestroyWindow(hwnd);
+            // Claimed first: the WM_ACTIVATE the hand back sends then leaves the popup to this path.
+            if claim_close(hwnd) {
+                // No borrow is held.
+                focus::hand_back(PREV.take(), focus::Close::Cancel);
+                let _ = DestroyWindow(hwnd);
+            }
             LRESULT(0)
         }
         // Losing focus (click elsewhere) dismisses the popup.
         WM_ACTIVATE if (wparam.0 & 0xFFFF) == 0 => {
-            let _ = DestroyWindow(hwnd);
+            close_once(hwnd);
             LRESULT(0)
         }
         WM_DESTROY => {
+            if CLOSING.get() == hwnd {
+                CLOSING.set(HWND::default());
+            }
             clear_popup_state(hwnd);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_close_path_claims_a_popup() {
+        let a = HWND(0x10 as *mut c_void);
+        let b = HWND(0x20 as *mut c_void);
+        assert!(claim_close(a));
+        assert!(!claim_close(a), "a reentrant path must not destroy it again");
+        assert!(claim_close(b), "a newer popup is its own close");
+        CLOSING.set(HWND::default());
     }
 }
