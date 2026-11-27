@@ -62,8 +62,9 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
     let changed = START.with(|st| {
         let mut st = st.borrow_mut();
         let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
-        let (n, cols) =
-            if searching { (st.results.len().min(max_rows(&c, &m)), 1) } else { (tiles, tile_cols(&c, &m)) };
+        let len = if searching { st.results.len() } else { tiles };
+        let n = shown(searching, len, &c, &m);
+        let cols = if searching { 1 } else { tile_cols(&c, &m) };
         if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols)) {
             return std::mem::replace(&mut st.foot_sel, foot) != foot;
         }
@@ -129,6 +130,17 @@ mod tests {
         assert!(on_last_row(Some(11), 12, 5));
         assert!(!on_last_row(Some(1), 3, 1));
         assert!(on_last_row(Some(2), 3, 1));
+    }
+
+    #[test]
+    fn down_from_last_shown_tile_row_enters_footer() {
+        // 40 pins, 25 shown above the footer in 5 columns: row 4 is the last reachable one.
+        let n = 25;
+        assert!(on_last_row(Some(22), n, 5));
+        assert_eq!(foot_step(None, VK_DOWN, false, on_last_row(Some(22), n, 5)), Some(Some(Foot::Settings)));
+        assert!(!on_last_row(Some(17), n, 5));
+        assert_eq!(navigate(Some(17), n, 5, VK_DOWN), Some(22));
+        assert_eq!(navigate(Some(24), n, 5, VK_RIGHT), Some(24));
     }
 
     #[test]

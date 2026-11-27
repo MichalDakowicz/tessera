@@ -45,10 +45,22 @@ unsafe fn open_path(path: &str) {
     ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
 }
 
-/// Launch item `i` of the current view and close the menu.
+/// Launch item `i` of the current view and close the menu. Items past the shown ones (under
+/// the footer) are never launched.
 unsafe fn activate(hwnd: HWND, i: usize) {
     let Some(edit) = menu_edit(hwnd) else { return };
-    let path = if is_searching(edit) {
+    let searching = is_searching(edit);
+    let c = client_rect(hwnd);
+    let m = STATE.with(|s| metrics(&s.borrow()));
+    let len = if searching {
+        START.with(|st| st.borrow().as_ref().map_or(0, |st| st.results.len()))
+    } else {
+        STATE.with(|s| s.borrow().start_tiles.len())
+    };
+    if i >= shown(searching, len, &c, &m) {
+        return;
+    }
+    let path = if searching {
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref().filter(|st| st.win == hwnd)?;
@@ -85,22 +97,11 @@ unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        // Tiles can run under the footer, which is drawn over them.
-        if p.y >= footer_rect(&c, &m).top {
-            return None;
-        }
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let n = if searching { st.results.len().min(max_rows(&c, &m)) } else { item_count(st, &s, false) };
-            (0..n).find(|&i| {
-                let mut r = item_rect(i, searching, &c, &m);
-                if !searching {
-                    r.top += sc(&s, 20);
-                    r.bottom += sc(&s, 20);
-                }
-                contains(&r, p)
-            })
+            let n = shown(searching, item_count(st, &s, searching), &c, &m);
+            (0..n).find(|&i| contains(&item_rect(i, searching, &c, &m), p))
         })
     })
 }

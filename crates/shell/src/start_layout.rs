@@ -37,6 +37,8 @@ pub(super) struct Metrics {
     pub(super) row: i32,
     pub(super) tile_w: i32,
     pub(super) tile_h: i32,
+    /// Height of the "Pinned" heading between the field and the first tile row.
+    pub(super) label: i32,
     /// Footer strip height, and the height and settings-entry width of its buttons.
     pub(super) foot: i32,
     pub(super) foot_btn: i32,
@@ -53,6 +55,7 @@ pub(super) fn metrics(s: &State) -> Metrics {
         row: sc(s, 52),
         tile_w: sc(s, 104),
         tile_h: sc(s, 92),
+        label: sc(s, 20),
         foot: sc(s, 64),
         foot_btn: sc(s, 40),
         settings_w: sc(s, 120),
@@ -99,8 +102,20 @@ pub(super) fn tile_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
     let cols = tile_cols(c, m);
     let (col, row) = ((i % cols) as i32, (i / cols) as i32);
     let x = m.pad + col * m.tile_w;
-    let y = m.top + row * m.tile_h;
+    let y = m.top + m.label + row * m.tile_h;
     RECT { left: x, top: y, right: x + m.tile_w, bottom: y + m.tile_h }
+}
+
+/// Tile rows that fit wholly above the footer, so none is drawn under it.
+pub(super) fn tile_rows(c: &RECT, m: &Metrics) -> usize {
+    let room = footer_rect(c, m).top - (m.top + m.label);
+    (room.max(0) / m.tile_h.max(1)) as usize
+}
+
+/// How many of `len` items the current view shows: result rows up to `max_rows`, tiles in the
+/// rows above the footer. Painting, hit testing and keyboard movement all stop here.
+pub(super) fn shown(searching: bool, len: usize, c: &RECT, m: &Metrics) -> usize {
+    len.min(if searching { max_rows(c, m) } else { tile_rows(c, m) * tile_cols(c, m) })
 }
 
 pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
@@ -165,10 +180,27 @@ pub(super) mod tests {
             row: 52,
             tile_w: 104,
             tile_h: 92,
+            label: 20,
             foot: 64,
             foot_btn: 40,
             settings_w: 120,
         }
+    }
+
+    #[test]
+    fn only_tiles_above_the_footer_are_shown() {
+        let m = sample();
+        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
+        // (596 - 88) / 92 = 5 rows of (560 - 32) / 104 = 5 columns.
+        assert_eq!((tile_rows(&c, &m), tile_cols(&c, &m)), (5, 5));
+        assert_eq!(shown(false, 40, &c, &m), 25);
+        assert_eq!(shown(false, 7, &c, &m), 7);
+        assert_eq!(shown(true, 40, &c, &m), 9);
+        let foot = footer_rect(&c, &m).top;
+        assert!(tile_rect(24, &c, &m).bottom <= foot);
+        assert!(tile_rect(25, &c, &m).bottom > foot);
+        let tiny = RECT { bottom: 200, ..c };
+        assert_eq!(shown(false, 40, &tiny, &m), 0);
     }
 
     #[test]

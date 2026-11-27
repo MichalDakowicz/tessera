@@ -60,6 +60,7 @@ mod tests {
             row: 78,
             tile_w: 156,
             tile_h: 138,
+            label: 30,
             foot: 96,
             foot_btn: 60,
             settings_w: 180,
