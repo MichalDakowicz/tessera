@@ -47,8 +47,8 @@ pub(super) unsafe fn item(
 }
 
 /// The fills of the items in `shown`: pressed under a press in the content, hover under the
-/// mouse or on the keyboard selection, which also gets the focus ring (and, on a result row,
-/// the accent pill).
+/// mouse or on the selection. A result row's selection gets the accent pill; the focus ring
+/// only shows once the keyboard has moved the selection (`Start::keyed`).
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn fills(
     g: &mut Option<logo::Round>,
@@ -75,7 +75,7 @@ pub(super) unsafe fn fills(
         } else {
             None
         };
-        let ring = selected.then(|| (rgb(k.focus_outer), rgb(k.surface)));
+        let ring = (selected && st.keyed).then(|| (rgb(k.focus_outer), rgb(k.surface)));
         item(g, mem, &r, colour.map(rgb), ring, m);
         if searching && selected {
             rfill(g, mem, &pill_rect(&r, m), rgb(k.accent), None, m.pill_w / 2);

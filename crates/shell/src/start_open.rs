@@ -26,6 +26,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             index: Vec::new(),
             results: Vec::new(),
             sel: None,
+            keyed: false,
             hover: None,
             top: 0,
             wheel: 0,

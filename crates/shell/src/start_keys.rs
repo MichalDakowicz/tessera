@@ -70,8 +70,9 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
             let rows = tile_rows(&c, &m);
             (if rows == 0 { 0 } else { tiles }, tile_cols(&c, &m), rows)
         };
+        let keyed = !std::mem::replace(&mut st.keyed, true);
         if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols)) {
-            return std::mem::replace(&mut st.foot_sel, foot) != foot;
+            return std::mem::replace(&mut st.foot_sel, foot) != foot || keyed;
         }
         let old = (st.sel, st.top);
         st.sel = navigate(st.sel, n, cols, key);
@@ -80,7 +81,7 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
             st.top = start_scroll::follow(top, i / cols, rows);
         }
         let hovered = st.hover.take().is_some();
-        (st.sel, st.top) != old || hovered
+        (st.sel, st.top) != old || hovered || keyed
     });
     if changed {
         let _ = InvalidateRect(Some(hwnd), None, false);

@@ -70,6 +70,9 @@ struct Start {
     index: Vec<Entry>,
     results: Vec<usize>,
     sel: Option<usize>,
+    /// Arrow keys or Tab moved the selection since the menu opened or the query last changed:
+    /// only then does the selected item get the focus ring, as in Windows.
+    keyed: bool,
     hover: Option<usize>,
     /// First pinned-tile row on screen, and the wheel delta below one notch. Reset on open.
     top: usize,

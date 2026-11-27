@@ -25,6 +25,7 @@ unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
         }
         if reset_selection {
             st.foot_sel = None;
+            st.keyed = false;
         }
     });
     if reset_selection {
