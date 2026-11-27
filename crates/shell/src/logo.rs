@@ -316,7 +316,7 @@ const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
 ///
 /// # Safety
 ///
-/// GDI+ must be started; `bits` is checked to cover `w * h * 4` bytes and stays borrowed while `src` is scaled.
+/// GDI+ must be started; `w` and `h` must be positive with `w * 4` and `w * h * 4` fitting in `i32`, and `bits` must cover `w * h * 4` bytes (the runtime check alone can overflow `i32` for arbitrary sizes) and stay borrowed while `src` is scaled.
 pub unsafe fn from_argb(bits: &[u8], w: i32, h: i32, px: i32) -> Option<Img> {
     if !started() || bits.len() < (w * h * 4) as usize {
         return None;

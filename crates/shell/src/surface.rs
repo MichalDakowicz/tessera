@@ -95,7 +95,7 @@ type Pair = ([HBITMAP; 2], [*mut c_void; 2]);
 ///
 /// # Safety
 ///
-/// Must run on the UI thread; returned handles and pixel pointers stay valid until `release(slot)`.
+/// Must run on the UI thread; returned handles and pixel pointers stay valid until `release(slot)` or a later `surf` call for the same slot with a different size.
 unsafe fn surf(slot: Slot, w: i32, h: i32) -> Option<Pair> {
     if let Some(r) =
         SURFS.with(|s| s.borrow()[slot as usize].as_ref().filter(|x| x.w == w && x.h == h).map(|x| (x.bmp, x.bits)))
@@ -170,7 +170,7 @@ impl Frame {
 ///
 /// # Safety
 ///
-/// `hdc` must be a live window DC on the UI thread; finish the `Frame` with `end` or `cancel` before `release(slot)`.
+/// `hdc` must be a live window DC on the UI thread; finish the `Frame` with `end` or `cancel` before `release(slot)` or another `begin` for the same slot (which can release its DIBs).
 pub(crate) unsafe fn begin(slot: Slot, hdc: HDC, w: i32, h: i32, spec: Option<Spec>) -> Frame {
     let mem = CreateCompatibleDC(Some(hdc));
     let sized = w > 0 && h > 0;
