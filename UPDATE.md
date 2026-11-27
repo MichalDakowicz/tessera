@@ -5,6 +5,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Improves Start menu launch, search and selection behavior
+- Closing Start hands focus back to the app you were using
 
 - Adds a taskbar that sits on the screen edge and keeps other windows clear of it
 - Shows running windows as icon buttons, grouped under the pinned app they belong to

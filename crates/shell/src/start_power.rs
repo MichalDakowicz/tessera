@@ -103,7 +103,7 @@ pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
     let _ = DestroyMenu(menu);
     let Some(action) = Power::from_cmd(cmd) else { return };
     let owner = GetWindow(hwnd, GW_OWNER).ok();
-    dismiss(hwnd, false);
+    dismiss(hwnd, focus::Close::Launch);
     if action.confirm().is_none_or(|q| confirmed(owner, q)) {
         act(action, owner);
     }

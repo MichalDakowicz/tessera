@@ -73,7 +73,7 @@ unsafe fn activate(hwnd: HWND, i: usize) {
     };
     if let Some(p) = path {
         open_path(&p);
-        dismiss(hwnd, false);
+        dismiss(hwnd, focus::Close::Launch);
     }
 }
 
@@ -166,7 +166,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_KEY => {
             match VIRTUAL_KEY(wparam.0 as u16) {
-                VK_ESCAPE => dismiss(hwnd, false),
+                VK_ESCAPE => dismiss(hwnd, focus::Close::Cancel),
                 VK_RETURN => {
                     let sel = START.with(|st| st.borrow().as_ref().map(|s| (s.foot_sel, s.sel)));
                     match sel {
@@ -242,7 +242,8 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         // Losing focus (click elsewhere) dismisses the menu.
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
-            dismiss(hwnd, true);
+            let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+            dismiss(hwnd, focus::Close::Activated(focus::taker(hwnd, lparam, bar)));
             LRESULT(0)
         }
         WM_DESTROY => {

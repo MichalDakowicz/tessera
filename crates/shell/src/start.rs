@@ -81,6 +81,8 @@ struct Start {
     /// Batches are only retained while the menu or its scan worker is alive.
     scan: start_scan::Results,
     cancel: Arc<AtomicBool>,
+    /// The app that was foreground when the menu opened (never tessera's own), or null.
+    prev: HWND,
 }
 
 thread_local! {
@@ -123,24 +125,29 @@ pub unsafe fn toggle_menu(bar: HWND, button: RECT) {
     let open = START.with(|st| st.borrow().as_ref().map(|st| st.win));
     // SAFETY: the live menu belongs to this thread and the state borrow has ended.
     if let Some(win) = open {
-        dismiss(win, false);
+        dismiss(win, focus::Close::Cancel);
     } else {
         start_open::show(bar, button);
     }
 }
 
-unsafe fn dismiss(hwnd: HWND, focus_loss: bool) {
-    let close = START.with(|st| {
+/// Close the menu for `why`. A close that launched nothing hands the foreground back to the
+/// app that had it before the menu opened (see `focus::should_restore`).
+unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
+    let prev = START.with(|st| {
         let mut st = st.borrow_mut();
-        let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
+        let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
         st.closing = true;
-        true
+        Some(st.prev)
     });
-    // SAFETY: the menu belongs to this thread. The borrow is over and closing guards re-entry.
-    if close {
-        if focus_loss {
+    // SAFETY: the menu belongs to this thread. The borrow is over and closing guards re-entry,
+    // so the WM_ACTIVATE that SetForegroundWindow sends here closes nothing twice.
+    if let Some(prev) = prev {
+        if matches!(why, focus::Close::Activated(_)) {
             FOCUS_LOSS_CLOSE.set(Some(GetMessageTime() as u32));
         }
+        // While the menu is still foreground, so Windows lets the hand-back through.
+        focus::hand_back(prev, why);
         let _ = DestroyWindow(hwnd);
     }
 }

@@ -4,6 +4,11 @@ use super::*;
 
 pub(crate) const POPUP_CLASS: PCWSTR = w!("TesseraPopup");
 
+thread_local! {
+    /// The app that was foreground when the popup opened, for Escape to hand focus back to.
+    static PREV: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+}
+
 pub(crate) fn popup_row(s: &State) -> i32 {
     sc(s, 36)
 }
@@ -127,6 +132,7 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
     };
     STATE.with(|s| s.borrow_mut().popup_hwnd = p);
     material::apply(p, false);
+    PREV.set(focus::remember());
     let _ = SetForegroundWindow(p);
 }
 
@@ -282,6 +288,8 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+            // No borrow is held; the WM_ACTIVATE this sends may already destroy the popup.
+            focus::hand_back(PREV.take(), focus::Close::Cancel);
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }

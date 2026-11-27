@@ -1,0 +1,116 @@
+//! Give focus back to the app that was active before a tessera menu took it, the way the
+//! Windows Start menu does when it closes without launching anything.
+
+use super::*;
+
+/// Why a menu closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Close {
+    /// Escape, or a toggle click on the button that opened it.
+    Cancel,
+    /// Something was launched or a command run; that owns the foreground now.
+    Launch,
+    /// The menu lost activation to this window.
+    Activated(Taker),
+}
+
+/// Who took the activation when a menu lost it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Taker {
+    /// No window is foreground.
+    Nobody,
+    /// The bar that owns the menu.
+    Bar,
+    /// Another tessera window (a popup, a menu) that asked for the focus on purpose.
+    OwnOther,
+    /// A window of another process: the user switched apps.
+    Foreign,
+}
+
+/// The window remembered when the menu opened, as it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Prev {
+    pub alive: bool,
+    pub minimised: bool,
+}
+
+/// Whether closing for `close` should hand the foreground back to `prev`.
+pub(crate) fn should_restore(close: Close, prev: Option<Prev>) -> bool {
+    let wanted = matches!(close, Close::Cancel | Close::Activated(Taker::Nobody | Taker::Bar));
+    wanted && prev.is_some_and(|p| p.alive && !p.minimised)
+}
+
+/// Whether `h` belongs to this process.
+unsafe fn own(h: HWND) -> bool {
+    let mut pid = 0u32;
+    // SAFETY: a stale or null handle only leaves `pid` at zero.
+    GetWindowThreadProcessId(h, Some(&mut pid));
+    pid == GetCurrentProcessId()
+}
+
+/// The foreground window to come back to, or null when it is tessera's own or there is none.
+pub(crate) unsafe fn remember() -> HWND {
+    let h = GetForegroundWindow();
+    if h.0.is_null() || own(h) {
+        HWND::default()
+    } else {
+        h
+    }
+}
+
+/// Classify the window that took activation from `me`, from a `WM_ACTIVATE` lparam. The
+/// lparam can be null (another thread's window), so fall back to the foreground window.
+pub(crate) unsafe fn taker(me: HWND, lparam: LPARAM, bar: HWND) -> Taker {
+    let h = HWND(lparam.0 as *mut c_void);
+    let h = if h.0.is_null() { GetForegroundWindow() } else { h };
+    if h.0.is_null() || h == me {
+        Taker::Nobody
+    } else if h == bar {
+        Taker::Bar
+    } else if own(h) {
+        Taker::OwnOther
+    } else {
+        Taker::Foreign
+    }
+}
+
+/// Hand the foreground back to `prev` if the close calls for it. `SetForegroundWindow` pumps
+/// messages, so call this with no STATE or START borrow held.
+pub(crate) unsafe fn hand_back(prev: HWND, close: Close) {
+    // SAFETY: `IsWindow` and `IsIconic` accept stale handles and only report on them.
+    let state = (!prev.0.is_null()).then(|| {
+        let alive = IsWindow(Some(prev)).as_bool();
+        Prev { alive, minimised: alive && IsIconic(prev).as_bool() }
+    });
+    if should_restore(close, state) {
+        let _ = SetForegroundWindow(prev);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UP: Option<Prev> = Some(Prev { alive: true, minimised: false });
+
+    #[test]
+    fn cancel_and_lost_to_nothing_or_bar_restore() {
+        assert!(should_restore(Close::Cancel, UP));
+        assert!(should_restore(Close::Activated(Taker::Nobody), UP));
+        assert!(should_restore(Close::Activated(Taker::Bar), UP));
+    }
+
+    #[test]
+    fn launch_or_switch_leaves_focus_alone() {
+        assert!(!should_restore(Close::Launch, UP));
+        assert!(!should_restore(Close::Activated(Taker::Foreign), UP));
+        assert!(!should_restore(Close::Activated(Taker::OwnOther), UP));
+    }
+
+    #[test]
+    fn gone_minimised_or_unknown_window_is_not_restored() {
+        assert!(!should_restore(Close::Cancel, None));
+        assert!(!should_restore(Close::Cancel, Some(Prev { alive: false, minimised: false })));
+        assert!(!should_restore(Close::Cancel, Some(Prev { alive: true, minimised: true })));
+    }
+}

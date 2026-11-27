@@ -31,6 +31,7 @@ mod alpha;
 mod bar;
 mod cfg;
 mod clock;
+mod focus;
 mod input;
 mod layout;
 mod logo;

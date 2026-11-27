@@ -134,7 +134,7 @@ pub(super) unsafe fn activate(hwnd: HWND, f: Foot) {
             // foreground, then close Start.
             let owner = GetWindow(hwnd, GW_OWNER).ok();
             open_settings(owner);
-            dismiss(hwnd, false);
+            dismiss(hwnd, focus::Close::Launch);
         }
         Foot::Power => {
             let c = client_rect(hwnd);

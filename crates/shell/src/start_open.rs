@@ -6,6 +6,8 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     if is_open() {
         return;
     }
+    // Before the menu exists, so the remembered window is the app the user was in.
+    let prev = focus::remember();
     let Some((win, edit, sort, paths, bg)) = create(bar, button) else { return };
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
@@ -30,6 +32,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             closing: false,
             scan: Arc::clone(&scan),
             cancel: Arc::clone(&cancel),
+            prev,
         });
     });
     start_scan::spawn(bar, paths, scan, cancel);
