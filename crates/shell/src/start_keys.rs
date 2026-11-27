@@ -2,21 +2,41 @@
 
 use super::*;
 
-/// Where the footer selection goes on `key` from `foot` (`None` is the content above). Tab and
-/// Shift+Tab cycle content, settings, power; Down from the content's last row (`at_bottom`)
-/// enters the footer, Up leaves it, Left and Right move inside it. `None` when the key is not
-/// the footer's to handle.
-fn foot_step(foot: Option<Foot>, key: VIRTUAL_KEY, shift: bool, at_bottom: bool) -> Option<Option<Foot>> {
-    use Foot::*;
+/// Where the footer selection goes on `key` from `foot` (`None` is the content above), over the
+/// buttons `order` (see `feet`). Tab and Shift+Tab cycle content, account, settings, power;
+/// Down from the content's last row (`at_bottom`) enters the footer, Up leaves it, Left and
+/// Right move inside it. `None` when the key is not the footer's to handle.
+fn foot_step(
+    foot: Option<Foot>,
+    key: VIRTUAL_KEY,
+    shift: bool,
+    at_bottom: bool,
+    order: &[Foot],
+) -> Option<Option<Foot>> {
+    let (first, last) = (order.first().copied(), order.last().copied());
+    let at = |f| order.iter().position(|&o| o == f);
+    let prev = |f| at(f).and_then(|i| i.checked_sub(1)).map(|i| order[i]);
+    let next = |f| at(f).and_then(|i| order.get(i + 1).copied());
     Some(match (foot, key) {
-        (None, VK_TAB) => Some(if shift { Power } else { Settings }),
-        (Some(Settings), VK_TAB) => (!shift).then_some(Power),
-        (Some(Power), VK_TAB) => shift.then_some(Settings),
-        (None, VK_DOWN) if at_bottom => Some(Settings),
+        (None, VK_TAB) => {
+            if shift {
+                last
+            } else {
+                first
+            }
+        }
+        (Some(f), VK_TAB) => {
+            if shift {
+                prev(f)
+            } else {
+                next(f)
+            }
+        }
+        (None, VK_DOWN) if at_bottom => first,
         (None, _) => return None,
         (Some(_), VK_UP) => None,
-        (Some(_), VK_LEFT) => Some(Settings),
-        (Some(_), VK_RIGHT) => Some(Power),
+        (Some(f), VK_LEFT) => prev(f).or(Some(f)),
+        (Some(f), VK_RIGHT) => next(f).or(Some(f)),
         (f, _) => f,
     })
 }
@@ -55,9 +75,9 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
     let searching = is_searching(edit);
     let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
     let c = client_rect(hwnd);
-    let (tiles, m) = STATE.with(|s| {
+    let (tiles, m, show_account) = STATE.with(|s| {
         let s = s.borrow();
-        (s.start_tiles.len(), metrics(&s))
+        (s.start_tiles.len(), metrics(&s), s.cfg.start.show_account)
     });
     let changed = START.with(|st| {
         let mut st = st.borrow_mut();
@@ -71,7 +91,8 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
             (if rows == 0 { 0 } else { tiles }, tile_cols(&c, &m), rows)
         };
         let keyed = !std::mem::replace(&mut st.keyed, true);
-        if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols)) {
+        let order = feet(if show_account && st.account.is_some() { 1 } else { 0 });
+        if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols), order) {
             return std::mem::replace(&mut st.foot_sel, foot) != foot || keyed;
         }
         let old = (st.sel, st.top);
@@ -108,27 +129,51 @@ mod tests {
         assert_eq!(navigate(Some(4), 12, 5, VK_UP), Some(0));
     }
 
+    /// The footer with the account shown, and without it.
+    const WITH: &[Foot] = &[Foot::Account, Foot::Settings, Foot::Power];
+    const WITHOUT: &[Foot] = &[Foot::Settings, Foot::Power];
+
     #[test]
-    fn tab_cycles_content_settings_power() {
+    fn tab_cycles_content_account_settings_power() {
         use Foot::*;
-        assert_eq!(foot_step(None, VK_TAB, false, false), Some(Some(Settings)));
-        assert_eq!(foot_step(Some(Settings), VK_TAB, false, false), Some(Some(Power)));
-        assert_eq!(foot_step(Some(Power), VK_TAB, false, false), Some(None));
-        assert_eq!(foot_step(None, VK_TAB, true, false), Some(Some(Power)));
-        assert_eq!(foot_step(Some(Power), VK_TAB, true, false), Some(Some(Settings)));
-        assert_eq!(foot_step(Some(Settings), VK_TAB, true, false), Some(None));
+        let tab = |f, shift| foot_step(f, VK_TAB, shift, false, WITH);
+        assert_eq!(tab(None, false), Some(Some(Account)));
+        assert_eq!(tab(Some(Account), false), Some(Some(Settings)));
+        assert_eq!(tab(Some(Settings), false), Some(Some(Power)));
+        assert_eq!(tab(Some(Power), false), Some(None));
+        assert_eq!(tab(None, true), Some(Some(Power)));
+        assert_eq!(tab(Some(Power), true), Some(Some(Settings)));
+        assert_eq!(tab(Some(Settings), true), Some(Some(Account)));
+        assert_eq!(tab(Some(Account), true), Some(None));
+    }
+
+    #[test]
+    fn tab_skips_a_hidden_account() {
+        use Foot::*;
+        let tab = |f, shift| foot_step(f, VK_TAB, shift, false, WITHOUT);
+        assert_eq!(tab(None, false), Some(Some(Settings)));
+        assert_eq!(tab(Some(Power), false), Some(None));
+        assert_eq!(tab(Some(Settings), true), Some(None));
+        assert_eq!(foot_step(Some(Settings), VK_LEFT, false, false, WITHOUT), Some(Some(Settings)));
+        // An account selection left over from a config change leaves the footer on Tab.
+        assert_eq!(tab(Some(Account), false), Some(None));
     }
 
     #[test]
     fn down_past_last_row_enters_footer_and_up_leaves() {
         use Foot::*;
-        assert_eq!(foot_step(None, VK_DOWN, false, true), Some(Some(Settings)));
-        assert_eq!(foot_step(None, VK_DOWN, false, false), None);
-        assert_eq!(foot_step(None, VK_RIGHT, false, true), None);
-        assert_eq!(foot_step(Some(Settings), VK_RIGHT, false, false), Some(Some(Power)));
-        assert_eq!(foot_step(Some(Power), VK_LEFT, false, false), Some(Some(Settings)));
-        assert_eq!(foot_step(Some(Power), VK_DOWN, false, false), Some(Some(Power)));
-        assert_eq!(foot_step(Some(Power), VK_UP, false, false), Some(None));
+        let step = |f, key, bottom| foot_step(f, key, false, bottom, WITH);
+        assert_eq!(step(None, VK_DOWN, true), Some(Some(Account)));
+        assert_eq!(foot_step(None, VK_DOWN, false, true, WITHOUT), Some(Some(Settings)));
+        assert_eq!(step(None, VK_DOWN, false), None);
+        assert_eq!(step(None, VK_RIGHT, true), None);
+        assert_eq!(step(Some(Account), VK_RIGHT, false), Some(Some(Settings)));
+        assert_eq!(step(Some(Settings), VK_RIGHT, false), Some(Some(Power)));
+        assert_eq!(step(Some(Power), VK_RIGHT, false), Some(Some(Power)));
+        assert_eq!(step(Some(Power), VK_LEFT, false), Some(Some(Settings)));
+        assert_eq!(step(Some(Account), VK_LEFT, false), Some(Some(Account)));
+        assert_eq!(step(Some(Power), VK_DOWN, false), Some(Some(Power)));
+        assert_eq!(step(Some(Power), VK_UP, false), Some(None));
     }
 
     #[test]
@@ -152,7 +197,7 @@ mod tests {
         assert_eq!(start_scroll::follow(0, next / cols, rows), 1);
         // From the last pinned row Down enters the footer.
         assert!(on_last_row(Some(27), n, cols));
-        assert_eq!(foot_step(None, VK_DOWN, false, on_last_row(Some(27), n, cols)), Some(Some(Foot::Settings)));
+        assert_eq!(foot_step(None, VK_DOWN, false, on_last_row(Some(27), n, cols), WITH), Some(Some(Foot::Account)));
         // Up back to the first row scrolls back to the top.
         let up = navigate(Some(7), n, cols, VK_UP).unwrap();
         assert_eq!(start_scroll::follow(1, up / cols, rows), 0);

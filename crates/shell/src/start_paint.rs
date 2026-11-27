@@ -84,7 +84,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let mut g = logo::Round::new(mem);
                 start_tiles::rfill(&mut g, mem, &field, rgb(k.field), Some(rgb(k.field_edge)), m.field_h / 2);
                 start_tiles::fills(&mut g, mem, &c, &m, st, sel, searching, top, shown);
-                start_footer::fills(&mut g, mem, &c, &m, st);
+                start_footer::fills(&mut g, mem, &c, &m, &s, st);
                 drop(g);
 
                 let fallback = if frame.alpha() { s.font_aa } else { s.font };
@@ -98,7 +98,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 } else {
                     start_tiles::tiles(mem, &c, &m, &s, st, top, tiles_shown.clone(), fallback);
                 }
-                start_footer::paint(mem, &c, &m, st, fallback);
+                start_footer::paint(mem, &c, &m, &s, st, fallback);
                 SelectObject(mem, old);
             });
         });

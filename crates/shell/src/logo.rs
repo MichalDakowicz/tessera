@@ -16,7 +16,9 @@ use windows::Win32::Graphics::GdiPlus::*;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
+mod picture;
 mod round;
+pub use picture::circle_from_file;
 pub use round::Round;
 
 /// GDI+ PixelFormat32bppPARGB.
