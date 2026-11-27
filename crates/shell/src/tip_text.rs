@@ -47,6 +47,13 @@ pub(crate) fn write(out: &mut Vec<u16>, tip: Tip<'_>) {
     out.push(0);
 }
 
+/// Outer size of the tip window for text measuring `text` px: `pad` (x, y) on each side and a
+/// 1 px edge around it, with the text cut at `max_w` (it is ellipsed when painted).
+pub(crate) fn size(text: (i32, i32), pad: (i32, i32), max_w: i32) -> (i32, i32) {
+    let w = text.0.clamp(0, max_w.max(0));
+    (w + 2 * pad.0 + 2, text.1.max(0) + 2 * pad.1 + 2)
+}
+
 /// Top-left corner of a `size` tooltip for the button at `btn` (screen px) on a bar docked to
 /// `edge`: `gap` px off the bar side that faces the screen, centred on the button, then kept
 /// inside `work`.
@@ -98,6 +105,19 @@ mod tests {
         write(&mut b, Tip::Start);
         assert_eq!(b, "Start\0".encode_utf16().collect::<Vec<_>>());
         assert_eq!(b.capacity(), cap);
+    }
+
+    #[test]
+    fn sized_to_the_text() {
+        // 8x4 padding and a 1 px edge on each side.
+        assert_eq!(size((120, 16), (8, 4), 360), (120 + 16 + 2, 16 + 8 + 2));
+        // A long title stops at the maximum width; the rest is ellipsed.
+        assert_eq!(size((900, 16), (8, 4), 360), (360 + 16 + 2, 26));
+        // At 150% everything is scaled by the caller.
+        assert_eq!(size((180, 24), (12, 6), 540), (180 + 24 + 2, 24 + 12 + 2));
+        // Nothing measured still gives a well formed (if empty) box.
+        assert_eq!(size((0, 0), (8, 4), 360), (18, 10));
+        assert_eq!(size((-5, -5), (8, 4), 360), (18, 10));
     }
 
     const WORK: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1032 };

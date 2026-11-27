@@ -1,66 +1,62 @@
-//! The bar's one tooltip: a tracking tooltip shown after the system hover delay, with the
-//! window title (or pin name) of the button under the pointer, placed just off the bar.
+//! The bar's one tooltip: tessera's own small window, shown after the system hover delay with
+//! the window title (or pin name) of the button under the pointer, placed just off the bar.
+//! Drawn by tessera rather than the common controls tooltip, which crashes in ComCtl32 5.82.
 
 use std::cell::{Cell, RefCell};
 
-use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK,
-    TTM_ADDTOOLW, TTM_GETBUBBLESIZE, TTM_SETMAXTIPWIDTH, TTM_SETTIPBKCOLOR, TTM_SETTIPTEXTCOLOR, TTM_TRACKACTIVATE,
-    TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
-};
-
 use super::*;
-use crate::tip_text::{place, write, Tip};
+use crate::tip_text::{place, size, write, Tip};
+
+const TIP_CLASS: PCWSTR = w!("TesseraTip");
+
+/// What the tip paints, captured when it is shown so painting needs no STATE borrow.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    bg: COLORREF,
+    text: COLORREF,
+    edge: COLORREF,
+    font: HFONT,
+    pad: (i32, i32),
+}
 
 thread_local! {
     /// The tooltip window, created with the bar.
     static HWND_TIP: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
-    /// The bar that owns it; the tool is registered on this window.
-    static BAR: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static SHOWN: Cell<bool> = const { Cell::new(false) };
+    static LOOK: Cell<Look> = Cell::new(Look::default());
     /// NUL terminated text of the tip, reused so hovering does not allocate once it has grown.
     static BUF: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The one tool. Its size stops before `lpReserved`: without a ComCtl32 6 manifest the
-/// control refuses a TTTOOLINFOW that counts it.
-fn tool(bar: HWND, text: *mut u16) -> TTTOOLINFOW {
-    TTTOOLINFOW {
-        cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
-        uFlags: TTF_TRACK | TTF_ABSOLUTE,
-        hwnd: bar,
-        uId: 0,
-        lpszText: PWSTR(text),
-        ..Default::default()
-    }
-}
-
-/// Create the tooltip owned by `bar`. Without it the bar simply shows no tooltips.
+/// Register the class and create the hidden tip owned by `bar`. Without it the bar simply
+/// shows no tooltips.
 pub(crate) unsafe fn create(bar: HWND) {
-    let icc = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES };
-    let _ = InitCommonControlsEx(&icc);
+    let Ok(hinst) = GetModuleHandleW(None) else { return };
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(tip_proc),
+        hInstance: hinst.into(),
+        lpszClassName: TIP_CLASS,
+        ..Default::default()
+    };
+    RegisterClassW(&wc);
+    // Click-through, never activated: the bar keeps the pointer and the foreground app focus.
     let Ok(tip) = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        TOOLTIPS_CLASSW,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+        TIP_CLASS,
         None,
-        WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
         Some(bar),
         None,
-        None,
+        Some(hinst.into()),
         None,
     ) else {
         return;
     };
-    let mut empty = [0u16];
-    let ti = tool(bar, empty.as_mut_ptr());
-    // SAFETY: `ti` and the text it points to outlive the call; the control copies both.
-    SendMessageW(tip, TTM_ADDTOOLW, None, Some(LPARAM(&ti as *const _ as isize)));
     HWND_TIP.set(tip);
-    BAR.set(bar);
 }
 
 /// Destroy the tooltip with the bar. Owned windows usually go first; this covers the rest.
@@ -72,14 +68,13 @@ pub(crate) unsafe fn destroy() {
     SHOWN.set(false);
 }
 
-/// Hide the tooltip if it is up. No STATE borrow may be held: the control sends messages.
+/// Hide the tooltip if it is up. No STATE borrow may be held: hiding sends window messages.
 pub(crate) unsafe fn hide() {
     let tip = HWND_TIP.get();
     if !SHOWN.replace(false) || tip.is_invalid() {
         return;
     }
-    let ti = tool(BAR.get(), std::ptr::null_mut());
-    SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(0)), Some(LPARAM(&ti as *const _ as isize)));
+    let _ = ShowWindow(tip, SW_HIDE);
 }
 
 /// WM_MOUSEHOVER: show the tip for the button under the pointer, unless a press or a pin drag
@@ -89,38 +84,94 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
     if tip.is_invalid() || wparam.0 as u32 & pointer::MK_LBUTTON != 0 {
         return false;
     }
-    let Some((kind, edge, colours, font, max_w, gap)) = STATE.with(|s| {
+    let Some((kind, edge, look, max_w, gap)) = STATE.with(|s| {
         let s = s.borrow();
         let busy = s.pointer.pressed.is_some() || s.drag.is_some();
         let k = s.pointer.hover.filter(|_| !busy)?;
-        let colours = (rgb(s.pal.menu_bg), rgb(s.pal.menu_text));
-        Some((k, s.cfg.taskbar.position, colours, s.font, sc(&s, 420), sc(&s, 6)))
+        let p = s.pal;
+        let look = Look {
+            bg: rgb(p.menu_bg),
+            text: rgb(p.menu_text),
+            edge: rgb(p.face_edge),
+            font: s.font,
+            pad: (sc(&s, 8), sc(&s, 4)),
+        };
+        Some((k, s.cfg.taskbar.position, look, sc(&s, 360), sc(&s, 6)))
     }) else {
         return false;
     };
     let mut buf = BUF.take();
     fill_text(&mut buf, kind);
-    let Some(btn) = button_screen_rect(bar, kind).filter(|_| buf.len() > 1) else {
-        BUF.set(buf);
+    // Measured before the buffer goes back: GetDC and the text extent send no messages.
+    let ext = (buf.len() > 1).then(|| text_extent(tip, look.font, &buf[..buf.len() - 1])).flatten();
+    BUF.set(buf);
+    let Some((ext, btn)) = ext.zip(button_screen_rect(bar, kind)) else {
         return false;
     };
-    // No borrow is held from here: each SendMessageW runs the control's window procedure.
-    let ti = tool(bar, buf.as_mut_ptr());
-    let lp = LPARAM(&ti as *const _ as isize);
-    SendMessageW(tip, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
-    SendMessageW(tip, TTM_SETTIPBKCOLOR, Some(WPARAM(colours.0 .0 as usize)), None);
-    SendMessageW(tip, TTM_SETTIPTEXTCOLOR, Some(WPARAM(colours.1 .0 as usize)), None);
-    SendMessageW(tip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(max_w as isize)));
-    SendMessageW(tip, TTM_UPDATETIPTEXTW, None, Some(lp));
-    let size = SendMessageW(tip, TTM_GETBUBBLESIZE, None, Some(lp)).0 as u32;
-    let (w, h) = ((size & 0xFFFF) as i32, (size >> 16) as i32);
+    let (w, h) = size(ext, look.pad, max_w);
     let (x, y) = place(edge, btn, (w, h), work_area(bar), gap);
-    let pos = (x as u16 as u32 | (y as u16 as u32) << 16) as isize;
-    SendMessageW(tip, TTM_TRACKPOSITION, None, Some(LPARAM(pos)));
-    SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(lp));
-    BUF.set(buf);
-    SHOWN.set(true);
-    true
+    LOOK.set(look);
+    // No borrow is held: SetWindowPos sends the tip its position and show messages.
+    let shown = SetWindowPos(tip, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW).is_ok();
+    let _ = InvalidateRect(Some(tip), None, false);
+    SHOWN.set(shown);
+    shown
+}
+
+/// Width and height of `text` in `font`, px, on the tip's DC, which is released again.
+unsafe fn text_extent(tip: HWND, font: HFONT, text: &[u16]) -> Option<(i32, i32)> {
+    let hdc = GetDC(Some(tip));
+    if hdc.is_invalid() {
+        return None;
+    }
+    let old = SelectObject(hdc, font.into());
+    let mut sz = SIZE::default();
+    let ok = GetTextExtentPoint32W(hdc, text, &mut sz).as_bool();
+    SelectObject(hdc, old);
+    ReleaseDC(Some(tip), hdc);
+    ok.then_some((sz.cx, sz.cy))
+}
+
+/// The tip's window procedure: paints itself, lets clicks through, never activates.
+unsafe extern "system" fn tip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            paint(hwnd);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+/// Background, a 1 px edge and the single line of text, ellipsed when it does not fit. Small
+/// enough to paint straight to the window without a back buffer.
+unsafe fn paint(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let c = client_rect(hwnd);
+    let look = LOOK.get();
+    fill(hdc, &c, look.edge);
+    let mut inner = RECT { left: c.left + 1, top: c.top + 1, right: c.right - 1, bottom: c.bottom - 1 };
+    fill(hdc, &inner, look.bg);
+    let old = SelectObject(hdc, look.font.into());
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, look.text);
+    inner.left += look.pad.0;
+    inner.right -= look.pad.0;
+    BUF.with(|b| {
+        // DrawTextW leaves the text as it is without DT_MODIFYSTRING; it needs `&mut` only.
+        let Ok(mut b) = b.try_borrow_mut() else { return };
+        let n = b.len();
+        if n > 1 {
+            let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+            DrawTextW(hdc, &mut b[..n - 1], &mut inner, flags);
+        }
+    });
+    SelectObject(hdc, old);
+    let _ = EndPaint(hwnd, &ps);
 }
 
 /// The text for `kind` into `out`, NUL terminated, or just the NUL when it has none.
