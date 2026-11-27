@@ -95,16 +95,23 @@ unsafe fn update(hwnd: HWND, f: impl FnOnce(&mut Pointer)) -> (Pointer, Pointer)
     (a, b)
 }
 
-/// WM_MOUSEMOVE over the bar at `h`. A new button under the pointer hides the tooltip. Any
-/// move asks again for the leave and hover messages Windows has dropped (see `track`).
-pub(crate) unsafe fn moved(hwnd: HWND, h: Option<Kind>, wparam: WPARAM) {
+/// Whether client point `p` lies in client rect `c`.
+pub(crate) fn inside(c: &RECT, p: POINT) -> bool {
+    p.x >= c.left && p.x < c.right && p.y >= c.top && p.y < c.bottom
+}
+
+/// WM_MOUSEMOVE at client point `p`, over the button `h`. A new button under the pointer hides
+/// the tooltip. Any move asks again for the leave and hover messages Windows has dropped (see
+/// `track`).
+pub(crate) unsafe fn moved(hwnd: HWND, h: Option<Kind>, p: POINT, wparam: WPARAM) {
     let left = wparam.0 as u32 & MK_LBUTTON != 0;
     let (a, b) = update(hwnd, |p| p.moved(h, left));
     let changed = a.hover != b.hover;
     if changed {
         tooltip::hide();
     }
-    let ask = track::with(|t| t.moved(changed, b.hover.is_some()));
+    let within = inside(&client_rect(hwnd), p);
+    let ask = track::with(|t| t.moved(changed, b.hover.is_some(), within));
     if !(ask.leave || ask.hover) {
         return;
     }
@@ -196,6 +203,18 @@ mod tests {
         assert_eq!(p.pressed, Some(Kind::Start));
         p.moved(Some(Kind::Start), false);
         assert_eq!(p.face(Kind::Start), Face::Hover);
+    }
+
+    #[test]
+    fn inside_excludes_the_right_and_bottom_edges() {
+        let c = RECT { left: 0, top: 0, right: 100, bottom: 40 };
+        assert!(inside(&c, POINT { x: 0, y: 0 }));
+        assert!(inside(&c, POINT { x: 99, y: 39 }));
+        assert!(!inside(&c, POINT { x: 100, y: 10 }));
+        assert!(!inside(&c, POINT { x: 10, y: 40 }));
+        // A captured drag off the top or left edge reports negative client coordinates.
+        assert!(!inside(&c, POINT { x: -1, y: 10 }));
+        assert!(!inside(&c, POINT { x: 10, y: -5 }));
     }
 
     #[test]

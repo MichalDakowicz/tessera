@@ -81,7 +81,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            pointer::moved(hwnd, hit(hwnd, lparam), wparam);
+            pointer::moved(hwnd, hit(hwnd, lparam), point(lparam), wparam);
             LRESULT(0)
         }
         WM_MOUSEHOVER => {

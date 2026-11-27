@@ -22,13 +22,16 @@ pub(crate) struct Ask {
 
 impl Tracking {
     /// A mouse move. `changed`: the button under the pointer is a different one; `over`: the
-    /// pointer is over a button. A new button restarts the hover delay.
-    pub(crate) fn moved(&mut self, changed: bool, over: bool) -> Ask {
+    /// pointer is over a button; `inside`: the pointer is inside the bar's client rect (a move
+    /// from outside only comes during the capture). A new button restarts the hover delay.
+    /// Outside the bar a leave would be posted at once and asked for again on the next move,
+    /// so it is asked for only once the pointer is back.
+    pub(crate) fn moved(&mut self, changed: bool, over: bool, inside: bool) -> Ask {
         if changed {
             self.hover = false;
         }
-        let ask = Ask { leave: !self.leave, hover: over && !self.hover };
-        self.leave = true;
+        let ask = Ask { leave: inside && !self.leave, hover: over && !self.hover };
+        self.leave |= ask.leave;
         self.hover |= ask.hover;
         ask
     }
@@ -81,44 +84,67 @@ mod tests {
     #[test]
     fn a_click_lets_the_same_button_show_its_tip_again() {
         let mut t = Tracking::default();
-        assert_eq!(t.moved(true, true), BOTH);
+        assert_eq!(t.moved(true, true, true), BOTH);
         // Moving within the button while the hover is due asks nothing more.
-        assert_eq!(t.moved(false, true), NONE);
+        assert_eq!(t.moved(false, true, true), NONE);
         t.hovered(true);
-        assert_eq!(t.moved(false, true), NONE);
+        assert_eq!(t.moved(false, true, true), NONE);
         t.tip_hidden();
-        assert_eq!(t.moved(false, true), Ask { leave: false, hover: true });
-        assert_eq!(t.moved(false, true), NONE);
+        assert_eq!(t.moved(false, true, true), Ask { leave: false, hover: true });
+        assert_eq!(t.moved(false, true, true), NONE);
     }
 
     #[test]
     fn a_hover_during_a_press_is_asked_for_again() {
         let mut t = Tracking::default();
-        t.moved(true, true);
+        t.moved(true, true, true);
         t.hovered(false);
-        assert_eq!(t.moved(false, true), Ask { leave: false, hover: true });
+        assert_eq!(t.moved(false, true, true), Ask { leave: false, hover: true });
     }
 
     #[test]
     fn a_new_button_restarts_the_hover() {
         let mut t = Tracking::default();
-        t.moved(true, true);
+        t.moved(true, true, true);
         t.hovered(true);
-        assert_eq!(t.moved(true, true), Ask { leave: false, hover: true });
+        assert_eq!(t.moved(true, true, true), Ask { leave: false, hover: true });
         // Onto empty bar: nothing to hover, the leave is still due.
-        assert_eq!(t.moved(true, false), NONE);
-        assert_eq!(t.moved(false, false), NONE);
+        assert_eq!(t.moved(true, false, true), NONE);
+        assert_eq!(t.moved(false, false, true), NONE);
     }
 
     #[test]
     fn leave_is_asked_for_again_on_empty_bar() {
         let mut t = Tracking::default();
-        t.moved(true, true);
+        t.moved(true, true, true);
         t.left();
         // Back over empty bar space, same (no) button: the leave is still asked for.
-        assert_eq!(t.moved(false, false), Ask { leave: true, hover: false });
-        assert_eq!(t.moved(false, false), NONE);
+        assert_eq!(t.moved(false, false, true), Ask { leave: true, hover: false });
+        assert_eq!(t.moved(false, false, true), NONE);
         t.capture_ended();
-        assert_eq!(t.moved(false, false), Ask { leave: true, hover: false });
+        assert_eq!(t.moved(false, false, true), Ask { leave: true, hover: false });
+    }
+
+    #[test]
+    fn a_captured_drag_off_the_bar_asks_for_the_leave_once_back() {
+        let mut t = Tracking::default();
+        t.moved(true, true, true);
+        // Dragged off with the capture: the leave comes, and outside moves ask nothing.
+        t.left();
+        assert_eq!(t.moved(true, false, false), NONE);
+        assert_eq!(t.moved(false, false, false), NONE);
+        // Back over the bar: the leave is asked for again.
+        assert_eq!(t.moved(false, false, true), Ask { leave: true, hover: false });
+        assert_eq!(t.moved(false, false, true), NONE);
+    }
+
+    #[test]
+    fn a_tip_closed_by_a_refresh_shows_again_on_the_same_button() {
+        let mut t = Tracking::default();
+        t.moved(true, true, true);
+        t.hovered(true);
+        // A bar move or DPI change hides the tip without the pointer leaving its button.
+        t.tip_hidden();
+        assert_eq!(t.moved(false, true, true), Ask { leave: false, hover: true });
     }
 }
