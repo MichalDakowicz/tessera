@@ -60,6 +60,8 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     if !d.changed && !force_pins {
         return;
     }
+    // The buttons may move or change; the tip would point at the old one.
+    tooltip::hide();
     let rebuild = force_pins || d.rebuild_pins;
     if rebuild {
         // Popup rows index the pin list that is about to be replaced.

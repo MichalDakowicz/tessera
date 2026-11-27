@@ -58,6 +58,8 @@ mod start;
 mod start_edit;
 mod surface;
 mod theme;
+mod tip_text;
+mod tooltip;
 mod winpins;
 mod wins;
 
@@ -77,6 +79,7 @@ use theme::*;
 use wins::*;
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_MOUSEHOVER: u32 = 0x02A1;
 const HSHELL_WINDOWCREATED: usize = 1;
 const HSHELL_WINDOWDESTROYED: usize = 2;
 const HSHELL_WINDOWACTIVATED: usize = 4;
@@ -257,6 +260,7 @@ fn main() -> Result<()> {
             None,
         )?;
 
+        tooltip::create(hwnd);
         logo::startup();
         dpi::init(hwnd);
         apply_config(hwnd, load_config().unwrap_or_default(), true);

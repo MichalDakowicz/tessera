@@ -161,6 +161,7 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
 
 /// Called on the bar's thread, without borrows held across window destruction.
 pub(crate) unsafe fn close_transients() {
+    tooltip::hide();
     popup::close();
     start::close_for_geometry();
 }

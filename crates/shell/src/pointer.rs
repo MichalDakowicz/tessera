@@ -101,6 +101,7 @@ pub(crate) unsafe fn moved(hwnd: HWND, h: Option<Kind>, wparam: WPARAM) {
     let left = wparam.0 as u32 & MK_LBUTTON != 0;
     let (a, b) = update(hwnd, |p| p.moved(h, left));
     if a.hover != b.hover {
+        tooltip::hide();
         let hover = if b.hover.is_some() { TME_HOVER } else { TRACKMOUSEEVENT_FLAGS(0) };
         let mut tme = TRACKMOUSEEVENT {
             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -116,10 +117,12 @@ pub(crate) unsafe fn moved(hwnd: HWND, h: Option<Kind>, wparam: WPARAM) {
 pub(crate) unsafe fn left(hwnd: HWND) {
     let captured = GetCapture() == hwnd;
     update(hwnd, |p| p.leave(captured));
+    tooltip::hide();
 }
 
 /// WM_LBUTTONDOWN over `h`.
 pub(crate) unsafe fn pressed(hwnd: HWND, h: Option<Kind>) {
+    tooltip::hide();
     update(hwnd, |p| p.down(h));
 }
 

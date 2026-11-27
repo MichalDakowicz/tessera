@@ -84,6 +84,10 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             pointer::moved(hwnd, hit(hwnd, lparam), wparam);
             LRESULT(0)
         }
+        WM_MOUSEHOVER => {
+            tooltip::show(hwnd, wparam);
+            LRESULT(0)
+        }
         WM_MOUSELEAVE => {
             pointer::left(hwnd);
             LRESULT(0)
@@ -171,6 +175,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_RBUTTONDOWN => {
+            tooltip::hide();
             focus::bar_menu_press(false);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -181,6 +186,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
+            tooltip::destroy();
             events::stop(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
