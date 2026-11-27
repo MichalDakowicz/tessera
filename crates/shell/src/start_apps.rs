@@ -11,12 +11,24 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellLinkW, SHGetKnownFolderItem, ShellLink,
-    KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellLinkW, SHCreateItemFromParsingName,
+    SHGetKnownFolderItem, ShellLink, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 
 use super::start_search::Entry;
 use super::wide;
+
+pub(super) fn alias_matches(entry: &Entry, query: &str) -> bool {
+    let Some((family, _)) = entry.aumid().and_then(|id| id.split_once('!')) else { return false };
+    let Some((package, _)) = family.rsplit_once('_') else { return false };
+    let alias = package.rsplit('.').next().unwrap_or(package);
+    // Generic Windows prefix is not a useful app name.
+    alias.char_indices().filter(|(i, c)| *i == 0 || c.is_uppercase()).any(|(i, _)| {
+        let part = &alias[i..];
+        !part.to_ascii_lowercase().starts_with("windows")
+            && part.get(..query.len()).is_some_and(|p| p.eq_ignore_ascii_case(query))
+    })
+}
 
 pub(super) fn scan(shortcuts: Vec<(String, String)>, cancelled: impl Fn() -> bool) -> Vec<Entry> {
     if cancelled() {
@@ -31,12 +43,20 @@ pub(super) fn scan(shortcuts: Vec<(String, String)>, cancelled: impl Fn() -> boo
         let identities = shortcuts.into_iter().take_while(|_| !cancelled()).map(|(name, path)| {
             let is_link = path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"));
             let id = if is_link { shortcut_aumid(&path) } else { None };
-            (name, id)
+            let localized = if is_link { shortcut_display_name(&path) } else { None };
+            (name, id, localized)
         });
         let found = if apps.is_empty() || cancelled() { vec![] } else { merge_apps(identities, apps, &cancelled) };
         CoUninitialize();
         found
     }
+}
+
+unsafe fn shortcut_display_name(path: &str) -> Option<String> {
+    let path = wide(path);
+    // SAFETY: COM is initialized on this thread and the path is NUL-terminated.
+    let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None::<&IBindCtx>).ok()?;
+    item_name(&item, SIGDN_NORMALDISPLAY)
 }
 
 unsafe fn shortcut_aumid(path: &str) -> Option<String> {
@@ -93,17 +113,20 @@ unsafe fn enumerate_apps(cancelled: &impl Fn() -> bool) -> windows::core::Result
 
 /// Keep shortcut entries in the first batch. A shortcut with an explicit ID matches only by ID.
 fn merge_apps(
-    shortcuts: impl IntoIterator<Item = (String, Option<String>)>,
+    shortcuts: impl IntoIterator<Item = (String, Option<String>, Option<String>)>,
     mut apps: Vec<Entry>,
     cancelled: impl Fn() -> bool,
 ) -> Vec<Entry> {
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
-    for (name, id) in shortcuts {
+    for (name, id, localized) in shortcuts {
         if let Some(id) = id {
             ids.insert(id.to_lowercase());
         } else {
             names.insert(name.to_lowercase());
+            if let Some(name) = localized {
+                names.insert(name.to_lowercase());
+            }
         }
     }
     apps.retain(|app| {
@@ -122,7 +145,7 @@ mod tests {
 
     #[test]
     fn shortcut_ids_take_precedence_over_names() {
-        let shortcuts = [("Editor".into(), Some("Vendor.Editor".into()))];
+        let shortcuts = [("Editor".into(), Some("Vendor.Editor".into()), None)];
         let found = merge_apps(
             shortcuts,
             vec![
@@ -137,7 +160,7 @@ mod tests {
 
     #[test]
     fn dedupes_names_without_shortcut_ids_and_repeated_app_ids() {
-        let shortcuts = [("Éditeur".into(), None)];
+        let shortcuts = [("Editor".into(), None, Some("Éditeur".into()))];
         let found = merge_apps(
             shortcuts,
             vec![

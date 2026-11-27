@@ -141,10 +141,7 @@ fn score_word(e: &Entry, q: &str) -> Option<i32> {
         200
     } else {
         // A packaged app's name is localized, but its package name can match English queries.
-        let (family, _) = e.aumid()?.split_once('!')?;
-        let (package, _) = family.rsplit_once('_')?;
-        let alias = package.rsplit('.').next()?;
-        if !alias.as_bytes().windows(q.len()).any(|part| part.eq_ignore_ascii_case(q.as_bytes())) {
+        if !super::start_apps::alias_matches(e, q) {
             return None;
         }
         300
@@ -210,5 +207,6 @@ mod tests {
             [Entry::shell_app("Kalkulator".into(), "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), app("Calendar")];
         assert_eq!(search(&idx, "cal", SearchSort::Relevance, 10), vec![1, 0]);
         assert!(search(&idx, "microsoft", SearchSort::Relevance, 10).is_empty());
+        assert!(search(&idx, "win", SearchSort::Relevance, 10).is_empty());
     }
 }
