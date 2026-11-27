@@ -6,6 +6,8 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     if is_open() {
         return;
     }
+    // The tip sits above the topmost band; it would cover the menu. No borrow is held.
+    crate::pointer::hide_tip();
     // Before the menu exists, so the remembered window is the app the user was in.
     let prev = focus::remember();
     let Some((win, edit, sort, paths, bg)) = create(bar, button) else { return };
@@ -26,6 +28,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             foot_sel: None,
             glyph: STATE.with(|s| start_footer::glyph_font(sc(&s.borrow(), 16))),
             icons: Default::default(),
+            row_subtitle: String::new(),
             icons_pending: false,
             brush: CreateSolidBrush(bg),
             sort,

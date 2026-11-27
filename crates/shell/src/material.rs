@@ -124,6 +124,10 @@ fn dwm_corner(r: i32) -> DWM_WINDOW_CORNER_PREFERENCE {
 }
 
 /// `DwmSetWindowAttribute` with a `u32`-sized value; true when the system accepted it.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window handle on this thread.
 unsafe fn set_attr(hwnd: HWND, attr: DWMWINDOWATTRIBUTE, v: i32) -> bool {
     // SAFETY: `v` is a live 4 byte value of the size passed.
     DwmSetWindowAttribute(hwnd, attr, &v as *const i32 as *const c_void, 4).is_ok()
@@ -153,6 +157,10 @@ const WCA_ACCENT_POLICY: u32 = 19;
 /// up at run time so a Windows without it only loses the effect). `gradient` is 0xAABBGGRR.
 /// This is the route that blurs a window which is never active, unlike the system backdrop.
 /// Returns false when the call is missing or fails.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window owned by this thread.
 unsafe fn set_accent(hwnd: HWND, state: u32, gradient: u32) -> bool {
     type Swca = unsafe extern "system" fn(HWND, *mut CompositionData) -> BOOL;
     let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return false };
@@ -172,12 +180,20 @@ unsafe fn set_accent(hwnd: HWND, state: u32, gradient: u32) -> bool {
 }
 
 /// Margins that extend the frame over the whole client area (-1) or not at all (0).
+///
+/// # Safety
+///
+/// `hwnd` must be a live window handle and `margins` is a live stack local.
 unsafe fn extend(hwnd: HWND, m: i32) {
     let margins = MARGINS { cxLeftWidth: m, cxRightWidth: m, cyTopHeight: m, cyBottomHeight: m };
     let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
 }
 
 /// Undo the extended frame (the alpha DIB could not be made, so an opaque bitmap is going out).
+///
+/// # Safety
+///
+/// `hwnd` must be null or a live window handle.
 pub(crate) unsafe fn unextend(hwnd: HWND) {
     if !hwnd.0.is_null() {
         extend(hwnd, 0);
@@ -185,6 +201,10 @@ pub(crate) unsafe fn unextend(hwnd: HWND) {
 }
 
 /// Extend the frame again after `unextend`, once the alpha DIBs can be made again.
+///
+/// # Safety
+///
+/// `hwnd` must be null or a live window handle.
 pub(crate) unsafe fn reextend(hwnd: HWND) {
     if !hwnd.0.is_null() {
         extend(hwnd, -1);
@@ -222,6 +242,10 @@ fn inputs(s: &State, bar: bool) -> Inputs {
 
 /// Set the window attributes for `kind` and report whether the system accepted all that the
 /// backdrop needs. Solid needs nothing from the system, so it always succeeds.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window owned by this thread.
 unsafe fn set_backdrop(hwnd: HWND, kind: Backdrop, i: &Inputs) -> bool {
     // The accent tint is the bar colour at the opacity rule; an alpha of 0 misrenders on some
     // builds, so it is at least 1.
@@ -244,6 +268,10 @@ unsafe fn set_backdrop(hwnd: HWND, kind: Backdrop, i: &Inputs) -> bool {
 /// configured opacity, and the bar records that in STATE. Until a non-default material has been
 /// applied once the default is left completely alone. Back to Solid 100 % (and not floating)
 /// afterwards this restores the defaults. No STATE borrow is held across the DWM calls.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window owned by this thread, with no `STATE` borrow held across DWM or `SendMessageW`.
 pub(crate) unsafe fn apply(hwnd: HWND, bar: bool) -> Backdrop {
     apply_tinted(hwnd, bar, None)
 }
@@ -252,6 +280,10 @@ pub(crate) unsafe fn apply(hwnd: HWND, bar: bool) -> Backdrop {
 /// frame. A window DWM rounds gets its outline from DWM, so `WS_BORDER` comes off (it would
 /// draw square inside the rounded clip); without rounding the opaque path keeps `WS_BORDER`.
 /// Returns whether DWM rounds the window. No STATE borrow is held across the DWM calls.
+///
+/// # Safety
+///
+/// `hwnd` must be a live popup owned by this thread, with no `STATE` borrow held.
 pub(crate) unsafe fn apply_popover(hwnd: HWND, st: &popover::Style) -> bool {
     let got = apply_tinted(hwnd, false, Some(st.c.flyout));
     // After `apply`, which resets the corner preference of a window that is not floating.
@@ -262,6 +294,10 @@ pub(crate) unsafe fn apply_popover(hwnd: HWND, st: &popover::Style) -> bool {
 }
 
 /// `apply`, with `tint` (0xRRGGBB) in place of the palette's background for the Acrylic tint.
+///
+/// # Safety
+///
+/// The same window and borrow requirements as `apply` hold.
 unsafe fn apply_tinted(hwnd: HWND, bar: bool, tint: Option<u32>) -> Backdrop {
     let mut i = STATE.with(|s| inputs(&s.borrow(), bar));
     if let Some(t) = tint {
@@ -305,6 +341,10 @@ unsafe fn apply_tinted(hwnd: HWND, bar: bool, tint: Option<u32>) -> Backdrop {
 
 /// Give a popup / Start window its `WS_BORDER` on the opaque path, and take it off on the alpha
 /// path, where the outline is drawn into the frame instead.
+///
+/// # Safety
+///
+/// `hwnd` must be a live popup or Start window owned by this thread.
 unsafe fn border(hwnd: HWND, on: bool) {
     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     let new = if on { style | WS_BORDER.0 as isize } else { style & !(WS_BORDER.0 as isize) };
@@ -324,6 +364,10 @@ unsafe fn border(hwnd: HWND, on: bool) {
 
 /// Re-apply to every tessera window (config or theme changed). The bar goes first: it decides
 /// which backdrop the popup and Start menu follow.
+///
+/// # Safety
+///
+/// `bar` must be the live bar window on this thread, with no `STATE` borrow held.
 pub(crate) unsafe fn apply_all(bar: HWND) {
     apply(bar, true);
     popup_look::reapply();

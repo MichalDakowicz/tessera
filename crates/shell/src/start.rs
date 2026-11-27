@@ -6,7 +6,6 @@
 //! short-lived thread and posts its result back.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -77,6 +76,7 @@ struct Start {
     /// Icon font for the footer glyphs, deleted on close.
     glyph: HFONT,
     icons: start_icons::Cache,
+    row_subtitle: String,
     /// A `WM_START_ICONS` is posted and not handled yet.
     icons_pending: bool,
     brush: HBRUSH,

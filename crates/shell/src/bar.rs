@@ -81,32 +81,21 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let h = hit(hwnd, lparam);
-            let changed = STATE.with(|s| {
-                let mut s = s.borrow_mut();
-                let c = s.hover != h;
-                s.hover = h;
-                c
-            });
-            if changed {
-                let mut tme = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                let _ = TrackMouseEvent(&mut tme);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            pointer::moved(hwnd, hit(hwnd, lparam), point(lparam), wparam);
+            LRESULT(0)
+        }
+        WM_MOUSEHOVER => {
+            pointer::hovered(hwnd, wparam);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            STATE.with(|s| s.borrow_mut().hover = None);
-            let _ = InvalidateRect(Some(hwnd), None, false);
+            pointer::left(hwnd);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let on_start = matches!(hit(hwnd, lparam), Some(Kind::Start));
+            let down = hit(hwnd, lparam);
+            pointer::pressed(hwnd, down);
+            let on_start = matches!(down, Some(Kind::Start));
             start::start_press(on_start);
             if on_start {
                 // A release anywhere comes back here and ends the press; one off the button
@@ -115,7 +104,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             // Pressing one of tessera's own pins may start a drag to reorder it.
             STATE.with(|s| s.borrow_mut().drag_cancelled = false);
-            if let Some(Kind::Pin(i)) = hit(hwnd, lparam) {
+            if let Some(Kind::Pin(i)) = down {
                 if STATE.with(|s| s.borrow().pins[i].local.is_some()) {
                     STATE.with(|s| s.borrow_mut().drag = Some(i));
                     SetCapture(hwnd);
@@ -125,6 +114,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_LBUTTONUP => {
             let up = hit(hwnd, lparam);
+            pointer::released(hwnd);
             // Decided from the menu as it was at the press (see `start_click`).
             let start_act = start::start_release(matches!(up, Some(Kind::Start)));
             if STATE.with(|s| s.borrow().drag.is_none()) && GetCapture() == hwnd {
@@ -163,10 +153,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         // The Start press lost its capture without a release here.
         WM_CAPTURECHANGED => {
             start::start_cancel();
+            pointer::capture_ended(hwnd);
             LRESULT(0)
         }
         WM_CANCELMODE => {
             start::start_cancel();
+            pointer::capture_ended(hwnd);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_MBUTTONUP => {
@@ -183,6 +175,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_RBUTTONDOWN => {
+            pointer::hide_tip();
             focus::bar_menu_press(false);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -193,6 +186,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
+            tooltip::destroy();
             events::stop(hwnd);
             PostQuitMessage(0);
             LRESULT(0)

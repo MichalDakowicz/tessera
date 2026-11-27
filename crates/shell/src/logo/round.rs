@@ -20,7 +20,9 @@ pub struct Round {
 impl Round {
     /// None when GDI+ is not running or any of its objects could not be made.
     ///
-    /// `hdc` must be a live DC that outlives the returned value.
+    /// # Safety
+    ///
+    /// `hdc` must be a live DC. It and its selected bitmap must remain valid until this value is dropped.
     pub unsafe fn new(hdc: HDC) -> Option<Round> {
         if !started() {
             return None;
@@ -40,6 +42,10 @@ impl Round {
 
     /// Fill `r` (0x00BBGGRR) with corners of `radius`, with an optional 1 px border drawn
     /// inside the same outline.
+    ///
+    /// # Safety
+    ///
+    /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
     pub unsafe fn fill(&mut self, r: &RECT, rgb: u32, border: Option<u32>, radius: i32) {
         let path = self.path;
         GdipResetPath(path);

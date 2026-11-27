@@ -16,8 +16,12 @@ pub(crate) fn abgr_to_rgb(v: u32) -> u32 {
     ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF)
 }
 
-/// Read a DWORD from HKCU. `subkey` and `name` must be NUL terminated, which
-/// `w!` guarantees; the out pointer is a live `u32` of the size passed.
+/// Read a DWORD from HKCU.
+///
+/// # Safety
+///
+/// `subkey` and `name` must be NUL-terminated wide strings, which `w!` guarantees; `v` and `n` are
+/// live stack locals of the `u32` size passed to `RegGetValueW`.
 unsafe fn hkcu_dword(subkey: PCWSTR, name: PCWSTR) -> Option<u32> {
     let mut v = 0u32;
     let mut n = 4u32;
@@ -34,6 +38,10 @@ unsafe fn hkcu_dword(subkey: PCWSTR, name: PCWSTR) -> Option<u32> {
 }
 
 /// Windows apps theme: dark unless `SystemUsesLightTheme` is 1 (missing is dark).
+///
+/// # Safety
+///
+/// Calls `hkcu_dword` with static NUL-terminated `w!` strings.
 pub(crate) unsafe fn system_dark() -> bool {
     hkcu_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("SystemUsesLightTheme"))
         .is_none_or(|v| v == 0)
@@ -47,25 +55,39 @@ pub(crate) fn argb_to_rgb(v: u32) -> u32 {
 /// The Windows accent colour as 0xRRGGBB: the DWM `AccentColor` value, else the DWM
 /// colorization colour. (`WM_DWMCOLORIZATIONCOLORCHANGED` carries the same colour in wParam,
 /// but the registry is read first for consistency, so wParam is not threaded through.)
+///
+/// # Safety
+///
+/// Reads HKCU with static `w!` strings via `hkcu_dword` and falls back to `dwm_colorization`.
 pub(crate) unsafe fn system_accent() -> Option<u32> {
     hkcu_dword(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor"))
         .map(abgr_to_rgb)
         .or_else(|| dwm_colorization().map(argb_to_rgb))
 }
 
-/// `DwmGetColorizationColor` out values are live locals of the sizes it expects.
+/// # Safety
+///
+/// `c` and `opaque` are live locals of the exact types expected by `DwmGetColorizationColor`.
 unsafe fn dwm_colorization() -> Option<u32> {
     let mut c = 0u32;
     let mut opaque = BOOL(0);
     DwmGetColorizationColor(&mut c, &mut opaque).ok().map(|_| c)
 }
 
+/// # Safety
+///
+/// Reads Windows theme and accent settings via `system_dark` and `system_accent`.
 pub(crate) unsafe fn resolve_palette(cfg: &Config) -> Palette {
     palette(&cfg.theme, system_dark(), system_accent())
 }
 
 /// Windows changed theme or accent: recompute and repaint the bar, an open
 /// popup and an open Start menu.
+///
+/// # Safety
+///
+/// `hwnd` must be the live bar window on the UI thread; no `STATE` borrow is held across
+/// `material::apply_all` or `start::retheme`.
 pub(crate) unsafe fn retheme(hwnd: HWND) {
     let pal = STATE.with(|s| resolve_palette(&s.borrow().cfg));
     STATE.with(|s| s.borrow_mut().pal = pal);

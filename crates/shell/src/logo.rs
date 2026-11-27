@@ -35,6 +35,7 @@ pub type Logo = Img;
 
 impl Drop for Img {
     fn drop(&mut self) {
+        // SAFETY: `self.bmp` is a DIB section owned exclusively by this `Img` and deleted once.
         unsafe {
             let _ = DeleteObject(self.bmp.into());
         }
@@ -45,6 +46,10 @@ static TOKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Start GDI+ for the life of the process. It is what makes icons and rounded
 /// corners smooth; the cost is a few MB, measured in PERF.md.
+///
+/// # Safety
+///
+/// Must be called once on the UI thread before any other `logo` function, paired with `shutdown`.
 pub unsafe fn startup() {
     let input = GdiplusStartupInput { GdiplusVersion: 1, ..Default::default() };
     let mut token = 0usize;
@@ -53,6 +58,9 @@ pub unsafe fn startup() {
     }
 }
 
+/// # Safety
+///
+/// Must be called once at exit after all `Img` values and GDI+ bitmaps have been dropped.
 pub unsafe fn shutdown() {
     let t = TOKEN.swap(0, Ordering::Relaxed);
     if t != 0 {
@@ -65,6 +73,10 @@ fn started() -> bool {
 }
 
 /// Premultiplied top-down 32-bit DIB that GDI+ can draw straight into.
+///
+/// # Safety
+///
+/// Creates an owned top-down 32-bit DIB section of `px` by `px` pixels; caller owns the `HBITMAP`.
 unsafe fn dib(px: i32) -> Option<(HBITMAP, *mut c_void)> {
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -85,6 +97,10 @@ unsafe fn dib(px: i32) -> Option<(HBITMAP, *mut c_void)> {
 
 /// Scale a GDI+ bitmap to `px` by `px` with bicubic filtering. Takes ownership
 /// of `src` and disposes it.
+///
+/// # Safety
+///
+/// GDI+ must be started and `src` must be a valid non-null `GpBitmap` owned by the caller.
 unsafe fn scale(src: *mut GpBitmap, px: i32) -> Option<Img> {
     let Some((bmp, bits)) = dib(px) else {
         GdipDisposeImage(src as *mut GpImage);
@@ -114,6 +130,10 @@ unsafe fn scale(src: *mut GpBitmap, px: i32) -> Option<Img> {
 }
 
 /// The Windows logo scaled to `px`. `None` if GDI+ is unavailable.
+///
+/// # Safety
+///
+/// GDI+ must be started; `LOGO_PNG` is static for the stream lifetime until `scale` finishes.
 pub unsafe fn render(px: i32) -> Option<Logo> {
     if !started() {
         return None;
@@ -130,6 +150,10 @@ pub unsafe fn render(px: i32) -> Option<Logo> {
 /// Scale an icon to `px` with bicubic filtering into a premultiplied bitmap. The pixels are
 /// read with their alpha (see `hicon`); GDI+'s own HICON import is only the fallback for
 /// monochrome icons, because it fills a 32-bit icon's transparent area black.
+///
+/// # Safety
+///
+/// GDI+ must be started and `icon` must be a live `HICON` (or invalid, which returns `None`).
 unsafe fn from_hicon(icon: HICON, px: i32) -> Option<Img> {
     if !started() || icon.is_invalid() {
         return None;
@@ -156,6 +180,10 @@ pub fn clear_cache() {
 
 /// Draw `icon` at `px` by `px` with its top-left at `x`, `y`, scaling it once
 /// and reusing the result. Returns false if it could not be drawn.
+///
+/// # Safety
+///
+/// GDI+ must be started, `hdc` a live GDI device context, and `icon` a live `HICON` until `clear_cache`.
 pub unsafe fn draw_hicon(hdc: HDC, icon: HICON, x: i32, y: i32, px: i32) -> bool {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
@@ -183,6 +211,10 @@ fn argb(rgb: u32) -> u32 {
 
 /// Fill an anti-aliased rounded rectangle, with an optional 1 px border drawn
 /// inside the same outline. Paint that fills several shapes reuses one `Round`.
+///
+/// # Safety
+///
+/// GDI+ must be started and `hdc` must be a live GDI device context.
 pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radius: i32) {
     if let Some(mut round) = Round::new(hdc) {
         round.fill(r, rgb, border, radius);
@@ -190,6 +222,10 @@ pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radi
 }
 
 /// Draw an image with its top-left corner at `x`, `y`.
+///
+/// # Safety
+///
+/// `hdc` must be a live GDI device context and `img.bmp` a valid premultiplied 32-bit DIB owned by `img`.
 pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
     let src = CreateCompatibleDC(Some(hdc));
     let old = SelectObject(src, img.bmp.into());
@@ -207,6 +243,10 @@ pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
 /// Resample `img` to `px` by `px` with bicubic filtering into a new bitmap, or None if it is
 /// already that size or GDI+ is unavailable. `img.bmp` is a DIB section, so its pixels are read
 /// in place.
+///
+/// # Safety
+///
+/// GDI+ must be started and `img.bmp` must be a live `img.px`-sized premultiplied 32-bit DIB section.
 pub unsafe fn rescale(img: &Img, px: i32) -> Option<Img> {
     if img.px == px || !started() {
         return None;
@@ -236,6 +276,10 @@ pub unsafe fn rescale(img: &Img, px: i32) -> Option<Img> {
 const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
 
 /// Scale top-down straight-alpha BGRA pixels of `w` by `h` down to `px`.
+///
+/// # Safety
+///
+/// GDI+ must be started; `w` and `h` must be positive with `w * 4` and `w * h * 4` fitting in `i32`, and `bits` must cover `w * h * 4` bytes (the runtime check alone can overflow `i32` for arbitrary sizes) and stay borrowed while `src` is scaled.
 pub unsafe fn from_argb(bits: &[u8], w: i32, h: i32, px: i32) -> Option<Img> {
     if !started() || bits.len() < (w * h * 4) as usize {
         return None;

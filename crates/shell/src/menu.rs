@@ -11,6 +11,11 @@ pub(crate) const CMD_UNPIN: usize = 5;
 pub(crate) const CMD_LEFT: usize = 6;
 pub(crate) const CMD_RIGHT: usize = 7;
 
+/// # Safety
+///
+/// `hwnd` must be the live bar window on the UI thread with no `STATE` borrow held across
+/// `SetForegroundWindow`, `TrackPopupMenuEx`, `open_settings`, or `DestroyWindow`; `menu` is
+/// destroyed immediately after `TrackPopupMenuEx`.
 pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     let Ok(menu) = CreatePopupMenu() else { return };
     // What this button can do depends on what it is.
@@ -109,6 +114,10 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
 }
 
 /// Launch tessera-config.exe from tessera.exe's folder. Call with no state borrow held.
+///
+/// # Safety
+///
+/// `owner` must be `None` or a live window handle, and no `STATE` borrow may be held across `ShellExecuteW`.
 pub(crate) unsafe fn open_settings(owner: Option<HWND>) {
     if let Some(exe) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("tessera-config.exe"))) {
         // Kept as UTF-16 end to end, so a path that is not valid Unicode still resolves.

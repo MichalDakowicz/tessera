@@ -104,7 +104,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 } else {
                     RECT { left: r.left + inset, right: r.right - inset, ..r }
                 };
-                let hovered = s.hover == Some(b.kind);
+                let face_state = s.pointer.face(b.kind);
+                let hovered = face_state != pointer::Face::Plain;
                 let ws = g.of_kind(b.kind);
                 let is_active = ws.iter().any(|&j| s.wins[j].hwnd == s.active);
                 // A selected or hovered group of several windows is drawn as a stack: the
@@ -143,22 +144,15 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                     r.right -= face.right - front.right;
                 }
                 // Faces carry a faint lighter border, like the default taskbar.
-                if is_active {
-                    logo::fill_round(
-                        mem,
-                        &front,
-                        rgb(p.active).0,
-                        Some(rgb(p.face_edge).0),
-                        face_radius(radius, &front),
-                    );
-                } else if hovered {
-                    logo::fill_round(
-                        mem,
-                        &front,
-                        rgb(p.hover).0,
-                        Some(rgb(p.face_edge).0),
-                        face_radius(radius, &front),
-                    );
+                // A held button shows pressed even when it is the active one.
+                let fill_c = match face_state {
+                    pointer::Face::Pressed => Some(p.pressed),
+                    _ if is_active => Some(p.active),
+                    pointer::Face::Hover => Some(p.hover),
+                    pointer::Face::Plain => None,
+                };
+                if let Some(c) = fill_c {
+                    logo::fill_round(mem, &front, rgb(c).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
                 }
                 // Running indicator: short dim pill, long accent pill when active, under the icon.
                 let ir = labels::icon_rect(&s, &Btn { r, ..*b }, horiz);

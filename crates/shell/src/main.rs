@@ -47,6 +47,7 @@ mod menu;
 mod overflow;
 mod paint;
 mod pins;
+mod pointer;
 mod popover;
 mod popup;
 mod popup_look;
@@ -59,6 +60,9 @@ mod start;
 mod start_edit;
 mod surface;
 mod theme;
+mod tip_text;
+mod tooltip;
+mod track;
 mod winpins;
 mod wins;
 
@@ -79,6 +83,7 @@ use theme::*;
 use wins::*;
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_MOUSEHOVER: u32 = 0x02A1;
 const HSHELL_WINDOWCREATED: usize = 1;
 const HSHELL_WINDOWDESTROYED: usize = 2;
 const HSHELL_WINDOWACTIVATED: usize = 4;
@@ -129,7 +134,8 @@ struct State {
     start_tiles: Vec<Pin>,
     wins: Vec<Win>,
     active: HWND,
-    hover: Option<Kind>,
+    /// The button under the pointer and the one held down.
+    pointer: pointer::Pointer,
     /// Open group popup: (pin index, hovered row).
     popup: Option<(usize, Option<usize>)>,
     /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
@@ -199,7 +205,7 @@ thread_local! {
         start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
-        hover: None,
+        pointer: pointer::Pointer { hover: None, pressed: None },
         popup: None,
         popup_hwnd: HWND::default(),
         popup_prev: HWND::default(),
@@ -258,6 +264,7 @@ fn main() -> Result<()> {
             None,
         )?;
 
+        tooltip::create(hwnd);
         logo::startup();
         dpi::init(hwnd);
         apply_config(hwnd, load_config().unwrap_or_default(), true);

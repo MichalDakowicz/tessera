@@ -21,6 +21,8 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
+    // The tip sits above the topmost band; it would cover the popup.
+    crate::pointer::hide_tip();
     let edge = STATE.with(|s| s.borrow().cfg.taskbar.position);
     // The gap is measured from the bar on screen, which floats inside its reservation.
     let (work, mon) = work_area(bar);

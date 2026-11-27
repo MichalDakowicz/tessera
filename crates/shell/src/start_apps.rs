@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use windows::core::{Interface, PCWSTR};
+use windows::core::{Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Com::{
@@ -11,12 +11,21 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellLinkW, SHCreateItemFromParsingName,
-    SHGetKnownFolderItem, ShellLink, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellLinkW, SHGetKnownFolderItem, ShellLink,
+    KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
+
+use shortcut_names::ShortcutNames;
 
 use super::start_search::Entry;
 use super::wide;
+
+#[path = "start_shortcut_names.rs"]
+mod shortcut_names;
+
+#[cfg(test)]
+#[path = "start_scan_profile.rs"]
+mod profile;
 
 pub(super) fn alias_matches(entry: &Entry, query: &str) -> bool {
     let Some((family, _)) = entry.aumid().and_then(|id| id.split_once('!')) else { return false };
@@ -40,26 +49,27 @@ pub(super) fn scan(shortcuts: Vec<(String, String)>, cancelled: impl Fn() -> boo
             return vec![];
         }
         let apps = enumerate_apps(&cancelled).unwrap_or_default();
-        let identities = shortcuts.into_iter().take_while(|_| !cancelled()).map(|(name, path)| {
-            let is_link = path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"));
-            let id = if is_link { shortcut_aumid(&path) } else { None };
-            let localized = if is_link { shortcut_display_name(&path) } else { None };
-            (name, id, localized)
-        });
-        let found = if apps.is_empty() || cancelled() { vec![] } else { merge_apps(identities, apps, &cancelled) };
+        let found = if apps.is_empty() || cancelled() {
+            vec![]
+        } else {
+            // The shortcut walk emits siblings together. Keep their Shell folder bound for this group.
+            let mut names = ShortcutNames::default();
+            let identities = shortcuts.into_iter().take_while(|_| !cancelled()).map(|(name, path)| {
+                let is_link = path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"));
+                let id = if is_link { shortcut_aumid(&path) } else { None };
+                let localized = if is_link && id.is_none() && !cancelled() { names.get(&path) } else { None };
+                (name, id, localized)
+            });
+            merge_apps(identities, apps, &cancelled)
+        };
         CoUninitialize();
         found
     }
 }
 
-unsafe fn shortcut_display_name(path: &str) -> Option<String> {
-    let path = wide(path);
-    // SAFETY: COM is initialized on this thread and the path is NUL-terminated.
-    let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None::<&IBindCtx>).ok()?;
-    item_name(&item, SIGDN_NORMALDISPLAY)
-}
-
 unsafe fn shortcut_aumid(path: &str) -> Option<String> {
+    #[cfg(test)]
+    let _timing = profile::measure(profile::Phase::ShortcutProperties);
     const KEY: PROPERTYKEY =
         PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
 
@@ -80,24 +90,36 @@ unsafe fn shortcut_aumid(path: &str) -> Option<String> {
 }
 
 unsafe fn item_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
-    // SAFETY: GetDisplayName transfers a COM-allocated, terminated string to the caller.
-    let ptr = item.GetDisplayName(kind).ok()?;
+    // SAFETY: GetDisplayName transfers a COM-allocated, terminated string.
+    shell_string(item.GetDisplayName(kind).ok()?)
+}
+
+unsafe fn shell_string(ptr: PWSTR) -> Option<String> {
+    // SAFETY: callers transfer a COM-allocated, terminated string.
+    if ptr.is_null() {
+        return None;
+    }
     let name = ptr.to_string().ok();
     CoTaskMemFree(Some(ptr.0.cast()));
     name.filter(|name| !name.is_empty())
 }
 
 unsafe fn enumerate_apps(cancelled: &impl Fn() -> bool) -> windows::core::Result<Vec<Entry>> {
+    #[cfg(test)]
+    let _timing = profile::measure(profile::Phase::AppsFolder);
     let mut apps = Vec::new();
     if cancelled() {
         return Ok(apps);
     }
     // SAFETY: the calling thread has COM initialized. Next writes at most one item into slot.
     let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+    if cancelled() {
+        return Ok(apps);
+    }
     let items: IEnumShellItems = folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)?;
     while !cancelled() {
         let mut slot = [None];
-        if items.Next(&mut slot, None).is_err() {
+        if items.Next(&mut slot, None).is_err() || cancelled() {
             break;
         }
         // Next returns S_FALSE as Ok at end of enumeration.
@@ -145,12 +167,12 @@ mod tests {
 
     #[test]
     fn shortcut_ids_take_precedence_over_names() {
-        let shortcuts = [("Editor".into(), Some("Vendor.Editor".into()), None)];
+        let shortcuts = [("Editor".into(), Some("Vendor.Editor".into()), Some("Localized Editor".into()))];
         let found = merge_apps(
             shortcuts,
             vec![
                 Entry::shell_app("Different name".into(), "vendor.editor"),
-                Entry::shell_app("Editor".into(), "Other.Editor"),
+                Entry::shell_app("Localized Editor".into(), "Other.Editor"),
             ],
             || false,
         );

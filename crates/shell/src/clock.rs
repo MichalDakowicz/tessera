@@ -23,11 +23,20 @@ fn format_with(call: impl FnOnce(&mut [u16]) -> i32) -> String {
 
 /// The time in the user's locale. `pattern` must be NUL terminated (see `time_pattern`);
 /// `t` is a live SYSTEMTIME.
+///
+/// # Safety
+///
+/// `t` must be a valid `SYSTEMTIME`; `time_pattern` yields a static NUL-terminated wide string and
+/// `GetTimeFormatEx` writes into the 64-`u16` stack buffer.
 pub(crate) unsafe fn time_str(t: &SYSTEMTIME, hour24: bool, ampm: bool) -> String {
     format_with(|b| GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), Some(t), time_pattern(hour24, ampm), Some(b)))
 }
 
 /// The short date in the user's locale (order, separators and calendar).
+///
+/// # Safety
+///
+/// `t` must be a valid `SYSTEMTIME`; `GetDateFormatEx` writes into the 64-`u16` stack buffer.
 pub(crate) unsafe fn date_str(t: &SYSTEMTIME) -> String {
     format_with(|b| GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(t), PCWSTR::null(), Some(b), PCWSTR::null()))
 }
@@ -50,6 +59,10 @@ pub(crate) fn fit(
 }
 
 /// Lines to draw for the clock in `avail` px. `measure` returns a text width.
+///
+/// # Safety
+///
+/// `t` must be a valid `SYSTEMTIME` for `time_str` and `date_str`.
 pub(crate) unsafe fn lines(
     t: &SYSTEMTIME,
     hour24: bool,
@@ -62,6 +75,10 @@ pub(crate) unsafe fn lines(
 }
 
 /// Width of `s` in the font selected into `hdc`.
+///
+/// # Safety
+///
+/// `hdc` must be a live GDI device context with the clock font selected.
 pub(crate) unsafe fn text_width(hdc: HDC, s: &str) -> i32 {
     let mut r = RECT::default();
     let mut t: Vec<u16> = s.encode_utf16().collect();
@@ -72,6 +89,11 @@ pub(crate) unsafe fn text_width(hdc: HDC, s: &str) -> i32 {
 /// Draw the clock in `r`, lines stacked and centred vertically, aligned right
 /// on horizontal bars and centred on vertical ones. `cache` keeps the formatted lines, so a
 /// second pass of the same frame reuses them instead of formatting again.
+///
+/// # Safety
+///
+/// `hdc` must be a live GDI device context with the clock font selected, and `t` must be a valid
+/// `SYSTEMTIME`.
 pub(crate) unsafe fn draw(
     hdc: HDC,
     r: &RECT,
@@ -95,6 +117,9 @@ pub(crate) unsafe fn draw(
     }
 }
 
+/// # Safety
+///
+/// `hdc` must be a live GDI device context with the clock font selected.
 unsafe fn line_height(hdc: HDC) -> i32 {
     let mut r = RECT::default();
     let mut t: Vec<u16> = "Ag".encode_utf16().collect();
@@ -133,10 +158,13 @@ mod tests {
     #[test]
     fn os_24h_time_is_zero_padded() {
         let t = SYSTEMTIME { wYear: 2026, wMonth: 3, wDay: 7, wHour: 23, wMinute: 5, ..Default::default() };
+        // SAFETY: `t` is a valid local SYSTEMTIME.
         let s = unsafe { time_str(&t, true, true) };
         assert!(s.starts_with("23") && s.ends_with("05") && s.chars().count() == 5, "{s}");
         let t = SYSTEMTIME { wHour: 9, ..t };
+        // SAFETY: `t` is a valid local SYSTEMTIME.
         assert!(unsafe { time_str(&t, true, true) }.starts_with("09"));
+        // SAFETY: `t` is a valid local SYSTEMTIME.
         assert!(!unsafe { date_str(&t) }.is_empty());
     }
 }
