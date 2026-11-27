@@ -3,12 +3,13 @@ use super::*;
 
 /// The bar is a live owner on the UI thread.
 pub(super) unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, COLORREF)> {
-    let (w, h, edge, sort, paths, font, bg, border) = STATE.with(|s| {
+    let (w, h, edge, anchor, sort, paths, font, bg, border) = STATE.with(|s| {
         let s = s.borrow();
         (
             sc(&s, 560),
             sc(&s, 660),
             s.cfg.taskbar.position,
+            s.cfg.taskbar.start_button,
             s.cfg.search.sort,
             if s.cfg.search.enabled { s.cfg.search.index_paths.clone() } else { vec![] },
             s.font,
@@ -17,25 +18,18 @@ pub(super) unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, Sear
             if material::alpha_on(&s, false) { WINDOW_STYLE(0) } else { WS_BORDER },
         )
     });
-    let sw = GetSystemMetrics(SM_CXSCREEN);
-    let sh = GetSystemMetrics(SM_CYSCREEN);
-    let (x, y) = match edge {
-        Edge::Bottom => (button.left, button.top - h),
-        Edge::Top => (button.left, button.bottom),
-        Edge::Left => (button.right, button.bottom - h),
-        Edge::Right => (button.left - w, button.bottom - h),
-    };
-    let (x, y) = (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)));
+    let work = work_area(bar)?;
+    let at = menu_rect(work, button, w, h, edge, anchor);
     let Ok(hinst) = GetModuleHandleW(None) else { return None };
     let Ok(win) = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         START_CLASS,
         w!(""),
         WS_POPUP | WS_CLIPCHILDREN | border,
-        x,
-        y,
-        w,
-        h,
+        at.left,
+        at.top,
+        at.right - at.left,
+        at.bottom - at.top,
         Some(bar),
         None,
         Some(hinst.into()),

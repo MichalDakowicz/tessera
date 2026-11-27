@@ -5,6 +5,7 @@
 //! menu opens and dropped when it closes. Folder scanning runs on one
 //! short-lived thread and posts its result back.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use tessera_core::SearchSort;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Shell::SetWindowSubclass;
 
 #[path = "start_layout.rs"]
@@ -57,6 +59,7 @@ struct Start {
 
 thread_local! {
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
+    static FOCUS_LOSS_CLOSE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 pub fn register(hinst: HINSTANCE) -> Result<()> {
@@ -75,6 +78,30 @@ pub fn register(hinst: HINSTANCE) -> Result<()> {
 
 pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
+}
+
+fn just_lost_focus(closed_at: Option<u64>, now: u64) -> bool {
+    closed_at.is_some_and(|tick| now.saturating_sub(tick) < 250)
+}
+
+pub unsafe fn toggle_menu(bar: HWND, button: RECT) {
+    let open = START.with(|st| st.borrow().as_ref().map(|st| st.win));
+    let closed_at = FOCUS_LOSS_CLOSE.take();
+    // SAFETY: the live menu belongs to this thread and the state borrow has ended.
+    if let Some(win) = open {
+        let _ = DestroyWindow(win);
+    } else if !just_lost_focus(closed_at, GetTickCount64()) {
+        show(bar, button);
+    }
+}
+
+unsafe fn close_on_focus_loss(hwnd: HWND) {
+    let open = START.with(|st| st.borrow().as_ref().is_some_and(|st| st.win == hwnd));
+    // SAFETY: only dismiss the current menu, after releasing the state borrow.
+    if open {
+        FOCUS_LOSS_CLOSE.set(Some(GetTickCount64()));
+        let _ = DestroyWindow(hwnd);
+    }
 }
 
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
@@ -143,7 +170,7 @@ fn edit_text(edit: HWND) -> String {
 
 // ---------------------------------------------------------------- show
 
-pub unsafe fn show(bar: HWND, button: RECT) {
+unsafe fn show(bar: HWND, button: RECT) {
     if is_open() {
         return;
     }
@@ -192,5 +219,18 @@ pub(crate) unsafe fn files_ready() {
     let win = START.with(|st| st.borrow().as_ref().map(|st| st.win));
     if let Some(win) = win {
         SendMessageW(win, WM_START_FILES, None, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_start_press_just_after_focus_loss() {
+        assert!(!just_lost_focus(None, 0));
+        assert!(just_lost_focus(Some(0), 0));
+        assert!(just_lost_focus(Some(500), 749));
+        assert!(!just_lost_focus(Some(500), 750));
     }
 }

@@ -3,6 +3,33 @@
 
 use super::*;
 
+pub(super) fn work_area(bar: HWND) -> Option<RECT> {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: the Start button belongs to the live bar, and info is sized for GetMonitorInfoW.
+    unsafe {
+        let monitor = MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info.rcWork)
+    }
+}
+
+pub(super) fn menu_rect(work: RECT, button: RECT, width: i32, height: i32, edge: Edge, anchor: Anchor) -> RECT {
+    let w = width.min(work.right - work.left);
+    let h = height.min(work.bottom - work.top);
+    let align = |start, end, size| match anchor {
+        Anchor::Left => start,
+        Anchor::Center => start + (end - start - size) / 2,
+    };
+    let (x, y) = match edge {
+        Edge::Top => (align(button.left, button.right, w), button.bottom),
+        Edge::Bottom => (align(button.left, button.right, w), button.top - h),
+        Edge::Left => (button.right, align(button.top, button.bottom, h)),
+        Edge::Right => (button.left - w, align(button.top, button.bottom, h)),
+    };
+    let left = x.clamp(work.left, work.right - w);
+    let top = y.clamp(work.top, work.bottom - h);
+    RECT { left, top, right: left + w, bottom: top + h }
+}
+
 pub(super) struct Metrics {
     pub(super) pad: i32,
     pub(super) edit_h: i32,
@@ -82,6 +109,35 @@ pub(super) fn item_count(st: &Start, s: &State, searching: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anchors_to_button_on_every_edge() {
+        let work = RECT { left: -1000, top: -300, right: 0, bottom: 700 };
+        let cases = [
+            (Edge::Top, (-600, -340), (-600, -300), (-680, -300)),
+            (Edge::Bottom, (-600, 700), (-600, 400), (-680, 400)),
+            (Edge::Left, (-1040, 100), (-1000, 100), (-1000, -30)),
+            (Edge::Right, (0, 100), (-200, 100), (-200, -30)),
+        ];
+        for (edge, (x, y), at_start, at_center) in cases {
+            let button = RECT { left: x, top: y, right: x + 40, bottom: y + 40 };
+            for (anchor, (left, top)) in [(Anchor::Left, at_start), (Anchor::Center, at_center)] {
+                let r = menu_rect(work, button, 200, 300, edge, anchor);
+                assert_eq!(r, RECT { left, top, right: left + 200, bottom: top + 300 });
+            }
+        }
+    }
+
+    #[test]
+    fn clamps_to_monitor_work_area() {
+        let work = RECT { left: 1000, top: 50, right: 1800, bottom: 550 };
+        let button = RECT { left: 1760, top: 0, right: 1800, bottom: 40 };
+        assert_eq!(
+            menu_rect(work, button, 200, 300, Edge::Top, Anchor::Left),
+            RECT { left: 1600, top: 50, right: 1800, bottom: 350 }
+        );
+        assert_eq!(menu_rect(work, button, 2000, 1000, Edge::Top, Anchor::Center), work);
+    }
 
     #[test]
     fn contains_excludes_right_and_bottom_edges() {

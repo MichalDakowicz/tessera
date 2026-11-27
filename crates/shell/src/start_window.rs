@@ -214,8 +214,8 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         // Losing focus (click elsewhere) dismisses the menu.
-        WM_ACTIVATE if (wparam.0 & 0xFFFF) == 0 => {
-            let _ = DestroyWindow(hwnd);
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+            close_on_focus_loss(hwnd);
             LRESULT(0)
         }
         WM_DESTROY => {
