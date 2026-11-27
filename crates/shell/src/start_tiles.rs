@@ -162,8 +162,42 @@ pub(super) unsafe fn rows(
         } else {
             &row.path
         };
-        text(mem, sub, &mut pr, DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+        let tail = extent(mem, PATH_CUT) + extent(mem, path_tail(sub));
+        let flags = DT_SINGLELINE | DT_NOPREFIX | cut(sub, tail, pr.right - pr.left);
+        text(mem, sub, &mut pr, flags);
     }
+}
+
+/// What a path ellipsis leaves of a path that does not fit: the cut, then the last part.
+const PATH_CUT: &str = "...\\";
+
+/// The last part of a path (the file name), or all of `s` when it has no separator.
+fn path_tail(s: &str) -> &str {
+    s.rsplit(['\\', '/']).next().unwrap_or(s)
+}
+
+/// The ellipsis for a secondary line `s` in `width` px, `tail` px being the width of the cut
+/// plus its last part. Path ellipsis keeps that last part whole and clips it with no ellipsis
+/// when it alone is too wide, so such a line (and one with no separator) ends in an ellipsis.
+fn cut(s: &str, tail: i32, width: i32) -> DRAW_TEXT_FORMAT {
+    if path_tail(s).len() < s.len() && tail <= width {
+        DT_PATH_ELLIPSIS
+    } else {
+        DT_END_ELLIPSIS
+    }
+}
+
+/// Width of `s` in the DC's font, in px; through a stack buffer, so painting does not allocate.
+unsafe fn extent(hdc: HDC, s: &str) -> i32 {
+    let mut buf = [0u16; 256];
+    let mut n = 0;
+    for u in s.encode_utf16().take(buf.len()) {
+        buf[n] = u;
+        n += 1;
+    }
+    let mut size = SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &buf[..n], &mut size);
+    size.cx
 }
 
 fn app_subtitle<'a>(buffer: &'a mut String, path: &str) -> &'a str {
@@ -176,6 +210,18 @@ fn app_subtitle<'a>(buffer: &'a mut String, path: &str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_file_names_end_in_an_ellipsis() {
+        assert_eq!(path_tail(r"C:\a\b\XAMPP Control Panel.lnk"), "XAMPP Control Panel.lnk");
+        assert_eq!(path_tail("C:/a/b.txt"), "b.txt");
+        assert_eq!(path_tail("App"), "App");
+        let p = r"C:\ProgramData\Start Menu\XAMPP Control Panel.lnk";
+        assert_eq!(cut(p, 120, 200), DT_PATH_ELLIPSIS);
+        assert_eq!(cut(p, 200, 200), DT_PATH_ELLIPSIS);
+        assert_eq!(cut(p, 201, 200), DT_END_ELLIPSIS);
+        assert_eq!(cut("App · Microsoft.WindowsCalculator", 10, 200), DT_END_ELLIPSIS);
+    }
 
     #[test]
     fn subtitle_reuses_capacity() {
