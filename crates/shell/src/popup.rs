@@ -8,6 +8,25 @@ pub(crate) fn popup_row(s: &State) -> i32 {
     sc(s, 36)
 }
 
+/// Popup rows keep a fixed icon size whatever the bar icon size is.
+fn popup_icon_px(s: &State) -> i32 {
+    sc(s, 24)
+}
+
+/// Repaint the open popup, if any (after a colour change).
+pub(crate) unsafe fn repaint() {
+    if let Ok(h) = FindWindowW(POPUP_CLASS, None) {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// Close the open popup, if any. `DestroyWindow` pumps messages, so call it with no STATE borrow held.
+pub(crate) unsafe fn close() {
+    if let Ok(h) = FindWindowW(POPUP_CLASS, None) {
+        let _ = DestroyWindow(h);
+    }
+}
+
 /// Rows in the open popup: a group's items, or the listed windows.
 pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
     if s.popup_wins.is_empty() {
@@ -20,13 +39,57 @@ pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
 /// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
 /// anchored to the button's screen rect.
 pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
-    let (w, h, edge) = STATE.with(|s| {
+    // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
+    close();
+    let (w, h, edge, px, todo) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
+        // Scale the bar's window images to the row icon size once, not on every paint.
+        let px = popup_icon_px(&s);
+        let imgs = s
+            .popup_wins
+            .iter()
+            .map(|h| {
+                s.wins.iter().find(|w| w.hwnd == *h).and_then(|w| w.img.as_ref()).and_then(|i| logo::rescale(i, px))
+            })
+            .collect();
+        s.popup_imgs = imgs;
+        // Group items whose file icon failed (App Execution Alias stubs): ask the shell instead.
+        let todo: Vec<(usize, Option<String>, String)> = if s.popup_wins.is_empty() {
+            let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
+            let bad = items.iter().enumerate().filter(|(_, it)| it.icon.is_invalid());
+            bad.map(|(i, it)| (i, it.aumid.clone(), it.target.clone().unwrap_or_default())).collect()
+        } else {
+            vec![]
+        };
         let n = popup_len(&s, pin).max(1) as i32;
         let width = if s.popup_wins.is_empty() { 240 } else { 300 };
-        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position)
+        (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position, px, todo)
     });
+    if !todo.is_empty() {
+        // Shell calls run with no borrow held; the images live until the popup closes.
+        let made: Vec<(usize, logo::Img)> = todo
+            .iter()
+            .filter_map(|(i, aumid, target)| {
+                let img = aumid
+                    .as_deref()
+                    .and_then(|a| shellimg::from_aumid(a, px))
+                    .or_else(|| shellimg::from_path(&resolve(target), px))?;
+                Some((*i, img))
+            })
+            .collect();
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let n = s.pins.get(pin).map_or(0, |p| p.items.len());
+            let mut imgs: Vec<Option<logo::Img>> = (0..n).map(|_| None).collect();
+            for (i, img) in made {
+                if let Some(slot) = imgs.get_mut(i) {
+                    *slot = Some(img);
+                }
+            }
+            s.popup_imgs = imgs;
+        });
+    }
     let (x, y) = match edge {
         Edge::Bottom => (button.left, button.top - h),
         Edge::Top => (button.left, button.bottom),
@@ -37,7 +100,10 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
     let sh = GetSystemMetrics(SM_CYSCREEN);
     let (x, y) = (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)));
     STATE.with(|s| s.borrow_mut().popup = Some((pin, None)));
-    let Ok(hinst) = GetModuleHandleW(None) else { return };
+    let Ok(hinst) = GetModuleHandleW(None) else {
+        clear_popup_state(HWND::default());
+        return;
+    };
     let Ok(p) = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         POPUP_CLASS,
@@ -52,9 +118,28 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
         Some(hinst.into()),
         None,
     ) else {
+        clear_popup_state(HWND::default());
         return;
     };
+    STATE.with(|s| s.borrow_mut().popup_hwnd = p);
     let _ = SetForegroundWindow(p);
+}
+
+/// Forget the open popup, but only if `hwnd` is it: a stale popup being destroyed must not
+/// wipe the state of the one that replaced it. A null `hwnd` (the popup was never created)
+/// always clears.
+fn clear_popup_state(hwnd: HWND) {
+    let imgs = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.popup_hwnd != hwnd && !hwnd.0.is_null() {
+            return vec![];
+        }
+        s.popup = None;
+        s.popup_hwnd = HWND::default();
+        s.popup_wins.clear();
+        std::mem::take(&mut s.popup_imgs)
+    });
+    drop(imgs);
 }
 
 pub(crate) unsafe fn paint_popup(hwnd: HWND) {
@@ -64,16 +149,14 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     STATE.with(|s| {
         let s = s.borrow();
         let Some((pin, hover)) = s.popup else { return };
-        let dark = !matches!(s.cfg.theme.mode, ThemeMode::Light);
-        let bg = if dark { COLORREF(0x00202020) } else { COLORREF(0x00F3F3F3) };
-        let fg = if dark { COLORREF(0x00FFFFFF) } else { COLORREF(0x00000000) };
-        let hov = if dark { COLORREF(0x00404040) } else { COLORREF(0x00D0D0D0) };
+        let p = s.pal;
+        let (bg, fg, hov) = (rgb(p.menu_bg), rgb(p.menu_text), rgb(p.menu_hover));
         fill(hdc, &c, bg);
         let old = SelectObject(hdc, s.font.into());
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, fg);
         let row = popup_row(&s);
-        let px = icon_px(&s);
+        let px = popup_icon_px(&s);
         let pad = sc(&s, 4);
         let text_x = sc(&s, 10) + px + sc(&s, 10);
         if popup_len(&s, pin) == 0 {
@@ -87,12 +170,18 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             bottom: pad + (i as i32 + 1) * row,
         };
         if s.popup_wins.is_empty() {
-            for (i, it) in s.pins[pin].items.iter().enumerate() {
+            let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
+            for (i, it) in items.iter().enumerate() {
                 let r = row_rect(i);
                 if hover == Some(i) {
                     fill(hdc, &r, hov);
                 }
-                draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10)));
+                match s.popup_imgs.get(i).and_then(|x| x.as_ref()) {
+                    Some(img) if it.icon.is_invalid() => {
+                        logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2)
+                    }
+                    _ => draw_icon(hdc, it.icon, &r, px, Some(sc(&s, 10))),
+                }
                 let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
                 text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
@@ -103,8 +192,9 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 if hover == Some(i) {
                     fill(hdc, &r, hov);
                 }
-                match &w.img {
-                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - img.px) / 2),
+                // The bar's image may be a different size; use the copy scaled when the popup opened.
+                match s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(w.img.as_ref()) {
+                    Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2),
                     None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
                 }
                 let mut tr = RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
@@ -171,11 +261,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
-            STATE.with(|s| {
-                let mut s = s.borrow_mut();
-                s.popup = None;
-                s.popup_wins.clear();
-            });
+            clear_popup_state(hwnd);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

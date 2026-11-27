@@ -2392,6 +2392,7 @@ dependencies = [
  "eframe",
  "rfd",
  "tessera-core",
+ "windows",
 ]
 
 [[package]]

@@ -1,0 +1,160 @@
+//! Config reload: decide what a changed config needs, so a save that changes
+//! nothing costs nothing and a colour tweak does not rebuild every pin.
+
+use super::*;
+
+/// What differs between two configs, and so what applying the new one must redo.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Diff {
+    /// Any difference at all; false means there is nothing to do.
+    pub changed: bool,
+    /// Pins and Start tiles must be rebuilt (grids, Windows pin sync, icon size).
+    pub rebuild_pins: bool,
+    /// The bar must be docked again (edge or thickness).
+    pub redock: bool,
+}
+
+pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
+    if old == new {
+        return Diff::default();
+    }
+    let (a, b) = (&old.taskbar, &new.taskbar);
+    Diff {
+        changed: true,
+        rebuild_pins: old.grids != new.grids
+            || a.sync_windows_pins != b.sync_windows_pins
+            || a.icon_size != b.icon_size,
+        redock: a.position != b.position || a.icon_size != b.icon_size,
+    }
+}
+
+/// The config file changed: apply it if it is different from the current one.
+/// A file that exists but cannot be read keeps the current config.
+pub(crate) unsafe fn reload(hwnd: HWND) {
+    if let Some(cfg) = load_config() {
+        apply_config(hwnd, cfg, false);
+    }
+}
+
+/// The Windows pins changed: with pin sync on they must be rebuilt even if config.json did
+/// not; with it off they are not shown, so this is an ordinary reload.
+pub(crate) unsafe fn reload_pins(hwnd: HWND) {
+    if let Some(cfg) = load_config() {
+        let force = cfg.taskbar.sync_windows_pins;
+        apply_config(hwnd, cfg, force);
+    }
+}
+
+/// Make `cfg` the current config, redoing only what changed. `force_pins`
+/// rebuilds pins regardless (first run, Windows pin changes). No STATE borrow
+/// is held across the popup close, which pumps messages.
+pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
+    let d = STATE.with(|s| diff(&s.borrow().cfg, &cfg));
+    if !d.changed && !force_pins {
+        return;
+    }
+    let rebuild = force_pins || d.rebuild_pins;
+    if rebuild {
+        // Popup rows index the pin list that is about to be replaced.
+        popup::close();
+        logo::clear_cache();
+    }
+    // The new config goes in first: building pins and images reads the icon size from it.
+    let pal = resolve_palette(&cfg);
+    let mut dragging = false;
+    let (px, logo_px, last_px) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.cfg = cfg.clone();
+        s.pal = pal;
+        if rebuild {
+            s.hover = None;
+            dragging = s.drag.take().is_some();
+            s.drag_cancelled |= dragging;
+        }
+        (icon_px(&s), logo_px(&s), s.img_px)
+    });
+    if dragging {
+        // Pin indexes changed under the drag. No borrow is held: this sends WM_CAPTURECHANGED.
+        let _ = ReleaseCapture();
+    }
+    if rebuild {
+        let pins = build_pins(&cfg);
+        let tiles = build_start_tiles(&cfg);
+        let (mut old, mut old_tiles) = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
+        });
+        free_pins(&mut old);
+        free_pins(&mut old_tiles);
+    }
+    if px != last_px {
+        // Icon size changed (or first run): the logo and window images are stale.
+        let new_logo = logo::render(logo_px);
+        let old_logo = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.img_px = px;
+            std::mem::replace(&mut s.start_logo, new_logo)
+        });
+        drop(old_logo);
+        reimage_wins(px);
+    }
+    if d.redock {
+        dock(hwnd, false);
+    }
+    sync_clock(hwnd);
+    let _ = InvalidateRect(Some(hwnd), None, true);
+    popup::repaint();
+    start::retheme();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_config_is_no_change() {
+        let c = Config::default();
+        assert_eq!(diff(&c, &c.clone()), Diff::default());
+    }
+
+    #[test]
+    fn theme_only_rebuilds_nothing() {
+        let a = Config::default();
+        let mut b = a.clone();
+        b.theme.corner_radius = a.theme.corner_radius.wrapping_add(1);
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: false });
+    }
+
+    #[test]
+    fn icon_size_rebuilds_and_redocks() {
+        let a = Config::default();
+        let mut b = a.clone();
+        b.taskbar.icon_size = a.taskbar.icon_size.wrapping_add(8);
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: true });
+    }
+
+    #[test]
+    fn edge_redocks_only() {
+        let a = Config::default();
+        let mut b = a.clone();
+        b.taskbar.position = if a.taskbar.position == Edge::Top { Edge::Left } else { Edge::Top };
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: true });
+    }
+
+    #[test]
+    fn grids_and_sync_rebuild_pins() {
+        let a = Config::default();
+        let mut b = a.clone();
+        b.grids.push(Grid {
+            name: "x".into(),
+            placement: Placement::InTaskbar,
+            columns: 1,
+            rows: 1,
+            slots: vec![Slot::Empty],
+        });
+        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: false });
+        let mut c = a.clone();
+        c.taskbar.sync_windows_pins = !a.taskbar.sync_windows_pins;
+        assert!(diff(&a, &c).rebuild_pins);
+    }
+}

@@ -16,30 +16,30 @@ hook, on-disk search index.
 ## Done when
 
 ### Works
-- [ ] Unit zero: `cargo fmt --all -- --check` clean, clippy has no warnings, `main.rs` split by area with no behaviour change · proof: checks output, tester before/after screenshots
+- [x] Unit zero: `cargo fmt --all -- --check` clean, clippy has no warnings, `main.rs` split by area with no behaviour change · proof: checks green; old main.rs token multiset equals new modules plus mod/use lines only; bar screenshot before/after identical (PR #9)
 - [ ] Theme mode System follows the Windows light/dark setting, and switches live when Windows switches · proof: unit test of the palette, tester run toggling the registry value
-- [ ] Accent is a custom colour or the Windows accent, and colours the active indicator, Start selection and focus marks · proof: tester screenshots with two accents
+- [x] Accent is a custom colour or the Windows accent, and colours the active indicator, Start selection and focus marks · proof: tester run 1 (#FF00AA pill; Windows accent pixel = RGB 0,120,212 = AccentColor), run 2 Start override
 - [ ] Bar background colour override, opacity (transparency) and backdrop Solid / Acrylic / Mica all work on the bar, group popups and Start menu · proof: tester screenshots of each backdrop at 100 % and 60 % opacity
-- [ ] Icon size scales icons, buttons and bar thickness (16 to 64); corner radius 0 to 24 is applied; button spacing is adjustable · proof: layout unit tests, screenshots at 16/32/48
+- [x] Icon size scales icons, buttons and bar thickness (16 to 64); corner radius 0 to 24 is applied; button spacing is adjustable · proof: layout unit tests; tester run 1 bar 50/80/110 px at icon 16/40/64, radius 0/24, spacing 0/16
 - [ ] Floating bar style: margin from the screen edge and rounded bar corners, reserved space matches · proof: screenshot, work-area check
 - [ ] Window labels: icons only, or icon plus title with a width cap and ellipsis · proof: screenshots
-- [ ] Show or hide the Start button and the clock; clock 24 h / 12 h and date on or off · proof: screenshots
+- [x] Show or hide the Start button and the clock; clock 24 h / 12 h and date on or off · proof: tester run 1 and 2 (locale pl-PL date, 12 h PM), clock fit unit tests
 - [ ] All four edges dock and release their space, in both anchors · proof: screenshots and `SystemParametersInfo(SPI_GETWORKAREA)` before/after
 - [ ] More buttons than fit: overflow is handled, no button is drawn under the clock or off the bar · proof: layout unit test, screenshot with many windows
 - [ ] The bar recovers from an Explorer restart, a DPI change and a display change, and steps aside for fullscreen apps · proof: tester run per event
 - [ ] Start menu: opens anchored to the Start button on all four edges and both anchors, closes on focus loss and Esc, search with sort, keyboard (type, arrows, Enter), pinned tiles, a power row (lock, sign out, sleep, restart, shut down) and a tessera settings entry · proof: tester walk-through (power actions checked by code review, never clicked)
 - [ ] "Start tessera with Windows" toggle in tessera-config writes and removes the HKCU Run value · proof: registry check on and off
-- [ ] An existing 0.1.0 `config.json` and a missing or broken one all load · proof: core unit tests
+- [x] An existing 0.1.0 `config.json` and a missing or broken one all load · proof: core tests (0.1.0 fixture, partial, bad values, UTF-16, garbage); tester runs 2 and 3 broken-file flows, no data lost
 - [ ] All checks green: fmt, clippy (no warnings), tests, release build · proof: output
 
 ### Looks
-- [ ] No raw colour literals in paint code; bar, popups and Start take colours from one palette resolved from the theme · proof: grep, code review
+- [x] No raw colour literals in paint code; bar, popups and Start take colours from one palette resolved from the theme · proof: grep of crates/shell/src finds none outside tests; audit 1
 - [ ] Light and dark both look right on the bar, popups and Start menu; no clipped or overlapping text, icons centred · proof: tester screenshots per theme
 - [ ] tessera-config shows plain labels (not enum names), settings grouped in sections, a reset-to-defaults action, and every new setting · proof: screenshots of each page
 
 ### Feels
 - [ ] Hover and pressed states on every bar button; tooltips with the window title on running buttons · proof: tester run
-- [ ] A settings change shows on the bar in under a second · proof: tester timing
+- [x] A settings change shows on the bar in under a second · proof: tester run 1 (within the 0.8 s wait; app click to bar about 1.1-1.6 s including click delay), run 2 slider drag
 - [ ] Idle CPU 0 %, private working set under 10 MB with the menu hidden and under 40 MB open, tessera.exe under 2 MB · proof: `Get-Process` numbers in the PR
 
 ### Holds up

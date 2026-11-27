@@ -12,3 +12,17 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Sorts search results by relevance, name, date modified or size
 - Adds a settings app for theme, taskbar position and size, grids and search folders
 - Reloads the taskbar as soon as you change a setting
+- Follows the Windows light or dark mode and accent colour when the theme is set to System
+- Lets you pick your own accent, bar colour and text colour
+- Scales icons, buttons and the bar together with the icon size setting
+- Sets the corner roundness of buttons and the spacing between them
+- Hides the Start button or the clock, and shows 12 or 24 hour time with or without the date
+- Shows settings in plain words, grouped into sections, with a reset for appearance and taskbar
+- Starts tessera with Windows from the new General page in settings
+- Shows the clock date and time in your Windows region format
+- Keeps a copy of a settings file it cannot read as config.json.bad instead of losing it
+- Tells you when Start with Windows points to another copy of tessera
+- Highlights the active app with a larger, squarer button and a thicker accent line under it
+- Shows changes made to the settings file outside the settings app while it is open
+- Keeps edits made elsewhere when you save, and saves a copy of the other version on a clash
+- Keeps filled slots when you make a grid smaller

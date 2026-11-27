@@ -22,7 +22,8 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
                 (None, false, first.is_some_and(|w| (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w)))
             }
             Some(Kind::Pin(i)) => {
-                (s.pins[i].local.map(|l| (i, l, s.pins.iter().filter_map(|p| p.local).max())), s.pins[i].synced, false)
+                let max = s.pins.iter().filter_map(|p| p.local).max();
+                (s.pins[i].local.map(|l| (l, max, pin_key(&s.pins[i]))), s.pins[i].synced, false)
             }
             _ => (None, false, false),
         }
@@ -34,7 +35,8 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     if can_pin {
         let _ = AppendMenuW(menu, MF_STRING, CMD_PIN, w!("Pin to taskbar"));
     }
-    if let Some((_, local, max)) = pin_local_idx {
+    if let Some((local, max, _)) = &pin_local_idx {
+        let (local, max) = (*local, *max);
         let _ = AppendMenuW(menu, MF_STRING, CMD_UNPIN, w!("Unpin from taskbar"));
         let left = if local > 0 { MF_STRING } else { MF_GRAYED };
         let right = if Some(local) < max { MF_STRING } else { MF_GRAYED };
@@ -85,8 +87,8 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
             }
         }
         CMD_UNPIN | CMD_LEFT | CMD_RIGHT => {
-            if let Some((_, local, _)) = pin_local_idx {
-                edit_pins(|g| match cmd {
+            if let Some((local, _, key)) = pin_local_idx.clone() {
+                edit_pins(&[(local, key)], |g| match cmd {
                     CMD_UNPIN if local < g.slots.len() => {
                         g.slots.remove(local);
                     }

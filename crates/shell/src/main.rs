@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Anchor, Config, Edge, Grid, Placement, Slot, ThemeMode};
+use tessera_core::{Anchor, Config, Edge, Grid, Palette, Placement, Slot, PINNED_GRID};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod bar;
 mod cfg;
+mod clock;
 mod input;
 mod layout;
 mod logo;
@@ -36,8 +37,10 @@ mod menu;
 mod paint;
 mod pins;
 mod popup;
+mod reload;
 mod shellimg;
 mod start;
+mod theme;
 mod winpins;
 mod wins;
 
@@ -49,6 +52,8 @@ use menu::*;
 use paint::*;
 use pins::*;
 use popup::*;
+use reload::*;
+use theme::*;
 use wins::*;
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -93,6 +98,8 @@ struct Pin {
 
 struct State {
     cfg: Config,
+    /// Colours resolved from `cfg.theme`, the Windows theme and accent.
+    pal: Palette,
     pins: Vec<Pin>,
     /// Tiles of the Start menu grids, with groups flattened.
     start_tiles: Vec<Pin>,
@@ -101,17 +108,26 @@ struct State {
     hover: Option<Kind>,
     /// Open group popup: (pin index, hovered row).
     popup: Option<(usize, Option<usize>)>,
+    /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
+    popup_hwnd: HWND,
     /// Index of the local pin being dragged to a new place.
     drag: Option<usize>,
+    /// A reload cancelled the drag: the next button-up must not click.
+    drag_cancelled: bool,
     /// When non-empty the popup lists these windows instead of a group's items.
     popup_wins: Vec<HWND>,
+    /// Row icons made when the popup opens: window images rescaled (parallel to `popup_wins`),
+    /// or for a group the shell images of items whose file icon failed (parallel to its items).
+    popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
     font: HFONT,
     /// The Windows logo, rendered from the system SVG at the drawn size.
     start_logo: Option<logo::Logo>,
+    /// Icon size in px that `start_logo` and the window images were made at.
+    img_px: i32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Start,
     Pin(usize),
@@ -127,17 +143,22 @@ struct Btn {
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
         cfg: Config::default(),
+        pal: tessera_core::palette(&Config::default().theme, true, None),
         pins: vec![],
         start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
         hover: None,
         popup: None,
+        popup_hwnd: HWND::default(),
         drag: None,
+        drag_cancelled: false,
         popup_wins: vec![],
+        popup_imgs: vec![],
         dpi: 96,
         font: HFONT::default(),
         start_logo: None,
+        img_px: 0,
     });
 }
 
@@ -199,21 +220,18 @@ fn main() -> Result<()> {
             w!("Segoe UI"),
         );
         logo::startup();
-        let start_logo = logo::render(22 * dpi as i32 / 96);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.dpi = dpi.max(96);
             s.font = font;
-            s.start_logo = start_logo;
             s.active = GetForegroundWindow();
         });
-        apply_config(hwnd, load_config());
+        apply_config(hwnd, load_config().unwrap_or_default(), true);
         dock(hwnd, true);
 
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
         let _ = RegisterShellHookWindow(hwnd);
         rescan(hwnd);
-        arm_clock(hwnd);
 
         // Wake on config changes without a thread or a timer.
         let dir = config_dir();
@@ -240,10 +258,13 @@ fn main() -> Result<()> {
                 let h = handles[idx];
                 if Some(h) == watch {
                     let _ = FindNextChangeNotification(h);
-                } else if let Some(w) = &win_pins {
-                    w.rearm(h);
+                    reload(hwnd);
+                } else {
+                    if let Some(w) = &win_pins {
+                        w.rearm(h);
+                    }
+                    reload_pins(hwnd);
                 }
-                apply_config(hwnd, load_config());
                 continue;
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

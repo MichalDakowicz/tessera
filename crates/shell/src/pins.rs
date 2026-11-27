@@ -2,8 +2,10 @@
 
 use super::*;
 
-pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
-    let px = STATE.with(|s| icon_px(&s.borrow()));
+pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
+    // Only bar pins draw the shell image; group items and Start tiles draw the HICON.
+    let px = if with_img { STATE.with(|s| icon_px(&s.borrow())) } else { 0 };
+    let image = |f: &dyn Fn() -> Option<logo::Img>| if with_img { f() } else { None };
     let blank = |label: String, target: Option<String>| Pin {
         label,
         target,
@@ -26,7 +28,7 @@ pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
                 .unwrap_or_else(|| aumid.rsplit('!').next().unwrap_or(aumid).to_string());
             Some(Pin {
                 aumid: Some(aumid.to_string()),
-                img: shellimg::from_aumid(aumid, px),
+                img: image(&|| shellimg::from_aumid(aumid, px)),
                 ..blank(name, Some(path.clone()))
             })
         }
@@ -45,7 +47,7 @@ pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
             Some(Pin {
                 exe,
                 icon: file_icon(&resolved),
-                img: shellimg::from_path(&resolved, px),
+                img: image(&|| shellimg::from_path(&resolved, px)),
                 ..blank(name, Some(path.clone()))
             })
         }
@@ -53,8 +55,8 @@ pub(crate) unsafe fn pin_from(s: &Slot) -> Option<Pin> {
             let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
             Some(Pin {
                 icon: file_icon(&home),
-                img: shellimg::from_path(&home, px),
-                items: items.iter().filter_map(|i| pin_from(i)).collect(),
+                img: image(&|| shellimg::from_path(&home, px)),
+                items: items.iter().filter_map(|i| pin_from(i, false)).collect(),
                 ..blank(label.clone(), None)
             })
         }
@@ -66,7 +68,7 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
     let mut out: Vec<Pin> = vec![];
     if cfg.taskbar.sync_windows_pins {
         for s in winpins::read() {
-            if let Some(mut p) = pin_from(&s) {
+            if let Some(mut p) = pin_from(&s, true) {
                 p.synced = true;
                 out.push(p);
             }
@@ -78,7 +80,7 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
     };
     for g in cfg.grids.iter().filter(|g| g.placement == Placement::InTaskbar) {
         for (i, s) in g.slots.iter().enumerate() {
-            if let Some(mut p) = pin_from(s) {
+            if let Some(mut p) = pin_from(s, true) {
                 if g.name == PINNED_GRID {
                     p.local = Some(i);
                 }
@@ -102,7 +104,20 @@ pub(crate) unsafe fn free_pins(pins: &mut Vec<Pin>) {
 
 // ---------------------------------------------------------------- pin editing
 
-pub(crate) const PINNED_GRID: &str = "Pinned";
+/// What identifies a slot when an index alone could be stale: the path of an app or folder,
+/// the label of a group.
+fn slot_key(s: &Slot) -> Option<&str> {
+    match s {
+        Slot::App { path, .. } | Slot::Folder { path, .. } => Some(path),
+        Slot::Group { label, .. } => Some(label),
+        Slot::Empty => None,
+    }
+}
+
+/// The same key for a bar pin built from that slot.
+pub(crate) fn pin_key(p: &Pin) -> String {
+    p.target.clone().unwrap_or_else(|| p.label.clone())
+}
 
 /// The grid that holds pins made from the bar. Created on first use.
 pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
@@ -120,37 +135,63 @@ pub(crate) fn pinned_grid(cfg: &mut Config) -> &mut Grid {
     &mut cfg.grids[at]
 }
 
-/// Write `config.json` atomically; the config watcher then reloads the bar.
-pub(crate) fn save_config(cfg: &Config) {
-    let dir = config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("config.json");
-    if let Ok(json) = cfg.to_json() {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
+// `MessageBeep` is in the windows crate's `Win32_System_Diagnostics_Debug` feature, which
+// the shell does not otherwise need; user32 is already linked, so declare it directly.
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MessageBeep(utype: u32) -> i32;
+}
+/// `MB_ICONWARNING`.
+const MB_ICONWARNING_BEEP: u32 = 0x30;
+
+/// Apply `edit` to the config as it is on disk (not the in-memory copy, which may be defaults
+/// because the file was unreadable) and save it. `expect` lists (slot index, key) pairs the
+/// disk grid must still have, since the indices came from memory and the file may have changed
+/// since; if any differs the edit is skipped. Skipped too when the shared rule forbids a write
+/// (unreadable file, or one needing cleaning that could not be backed up) or the write fails.
+/// A skipped edit beeps.
+pub(crate) fn edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid) + Clone) {
+    if !try_edit_pins(expect, edit) {
+        // SAFETY: MessageBeep takes only a constant and touches no memory of ours.
+        unsafe {
+            MessageBeep(MB_ICONWARNING_BEEP);
         }
     }
 }
 
-/// Apply `edit` to a copy of the current config and save it.
-pub(crate) fn edit_pins(edit: impl FnOnce(&mut Grid)) {
-    let mut cfg = STATE.with(|s| s.borrow().cfg.clone());
-    let g = pinned_grid(&mut cfg);
-    edit(g);
-    g.columns = g.slots.len().clamp(1, 255) as u8;
-    g.rows = 1;
-    save_config(&cfg);
+fn try_edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid) + Clone) -> bool {
+    let path = config_path();
+    // The file may change between reading it and replacing it; then edit once more.
+    for _ in 0..2 {
+        let Some((mut cfg, bytes)) = tessera_core::load_for_edit_bytes(&path) else { return false };
+        let g = pinned_grid(&mut cfg);
+        let matches = |(i, key): &(usize, String)| g.slots.get(*i).and_then(slot_key).is_some_and(|k| k == key);
+        if !expect.iter().all(matches) {
+            return false;
+        }
+        edit.clone()(g);
+        g.columns = g.slots.len().clamp(1, 255) as u8;
+        g.rows = 1;
+        // The config watcher then reloads the bar.
+        match tessera_core::write_atomic_if(&path, &cfg, &tessera_core::Expect::Bytes(bytes.as_deref())) {
+            Ok(true) => return true,
+            Ok(false) => continue,
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 /// Move local pin `from` to where local pin `to` is. False if either is not local.
 pub(crate) fn reorder_pin(from: usize, to: usize) -> bool {
     let (a, b) = STATE.with(|s| {
         let s = s.borrow();
-        (s.pins.get(from).and_then(|p| p.local), s.pins.get(to).and_then(|p| p.local))
+        let at = |i: usize| s.pins.get(i).and_then(|p| p.local.map(|l| (l, pin_key(p))));
+        (at(from), at(to))
     });
     let (Some(a), Some(b)) = (a, b) else { return false };
-    edit_pins(|g| {
+    let (a, b, expect) = (a.0, b.0, [a, b]);
+    edit_pins(&expect, |g| {
         if a < g.slots.len() && b < g.slots.len() {
             let slot = g.slots.remove(a);
             g.slots.insert(b, slot);
@@ -167,7 +208,7 @@ pub(crate) fn pin_local(from: &Win) {
     if path.is_empty() {
         return;
     }
-    edit_pins(|g| g.slots.push(Slot::App { path, label: None }));
+    edit_pins(&[], |g| g.slots.push(Slot::App { path, label: None }));
 }
 
 /// Slots of every Start menu grid, with groups expanded into their items.
@@ -178,7 +219,7 @@ pub(crate) unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
         .iter()
         .filter(|g| g.placement == Placement::StartMenu)
         .flat_map(|g| g.slots.iter())
-        .filter_map(|s| pin_from(s))
+        .filter_map(|s| pin_from(s, false))
     {
         if p.target.is_none() {
             let mut p = p;
