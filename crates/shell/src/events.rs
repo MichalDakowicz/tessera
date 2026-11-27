@@ -13,7 +13,7 @@ thread_local! {
     static WORK_AREA: Cell<Option<(RECT, RECT)>> = const { Cell::new(None) };
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Refresh {
     Startup,
     Explorer,
@@ -66,7 +66,7 @@ pub(crate) unsafe fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         WM_APPBAR if wparam.0 as u32 == ABN_POSCHANGED => Refresh::Position,
         WM_APPBAR if wparam.0 as u32 == ABN_FULLSCREENAPP => {
             if READY.get() {
-                fullscreen(hwnd, lparam.0 != 0);
+                fullscreen::notify(hwnd, lparam.0 != 0);
             }
             Refresh::Position
         }
@@ -87,24 +87,22 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
         return;
     }
     if REFRESHING.get() {
-        // Read live geometry and DPI after the move finishes. Keep a pending Explorer
-        // registration even if another display or DPI message arrives in the meantime.
-        match reason {
-            Refresh::Explorer => PENDING.set(Some(Refresh::Explorer)),
-            Refresh::Geometry | Refresh::Dpi(_) if PENDING.get().is_none() => PENDING.set(Some(Refresh::Geometry)),
-            _ => {}
-        }
+        // Synchronous callbacks from our own negotiation land here; run them after the move.
+        // Dock's approved-position dedupe keeps a queued Position from looping.
+        PENDING.set(pend(PENDING.get(), reason));
         return;
     }
-    let monitor = appbar::monitor(hwnd);
+    let monitor = appbar::monitor();
     if reason == Refresh::WorkArea && !work_area_changed(WORK_AREA.get(), monitor.map(|m| (m.rcMonitor, m.rcWork))) {
         return;
     }
 
     REFRESHING.set(true);
     let registering = matches!(reason, Refresh::Startup | Refresh::Explorer);
-    if registering {
-        appbar::register(hwnd);
+    // False when already registered: a primary DPI change also broadcasts TaskbarCreated.
+    let fresh = registering && appbar::register(hwnd);
+    if reason == Refresh::Explorer {
+        fullscreen::restore(hwnd);
     }
     let dpi = match reason {
         Refresh::Dpi(dpi) => dpi,
@@ -113,7 +111,7 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
     let dpi_changed = dpi != 0 && STATE.with(|s| s.borrow().dpi != dpi);
     if dpi_changed {
         close_transients(); // The Start edit control still uses the old font.
-        set_dpi(dpi);
+        dpi::set(dpi);
         surface::release(surface::Slot::Bar);
     }
     if let Some(m) = monitor {
@@ -121,7 +119,7 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
             close_transients(); // Their positions are anchored to the old bar rect.
         }
     }
-    WORK_AREA.set(appbar::monitor(hwnd).map(|m| (m.rcMonitor, m.rcWork)));
+    WORK_AREA.set(appbar::monitor().map(|m| (m.rcMonitor, m.rcWork)));
 
     if registering {
         if reason == Refresh::Explorer {
@@ -134,7 +132,8 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
     }
     let rebuild = STATE.with(|s| {
         let s = s.borrow();
-        (dpi_changed || (reason == Refresh::Explorer && s.cfg.taskbar.sync_windows_pins)).then(|| s.cfg.clone())
+        (dpi_changed || (fresh && reason == Refresh::Explorer && s.cfg.taskbar.sync_windows_pins))
+            .then(|| s.cfg.clone())
     });
     if let Some(cfg) = rebuild {
         apply_config(hwnd, cfg, true);
@@ -147,84 +146,32 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
 }
 
 /// Called on the bar's thread, without borrows held across window destruction.
-unsafe fn close_transients() {
+pub(crate) unsafe fn close_transients() {
     popup::close();
     start::close();
 }
 
-/// Move the live bar below fullscreen windows or restore its usual topmost position.
-unsafe fn fullscreen(hwnd: HWND, open: bool) {
-    let order = if open { HWND_BOTTOM } else { HWND_TOPMOST };
-    let _ = SetWindowPos(hwnd, Some(order), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-    if open {
-        let _ = EndMenu();
-        close_transients();
-    }
-}
-
-fn font_height(dpi: u32) -> i32 {
-    -(9 * dpi as i32 / 72)
-}
-
-/// Called before the first config is applied, while the bar is still starting up.
-pub(crate) unsafe fn init_dpi(hwnd: HWND) {
-    let dpi = GetDpiForWindow(hwnd);
-    set_dpi(if dpi == 0 { 96 } else { dpi });
-}
-
-/// Called on the UI thread with no edit control or paint still using the old fonts.
-unsafe fn set_dpi(dpi: u32) {
-    let make_font = |quality| {
-        CreateFontW(
-            font_height(dpi),
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            quality,
-            0,
-            w!("Segoe UI"),
-        )
+/// The refresh to run once the current one finishes, given a new `r` arriving meanwhile.
+/// Live geometry and DPI are read when it runs, so DPI collapses into Geometry and a work-area
+/// change into Position. A stronger refresh is never replaced: Explorer re-registers and
+/// redocks, Geometry redocks with force, Position redocks only if the request changed.
+fn pend(cur: Option<Refresh>, r: Refresh) -> Option<Refresh> {
+    let r = match r {
+        Refresh::Startup | Refresh::Explorer => Refresh::Explorer,
+        Refresh::Geometry | Refresh::Dpi(_) => Refresh::Geometry,
+        Refresh::WorkArea | Refresh::Position => Refresh::Position,
     };
-    let font = make_font(CLEARTYPE_QUALITY);
-    let font_aa = make_font(FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8));
-    free_fonts();
-    STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.dpi = dpi;
-        s.font = font;
-        s.font_aa = font_aa;
-        s.img_px = 0; // Refresh both icon and logo images even if one size rounds to the old px.
-    });
-}
-
-/// Release the fonts owned by STATE after their last use, on the UI thread.
-pub(crate) unsafe fn free_fonts() {
-    let fonts = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        [std::mem::take(&mut s.font), std::mem::take(&mut s.font_aa)]
-    });
-    for font in fonts {
-        if !font.is_invalid() {
-            let _ = DeleteObject(font.into());
-        }
-    }
+    let rank = |r| match r {
+        Refresh::Explorer => 2,
+        Refresh::Geometry => 1,
+        _ => 0,
+    };
+    Some(cur.filter(|&c| rank(c) >= rank(r)).unwrap_or(r))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clock_font_scales_with_dpi() {
-        assert_eq!([72, 96, 120, 144, 192].map(font_height), [-9, -12, -15, -18, -24]);
-    }
 
     #[test]
     fn ignores_the_work_area_already_observed_after_docking() {
@@ -234,5 +181,22 @@ mod tests {
         assert!(!work_area_changed(area, None));
         assert!(work_area_changed(None, area));
         assert!(work_area_changed(area, Some((bounds, bounds))));
+    }
+
+    #[test]
+    fn pending_explorer_is_never_replaced() {
+        for r in [Refresh::Geometry, Refresh::Dpi(144), Refresh::WorkArea, Refresh::Position] {
+            assert_eq!(pend(Some(Refresh::Explorer), r), Some(Refresh::Explorer));
+        }
+        assert_eq!(pend(Some(Refresh::Position), Refresh::Explorer), Some(Refresh::Explorer));
+    }
+
+    #[test]
+    fn position_is_queued_during_refresh() {
+        assert_eq!(pend(None, Refresh::Position), Some(Refresh::Position));
+        assert_eq!(pend(None, Refresh::WorkArea), Some(Refresh::Position));
+        assert_eq!(pend(Some(Refresh::Geometry), Refresh::Position), Some(Refresh::Geometry));
+        assert_eq!(pend(Some(Refresh::Position), Refresh::Dpi(120)), Some(Refresh::Geometry));
+        assert_eq!(pend(None, Refresh::Dpi(120)), Some(Refresh::Geometry));
     }
 }

@@ -29,10 +29,11 @@ fn data(hwnd: HWND) -> APPBARDATA {
 }
 
 /// `hwnd` is the live bar on this thread. The message can reenter the bar's window procedure.
-pub(crate) unsafe fn register(hwnd: HWND) {
+/// Returns false when the bar was already registered: ABM_NEW rejects a duplicate HWND, as on
+/// the TaskbarCreated broadcast Explorer sends for a primary DPI change without restarting.
+pub(crate) unsafe fn register(hwnd: HWND) -> bool {
     RESERVATION.set(None);
-    // ABM_NEW rejects a duplicate HWND, including on a primary-DPI TaskbarCreated broadcast.
-    SHAppBarMessage(ABM_NEW, &mut data(hwnd));
+    SHAppBarMessage(ABM_NEW, &mut data(hwnd)) != 0
 }
 
 /// `hwnd` is the bar being destroyed. No state is borrowed during the shell call.
@@ -40,9 +41,15 @@ pub(crate) unsafe fn unregister(hwnd: HWND) {
     SHAppBarMessage(ABM_REMOVE, &mut data(hwnd));
 }
 
-/// Read the bounds for the live bar, using the nearest display if its old display is gone.
-pub(crate) unsafe fn monitor(hwnd: HWND) -> Option<MONITORINFO> {
-    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+/// The display the bar docks on. Popups and the Start menu use primary metrics, so the bar
+/// stays on the primary display until multi-monitor bars exist.
+pub(crate) unsafe fn primary() -> HMONITOR {
+    MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)
+}
+
+/// Read the bounds of the bar's display. Plain query, no messages dispatched.
+pub(crate) unsafe fn monitor() -> Option<MONITORINFO> {
+    let monitor = primary();
     let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info)
 }

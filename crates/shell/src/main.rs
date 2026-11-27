@@ -32,7 +32,9 @@ mod appbar;
 mod bar;
 mod cfg;
 mod clock;
+mod dpi;
 mod events;
+mod fullscreen;
 mod input;
 mod layout;
 mod logo;
@@ -217,7 +219,7 @@ fn main() -> Result<()> {
         )?;
 
         logo::startup();
-        events::init_dpi(hwnd);
+        dpi::init(hwnd);
         apply_config(hwnd, load_config().unwrap_or_default(), true);
         events::start(hwnd);
         material::apply(hwnd, true);
@@ -271,7 +273,7 @@ fn main() -> Result<()> {
         free_pins(&mut pins);
         let mut tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(&mut tiles);
-        events::free_fonts();
+        dpi::free_fonts();
         surface::release(surface::Slot::Bar);
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
         logo::clear_cache();

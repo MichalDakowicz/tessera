@@ -16,6 +16,8 @@ crates/shell   tessera.exe, the resident process.
   bar.rs         bar window: wndproc, input, clock timer
   appbar.rs      Explorer app-bar registration and position negotiation
   events.rs      Explorer restart, display, DPI, and app-bar callbacks
+  dpi.rs         bar fonts rebuilt for the current DPI
+  fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
   wins.rs        open-window tracking, rescans, grouping windows under pins
