@@ -55,6 +55,7 @@ fn set_unextended(slot: Slot, v: bool) {
 pub(crate) fn release(slot: Slot) {
     let old = SURFS.with(|s| s.borrow_mut()[slot as usize].take());
     if let Some(o) = old {
+        // SAFETY: the `Surf` was removed from `SURFS`, so its two DIBs are owned here and unselected.
         unsafe {
             for b in o.bmp {
                 let _ = DeleteObject(b.into());
@@ -63,6 +64,9 @@ pub(crate) fn release(slot: Slot) {
     }
 }
 
+/// # Safety
+///
+/// Creates an owned top-down 32-bit DIB section of `w` by `h` pixels; caller frees the `HBITMAP`.
 unsafe fn make_dib(w: i32, h: i32) -> Option<(HBITMAP, *mut c_void)> {
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -88,6 +92,10 @@ unsafe fn make_dib(w: i32, h: i32) -> Option<(HBITMAP, *mut c_void)> {
 type Pair = ([HBITMAP; 2], [*mut c_void; 2]);
 
 /// The DIB pair for `slot` at `w` by `h`, made again only when the size changed.
+///
+/// # Safety
+///
+/// Must run on the UI thread; returned handles and pixel pointers stay valid until `release(slot)`.
 unsafe fn surf(slot: Slot, w: i32, h: i32) -> Option<Pair> {
     if let Some(r) =
         SURFS.with(|s| s.borrow()[slot as usize].as_ref().filter(|x| x.w == w && x.h == h).map(|x| (x.bmp, x.bits)))
@@ -134,6 +142,10 @@ impl Frame {
     }
 
     /// Point `mem` at the bitmap of `pass`.
+    ///
+    /// # Safety
+    ///
+    /// `self.mem` must be a live DC from `begin`, `pass < 2`, and the DIBs in `self.bmps` still alive.
     pub(crate) unsafe fn select(&self, pass: usize) {
         if self.spec.is_some() {
             SelectObject(self.mem, self.bmps[pass].into());
@@ -155,6 +167,10 @@ impl Frame {
 /// cached DIB kept; Some is the alpha path, falling back to opaque if the DIBs cannot be made
 /// (the extended frame is then undone so the opaque bitmap does not go out with alpha 0, and
 /// extended again by the next frame whose DIBs can be made). An empty size changes nothing.
+///
+/// # Safety
+///
+/// `hdc` must be a live window DC on the UI thread; finish the `Frame` with `end` or `cancel` before `release(slot)`.
 pub(crate) unsafe fn begin(slot: Slot, hdc: HDC, w: i32, h: i32, spec: Option<Spec>) -> Frame {
     let mem = CreateCompatibleDC(Some(hdc));
     let sized = w > 0 && h > 0;
@@ -184,6 +200,9 @@ pub(crate) unsafe fn begin(slot: Slot, hdc: HDC, w: i32, h: i32, spec: Option<Sp
     Frame { mem, old, owned, spec, bmps, bits, w, h }
 }
 
+/// # Safety
+///
+/// `f.mem` must be a live DC created by `begin` with `f.old` still valid to select back before deleting `f.mem`.
 unsafe fn free(f: &Frame) {
     SelectObject(f.mem, f.old);
     if let Some(b) = f.owned {
@@ -193,11 +212,19 @@ unsafe fn free(f: &Frame) {
 }
 
 /// Drop a frame that drew nothing, without touching the window.
+///
+/// # Safety
+///
+/// `f` must be a live `Frame` from `begin` whose DC and owned bitmap have not been freed yet.
 pub(crate) unsafe fn cancel(f: Frame) {
     free(&f);
 }
 
 /// Finish the frame: alpha recovery if needed, copy to the window, free the per-paint objects.
+///
+/// # Safety
+///
+/// `f` must be a live `Frame` from `begin` whose cached DIBs are still alive, and `hdc` the live target DC.
 pub(crate) unsafe fn end(f: Frame, hdc: HDC) {
     if let Some(spec) = &f.spec {
         // GDI batches drawing calls; the pixels must be complete before they are read here.
