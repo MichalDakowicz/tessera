@@ -72,6 +72,10 @@ fn should_save(dirty: bool, pointer_down: bool, since_change: Duration) -> bool 
     dirty && !pointer_down && since_change >= QUIET
 }
 
+fn reload_warning(previous: Option<String>, incoming: Option<String>, was_blocked: bool) -> Option<String> {
+    incoming.or(if was_blocked { None } else { previous })
+}
+
 fn config_path() -> std::path::PathBuf {
     dirs::config_dir().unwrap_or_default().join("tessera").join("config.json")
 }
@@ -113,9 +117,7 @@ impl App {
         match save::save_to(&path, &mut self.cfg, self.save, self.disk.as_deref()) {
             save::Saved::Done { disk, outcome } => {
                 let (warning, note) = outcome.messages();
-                if warning.is_some() {
-                    self.warning = warning;
-                }
+                self.warning = warning;
                 self.merge_note = note;
                 self.disk = Some(disk);
                 self.dirty = false;
@@ -142,8 +144,15 @@ impl App {
         let path = config_path();
         let seen = fresh::stamp(&path);
         let l = load::open(&path);
+        let selected = grids::selection_after_reload(&self.cfg.grids, self.grids.selected_grid, &l.cfg.grids);
+        if selected.and_then(|i| l.cfg.grids.get(i)).map(|g| &g.name)
+            != self.cfg.grids.get(self.grids.selected_grid).map(|g| &g.name)
+        {
+            self.grids.selected_slot = None;
+        }
+        self.grids.selected_grid = selected.unwrap_or(0);
         self.cfg = l.cfg;
-        self.warning = l.warning;
+        self.warning = reload_warning(self.warning.take(), l.warning, self.save != load::SaveState::Allowed);
         self.save = l.save;
         self.dirty = l.dirty;
         self.last_change = Instant::now().checked_sub(QUIET).unwrap_or_else(Instant::now);
@@ -270,6 +279,15 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warning_survives_reload_and_clears_on_save_or_dismiss() {
+        let warning = Some("conflict".to_owned());
+        assert_eq!(reload_warning(warning.clone(), None, false), warning);
+        assert_eq!(reload_warning(None, None, false), None);
+        assert_eq!(reload_warning(warning, None, true), None);
+        assert_eq!(save::Outcome::default().messages().0, None);
+    }
 
     #[test]
     fn saves_only_after_release_and_quiet() {

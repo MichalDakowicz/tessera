@@ -29,9 +29,9 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [x] settings: selecting an empty grid cell adds Empty slots without marking a change — slots grow only on a real edit, test slots_grow_only_on_real_change (33ede53)
 - [x] settings: columns and rows accept up to 255 through the number box — SliderClamping::Edits (33ede53)
 - [ ] config writes: compare-then-rename is two steps, a simultaneous shell + settings write can still lose one change; consider a short lock file
-- [ ] settings: a reload after an outside change clears the conflict / cleaned-file warning
+- [x] settings: a reload after an outside change clears the conflict / cleaned-file warning — warning_survives_reload_and_clears_on_save_or_dismiss
 - [ ] settings merge: a grid renamed differently on both sides becomes two grids with no conflict; a reorder on the other side is dropped; the kept-note is hidden when there is a conflict
-- [ ] settings: after a reload the selected grid is kept by index, not by name
+- [x] settings: after a reload the selected grid is kept by index, not by name — selection_kept_by_name_across_insert_remove_reorder_and_rename
 
 ## 3. Start menu (`feat/start-menu`)
 - [ ] anchoring on all edges, focus loss, keyboard

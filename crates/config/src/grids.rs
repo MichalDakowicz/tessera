@@ -12,6 +12,13 @@ pub struct GridsState {
     pub selected_slot: Option<usize>,
 }
 
+pub fn selection_after_reload(old: &[Grid], index: usize, new: &[Grid]) -> Option<usize> {
+    if new.is_empty() {
+        return None;
+    }
+    old.get(index).and_then(|g| new.iter().position(|n| n.name == g.name)).or(Some(index.min(new.len() - 1)))
+}
+
 pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> bool {
     let mut changed = false;
     if ui.button("+ New grid").clicked() {
@@ -149,6 +156,24 @@ fn swap_slots(slots: &mut Vec<Slot>, a: usize, b: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_kept_by_name_across_insert_remove_reorder_and_rename() {
+        let grid = |name: &str| Grid {
+            name: name.into(),
+            placement: Placement::InTaskbar,
+            columns: 1,
+            rows: 1,
+            slots: vec![],
+        };
+        let old = vec![grid("A"), grid("B"), grid("C")];
+        assert_eq!(selection_after_reload(&old, 1, &[grid("X"), grid("A"), grid("B")]), Some(2));
+        assert_eq!(selection_after_reload(&old, 1, &[grid("B"), grid("C")]), Some(0));
+        assert_eq!(selection_after_reload(&old, 1, &[grid("C"), grid("A"), grid("B")]), Some(2));
+        assert_eq!(selection_after_reload(&old, 1, &[grid("A"), grid("renamed")]), Some(1));
+        assert_eq!(selection_after_reload(&old, 2, &[grid("A")]), Some(0));
+        assert_eq!(selection_after_reload(&old, 1, &[]), None);
+    }
 
     #[test]
     fn shrinking_never_drops_filled_slots() {
