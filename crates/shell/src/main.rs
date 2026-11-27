@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -34,8 +34,10 @@ mod cfg;
 mod clock;
 mod dpi;
 mod events;
+mod focus;
 mod fullscreen;
 mod groups;
+mod hicon;
 mod input;
 mod labels;
 mod layout;
@@ -131,6 +133,8 @@ struct State {
     popup_hwnd: HWND,
     /// The application window that was active when the popup opened; row clicks toggle against it.
     popup_prev: HWND,
+    /// The foreground window and its owner, for Escape to hand focus back safely.
+    popup_focus: focus::Saved,
     /// Rows the popup has room for and how far it is scrolled.
     popup_view: popup_rows::View,
     /// Index of the local pin being dragged to a new place.
@@ -191,6 +195,7 @@ thread_local! {
         popup: None,
         popup_hwnd: HWND::default(),
         popup_prev: HWND::default(),
+        popup_focus: focus::Saved::NONE,
         popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },
         drag: None,
         drag_cancelled: false,

@@ -7,21 +7,36 @@ use super::*;
 struct Row {
     name: String,
     sub: String,
-    icon: HICON,
+    icon: Option<Rc<start_icons::Icon>>,
 }
 
 /// The rows to draw in `c`, with their icons loaded. Done once per frame, before the passes.
-unsafe fn rows(st: &mut Start, c: &RECT, m: &Metrics) -> Vec<Row> {
-    let shown = st.results.len().min(max_rows(c, m));
-    trim_icons(st, shown);
-    (0..shown)
-        .map(|i| {
-            let (name, path, is_app) = {
-                let e = &st.index[st.results[i]];
+unsafe fn rows(hwnd: HWND, shown: usize, px: i32) -> Vec<Row> {
+    let paths: Vec<_> = START.with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return vec![] };
+        let shown = st.results.len().min(shown);
+        start_icons::trim(st, shown);
+        st.results[..shown]
+            .iter()
+            .map(|&i| {
+                let e = &st.index[i];
                 (e.name.clone(), e.path.clone(), e.is_app)
+            })
+            .collect()
+    });
+    // Shell icon extraction may dispatch messages. No menu or bar state is borrowed.
+    paths
+        .into_iter()
+        .map(|(name, path, is_app)| {
+            let icon = start_icons::get(hwnd, &path, px);
+            let sub = if path.starts_with(start_search::APPS_FOLDER) {
+                "App".to_string()
+            } else if is_app {
+                format!("App · {path}")
+            } else {
+                path
             };
-            let sub = if is_app { format!("App · {path}") } else { path.clone() };
-            let icon = icon_for(st, &path);
             Row { name, sub, icon }
         })
         .collect()
@@ -31,33 +46,40 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let c = client_rect(hwnd);
-    let spec = STATE.with(|s| material::spec(&s.borrow(), false));
-    let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
-    let mem = frame.mem;
-    // Nothing to draw (the menu is already closed): leave the window as it is.
-    if !is_open() {
-        surface::cancel(frame);
-        let _ = EndPaint(hwnd, &ps);
-        return;
-    }
-
-    // Per-frame data, taken once: the mode, the field rectangle and the result rows.
-    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
-    let prep = STATE.with(|s| {
-        let s = s.borrow();
-        START.with(|st| {
-            let mut st = st.borrow_mut();
-            let st = st.as_mut()?;
-            let m = metrics(&s);
-            let list = if searching { rows(st, &c, &m) } else { vec![] };
-            Some((searching, list))
-        })
-    });
-    let Some((searching, list)) = prep else {
-        surface::cancel(frame);
+    let Some(edit) = menu_edit(hwnd) else {
         let _ = EndPaint(hwnd, &ps);
         return;
     };
+
+    // Per-frame data, taken once: the mode, the field rectangle and the result rows.
+    let searching = is_searching(edit);
+    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
+    let (top, rows_shown, tiles_shown, px) = STATE.with(|s| {
+        let s = s.borrow();
+        let m = metrics(&s);
+        let top = tile_top(raw_top, s.start_tiles.len(), &c, &m);
+        (top, max_rows(&c, &m), view(false, s.start_tiles.len(), top, &c, &m), sc(&s, 28))
+    });
+    let list = if searching { rows(hwnd, rows_shown, px) } else { vec![] };
+    if !searching {
+        STATE.with(|s| {
+            let s = s.borrow();
+            let shown = s.start_tiles.get(tiles_shown.clone()).unwrap_or_default();
+            let ipx = sc(&s, 32);
+            START.with(|st| {
+                if let Some(st) = st.borrow_mut().as_mut().filter(|st| start_icons::tiles_missing(st, shown, ipx)) {
+                    start_icons::request_tiles(hwnd, st);
+                }
+            });
+        });
+    }
+    if menu_edit(hwnd) != Some(edit) {
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
+    let spec = STATE.with(|s| material::spec(&s.borrow(), false));
+    let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
+    let mem = frame.mem;
 
     for pass in 0..frame.passes() {
         frame.select(pass);
@@ -86,9 +108,11 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 SetBkMode(mem, TRANSPARENT);
                 let m = metrics(&s);
                 let px = sc(&s, 28);
+                // The footer holds the keyboard selection instead, while it has it.
+                let sel = st.sel.filter(|_| st.foot_sel.is_none());
 
                 if searching {
-                    if list.is_empty() {
+                    if list.is_empty() && rows_shown > 0 {
                         let mut r = RECT { left: 0, top: m.top, right: c.right, bottom: m.top + m.row * 2 };
                         SetTextColor(mem, dim);
                         let msg = if st.scanning { "Searching…" } else { "No results" };
@@ -96,9 +120,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     }
                     for (i, row) in list.iter().enumerate() {
                         let r = row_rect(i, &c, &m);
-                        if st.sel == i || st.hover == Some(i) {
+                        if sel == Some(i) || st.hover == Some(i) {
                             fill(mem, &r, sel_bg);
-                            if st.sel == i {
+                            if sel == Some(i) {
                                 let bar = RECT {
                                     left: r.left,
                                     top: r.top + sc(&s, 8),
@@ -108,7 +132,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                                 fill(mem, &bar, accent);
                             }
                         }
-                        draw_icon(mem, row.icon, &r, px, Some(sc(&s, 14)));
+                        if let Some(icon) = &row.icon {
+                            icon.draw(mem, &r, px, sc(&s, 14));
+                        }
                         let tx = r.left + sc(&s, 14) + px + sc(&s, 12);
                         let mut nr = RECT {
                             left: tx,
@@ -141,16 +167,22 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         &mut hr,
                         DT_SINGLELINE,
                     );
-                    for (i, t) in s.start_tiles.iter().enumerate() {
-                        let r = tile_rect(i, &c, &m);
-                        let r = RECT { top: r.top + sc(&s, 20), bottom: r.bottom + sc(&s, 20), ..r };
-                        if st.hover == Some(i) {
+                    // Only the rows on screen above the footer, as hit testing and the keys see them.
+                    let shown = s.start_tiles.get(tiles_shown.clone()).unwrap_or_default();
+                    for (i, t) in tiles_shown.clone().zip(shown) {
+                        let r = tile_rect(i, top, &c, &m);
+                        if sel == Some(i) || st.hover == Some(i) {
                             let mut inner = r;
                             let _ = InflateRect(&mut inner, -sc(&s, 4), -sc(&s, 2));
                             fill(mem, &inner, sel_bg);
                         }
                         let icon_r = RECT { bottom: r.top + sc(&s, 56), ..r };
-                        draw_icon(mem, t.icon, &icon_r, sc(&s, 32), None);
+                        let ipx = sc(&s, 32);
+                        // Looked up from the live tile, so a reload since cannot mismatch them.
+                        match start_icons::tile_icon(st, t, ipx).filter(|i| i.is_drawable()) {
+                            Some(icon) => icon.draw(mem, &icon_r, ipx, (icon_r.right - icon_r.left - ipx) / 2),
+                            None => draw_icon(mem, t.icon, &icon_r, ipx, None),
+                        }
                         let mut lr = RECT {
                             left: r.left + sc(&s, 4),
                             top: r.top + sc(&s, 56),
@@ -161,6 +193,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         text(mem, &t.label, &mut lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                     }
                 }
+                let font = if frame.alpha() { s.font_aa } else { s.font };
+                start_footer::paint(mem, &c, &s, st, bg, font);
                 SelectObject(mem, old);
             });
         });

@@ -1,61 +1,33 @@
-//! Start menu window procedures: the menu wndproc (keys, mouse, results, teardown) and the
-//! search box subclass, plus the actions they trigger (recompute, launch, hit testing).
+//! Start menu window procedure and actions for keys, mouse, results and teardown.
 
+use super::start_keys::move_selection;
 use super::start_search::search;
 use super::*;
-use windows::Win32::UI::Shell::DefSubclassProc;
 
-pub(super) unsafe extern "system" fn edit_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    parent: usize,
-) -> LRESULT {
-    let parent = HWND(parent as *mut c_void);
-    match msg {
-        WM_PAINT if start_edit::wanted() => {
-            start_edit::paint(hwnd);
-            return LRESULT(0);
-        }
-        WM_PAINT => return start_edit::paint_opaque(hwnd, wparam, lparam),
-        WM_IME_STARTCOMPOSITION => start_edit::set_composing(hwnd, true),
-        WM_IME_ENDCOMPOSITION => start_edit::set_composing(hwnd, false),
-        WM_KEYDOWN if matches!(wparam.0 as u16, 0x26 | 0x28 | 0x0D | 0x1B) => {
-            SendMessageW(parent, WM_START_KEY, Some(wparam), Some(LPARAM(0)));
-            return LRESULT(0);
-        }
-        // Swallow the char for Enter/Esc so the edit does not beep.
-        WM_CHAR if matches!(wparam.0, 0x0D | 0x1B) => return LRESULT(0),
-        WM_NCDESTROY => {
-            let _ = RemoveWindowSubclass(hwnd, Some(edit_proc), 1);
-        }
-        _ => {}
-    }
-    let r = DefSubclassProc(hwnd, msg, wparam, lparam);
-    // The control draws typing, selection, focus and scrolling itself, outside WM_PAINT, which
-    // leaves alpha 0 on the alpha path. Repaint through our own paint right away.
-    if start_edit::redraws(msg, wparam) && start_edit::wanted() {
-        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
-    }
-    r
-}
-
-unsafe fn recompute(hwnd: HWND) {
+unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
+    let Some(edit) = menu_edit(hwnd) else { return };
+    let q = edit_text(edit);
     let c = client_rect(hwnd);
     let rows = STATE.with(|s| max_rows(&c, &metrics(&s.borrow())));
-    let edit = START.with(|st| st.borrow().as_ref().map(|st| st.edit));
-    let q = edit.map(edit_text).unwrap_or_default();
     START.with(|st| {
-        st.borrow_mut().as_mut().map(|st| {
-            st.results = search(&st.index, &q, st.sort, rows);
-            st.sel = 0;
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return };
+        let selected = st.sel.and_then(|i| st.results.get(i).copied());
+        st.results = search(&st.index, &q, st.sort, rows);
+        if !q.is_empty() {
+            let kept = st.results.iter().position(|&i| Some(i) == selected);
+            st.sel = result_sel(st.sel, kept, st.results.len(), reset_selection);
+        } else if reset_selection {
+            st.sel = None;
+        }
+        if !q.is_empty() || reset_selection {
             st.hover = None;
-            st.edit
-        })
+        }
+        if reset_selection {
+            st.foot_sel = None;
+        }
     });
-    if let Some(edit) = edit {
+    if reset_selection {
         if start_edit::wanted() {
             let _ = InvalidateRect(Some(edit), None, false);
         }
@@ -65,28 +37,49 @@ unsafe fn recompute(hwnd: HWND) {
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 
+/// The selection in fresh results. It starts on the first row; only a row the keyboard moved
+/// to further down follows its item (`kept`) when a scan batch reorders the list. Following
+/// the first row too let a better match arriving later push the selection to row 2.
+fn result_sel(old: Option<usize>, kept: Option<usize>, len: usize, reset: bool) -> Option<usize> {
+    let moved = !reset && old.is_some_and(|i| i > 0);
+    (len > 0).then(|| kept.filter(|_| moved).unwrap_or(0))
+}
+
 unsafe fn open_path(path: &str) {
     let t = wide(path);
+    // SAFETY: the string is terminated and stays live across the call, with no state borrow held.
     ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
 }
 
-/// Launch item `i` of the current view and close the menu.
+/// Launch item `i` of the current view and close the menu. Items off screen (scrolled away or
+/// under the footer) are never launched.
 unsafe fn activate(hwnd: HWND, i: usize) {
-    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
-    let path = STATE.with(|s| {
+    let Some(edit) = menu_edit(hwnd) else { return };
+    let searching = is_searching(edit);
+    let c = client_rect(hwnd);
+    let m = STATE.with(|s| metrics(&s.borrow()));
+    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
+    let len = if searching {
+        START.with(|st| st.borrow().as_ref().map_or(0, |st| st.results.len()))
+    } else {
+        STATE.with(|s| s.borrow().start_tiles.len())
+    };
+    let top = tile_top(raw_top, len, &c, &m);
+    if !view(searching, len, top, &c, &m).contains(&i) {
+        return;
+    }
+    let path = if searching {
         START.with(|st| {
             let st = st.borrow();
-            let st = st.as_ref()?;
-            if searching {
-                st.results.get(i).map(|&r| st.index[r].path.clone())
-            } else {
-                s.borrow().start_tiles.get(i).and_then(|t| t.target.clone())
-            }
+            let st = st.as_ref().filter(|st| st.win == hwnd)?;
+            st.results.get(i).map(|&r| st.index[r].path.clone())
         })
-    });
+    } else {
+        STATE.with(|s| s.borrow().start_tiles.get(i).and_then(|t| t.target.clone()))
+    };
     if let Some(p) = path {
         open_path(&p);
-        let _ = DestroyWindow(hwnd);
+        dismiss(hwnd, focus::Close::Launch);
     }
 }
 
@@ -96,7 +89,7 @@ unsafe fn focus_field(hwnd: HWND, lparam: LPARAM) {
     let p = point(lparam);
     let c = client_rect(hwnd);
     let field = STATE.with(|s| field_rect(&c, &metrics(&s.borrow())));
-    let edit = START.with(|st| st.borrow().as_ref().map(|st| st.edit));
+    let edit = menu_edit(hwnd);
     if let Some(edit) = edit.filter(|_| contains(&field, p)) {
         // No borrow is held: SetFocus and SendMessage can run other window procedures.
         let _ = SetFocus(Some(edit));
@@ -105,27 +98,58 @@ unsafe fn focus_field(hwnd: HWND, lparam: LPARAM) {
     }
 }
 
-unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
-    let p = point(lparam);
+/// The item on screen under client point `p`; never one in the footer strip.
+unsafe fn hit(hwnd: HWND, p: POINT) -> Option<usize> {
+    let searching = is_searching(menu_edit(hwnd)?);
     let c = client_rect(hwnd);
-    let searching = START.with(|st| st.borrow().as_ref().map(|st| st.edit)).is_some_and(is_searching);
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
+        if p.y >= footer_rect(&c, &m).top {
+            return None;
+        }
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let n = if searching { st.results.len().min(max_rows(&c, &m)) } else { item_count(st, &s, false) };
-            (0..n).find(|&i| {
-                let mut r = item_rect(i, searching, &c, &m);
-                if !searching {
-                    r.top += sc(&s, 20);
-                    r.bottom += sc(&s, 20);
-                }
-                contains(&r, p)
-            })
+            let len = item_count(st, &s, searching);
+            let top = tile_top(st.top, len, &c, &m);
+            let mut items = view(searching, len, top, &c, &m);
+            items.find(|&i| contains(&item_rect(i, searching, top, &c, &m), p))
         })
     })
+}
+
+/// Scroll the pinned tiles by the wheel delta in `wparam`, then hover the tile now under the
+/// cursor (`lparam`, screen coordinates). Search results do not scroll.
+unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    if menu_edit(hwnd).is_none_or(is_searching) {
+        return;
+    }
+    let delta = (wparam.0 >> 16) as u16 as i16 as i32;
+    let c = client_rect(hwnd);
+    let (len, m) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.start_tiles.len(), metrics(&s))
+    });
+    let (cols, rows) = (tile_cols(&c, &m), tile_rows(&c, &m));
+    let moved = START.with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
+        let old = tile_top(st.top, len, &c, &m);
+        (st.top, st.wheel) = start_scroll::wheel(st.top, st.wheel, delta, len, cols, rows);
+        st.top != old
+    });
+    if moved {
+        let mut p = point(lparam);
+        let _ = ScreenToClient(hwnd, &mut p);
+        let h = hit(hwnd, p);
+        START.with(|st| {
+            if let Some(st) = st.borrow_mut().as_mut() {
+                st.hover = h;
+            }
+        });
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
 }
 
 pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -136,7 +160,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_COMMAND if (wparam.0 >> 16) == EN_CHANGE => {
-            recompute(hwnd);
+            recompute(hwnd, true);
             LRESULT(0)
         }
         WM_CTLCOLOREDIT => {
@@ -147,49 +171,46 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(START.with(|st| st.borrow().as_ref().map_or(0, |s| s.brush.0 as isize)))
         }
         WM_START_KEY => {
-            match wparam.0 as u16 {
-                0x1B => {
-                    let _ = DestroyWindow(hwnd);
+            match VIRTUAL_KEY(wparam.0 as u16) {
+                VK_ESCAPE => dismiss(hwnd, focus::Close::Cancel),
+                VK_RETURN => {
+                    let sel = START.with(|st| st.borrow().as_ref().map(|s| (s.foot_sel, s.sel)));
+                    match sel {
+                        Some((Some(f), _)) => start_footer::activate(hwnd, f),
+                        Some((None, Some(i))) => activate(hwnd, i),
+                        _ => {}
+                    }
                 }
-                0x0D => {
-                    let sel = START.with(|st| st.borrow().as_ref().map_or(0, |s| s.sel));
-                    activate(hwnd, sel);
-                }
-                k => {
-                    START.with(|st| {
-                        if let Some(st) = st.borrow_mut().as_mut() {
-                            let n = st.results.len();
-                            if k == 0x28 && st.sel + 1 < n {
-                                st.sel += 1;
-                            } else if k == 0x26 && st.sel > 0 {
-                                st.sel -= 1;
-                            }
-                        }
-                    });
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
+                key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_TAB) => move_selection(hwnd, key),
+                _ => {}
             }
             LRESULT(0)
         }
+        WM_START_ICONS => {
+            start_icons::load_tiles(hwnd);
+            LRESULT(0)
+        }
         WM_START_FILES => {
-            // The scan left its result in the slot this window owns; a stale notice finds it empty.
+            // The worker may have posted both batches before this notice is dispatched.
             let got = START.with(|st| {
                 let mut st = st.borrow_mut();
-                let Some(st) = st.as_mut() else { return false };
-                let files = st.files.lock().ok().and_then(|mut slot| slot.take());
-                files.is_some_and(|files| {
-                    st.index.extend(files);
-                    st.scanning = false;
-                    true
-                })
+                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
+                let batches = st.scan.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
+                let got = !batches.is_empty();
+                for batch in batches {
+                    st.index.extend(batch.entries);
+                    st.scanning = !batch.done;
+                }
+                got
             });
             if got {
-                recompute(hwnd);
+                recompute(hwnd, false);
             }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let h = hit(hwnd, lparam);
+            start_footer::on_move(hwnd, lparam);
+            let h = hit(hwnd, point(lparam));
             let changed = START.with(|st| {
                 let mut st = st.borrow_mut();
                 st.as_mut().is_some_and(|st| {
@@ -203,38 +224,78 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            scroll(hwnd, wparam, lparam);
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             focus_field(hwnd, lparam);
+            start_footer::on_down(hwnd, lparam);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            if let Some(i) = hit(hwnd, lparam) {
-                activate(hwnd, i);
+            let press = start_footer::end_press(hwnd);
+            match release(press, start_footer::at(hwnd, lparam), hit(hwnd, point(lparam))) {
+                Release::Foot(f) => start_footer::activate(hwnd, f),
+                Release::Item(i) => activate(hwnd, i),
+                Release::Nothing => {}
             }
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            start_footer::cancel_press(hwnd);
+            LRESULT(0)
+        }
+        WM_CANCELMODE => {
+            start_footer::cancel_press(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         // Losing focus (click elsewhere) dismisses the menu.
-        WM_ACTIVATE if (wparam.0 & 0xFFFF) == 0 => {
-            let _ = DestroyWindow(hwnd);
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+            let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+            dismiss(hwnd, focus::Close::Activated(focus::taker(hwnd, lparam, bar)));
             LRESULT(0)
         }
         WM_DESTROY => {
-            start_edit::exit();
-            surface::release(surface::Slot::Start);
-            START.with(|st| {
-                if let Some(mut st) = st.borrow_mut().take() {
-                    st.cancel.store(true, Ordering::Relaxed);
-                    for (_, h) in st.icons.drain() {
-                        if !h.is_invalid() {
-                            let _ = DestroyIcon(h);
-                        }
-                    }
-                    logo::clear_cache();
-                    let _ = DeleteObject(st.brush.into());
-                }
-            });
+            let closed = START.with(|st| st.borrow_mut().take_if(|st| st.win == hwnd));
+            if let Some(st) = closed {
+                start_scan::cancel(&st.scan, &st.cancel);
+                start_edit::exit();
+                surface::release(surface::Slot::Start);
+                drop(st.icons);
+                logo::clear_cache();
+                let _ = DeleteObject(st.brush.into());
+                let _ = DeleteObject(st.glyph.into());
+            }
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::result_sel;
+
+    #[test]
+    fn new_query_selects_the_first_result() {
+        assert_eq!(result_sel(Some(3), Some(2), 5, true), Some(0));
+        assert_eq!(result_sel(None, None, 5, true), Some(0));
+        assert_eq!(result_sel(Some(1), None, 0, true), None);
+    }
+
+    /// A scan batch inserts a better match above the selected first row: it stays on top.
+    #[test]
+    fn scan_batch_keeps_the_top_row_selected() {
+        assert_eq!(result_sel(Some(0), Some(1), 4, false), Some(0));
+        assert_eq!(result_sel(None, None, 4, false), Some(0));
+    }
+
+    /// A row the keyboard moved to follows its item, or falls back to the top when it is gone.
+    #[test]
+    fn moved_selection_follows_its_item() {
+        assert_eq!(result_sel(Some(2), Some(3), 5, false), Some(3));
+        assert_eq!(result_sel(Some(2), None, 5, false), Some(0));
+        assert_eq!(result_sel(Some(2), None, 0, false), None);
     }
 }

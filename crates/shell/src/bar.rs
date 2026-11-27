@@ -106,6 +106,13 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            let on_start = matches!(hit(hwnd, lparam), Some(Kind::Start));
+            start::start_press(on_start);
+            if on_start {
+                // A release anywhere comes back here and ends the press; one off the button
+                // does nothing.
+                SetCapture(hwnd);
+            }
             // Pressing one of tessera's own pins may start a drag to reorder it.
             STATE.with(|s| s.borrow_mut().drag_cancelled = false);
             if let Some(Kind::Pin(i)) = hit(hwnd, lparam) {
@@ -117,6 +124,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let up = hit(hwnd, lparam);
+            // Decided from the menu as it was at the press (see `start_click`).
+            let start_act = start::start_release(matches!(up, Some(Kind::Start)));
+            if STATE.with(|s| s.borrow().drag.is_none()) && GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
             // A reload cancelled the drag this press started: swallow its release once.
             if STATE.with(|s| std::mem::take(&mut s.borrow_mut().drag_cancelled)) {
                 return LRESULT(0);
@@ -125,7 +138,18 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             if dragging.is_some() {
                 let _ = ReleaseCapture();
             }
-            let up = hit(hwnd, lparam);
+            if matches!(up, Some(Kind::Start)) {
+                match start_act.with_shift(GetKeyState(VK_SHIFT.0 as i32) < 0) {
+                    start::StartAct::Open => left_click(hwnd, Kind::Start),
+                    start::StartAct::Close => start::close_menu(),
+                    start::StartAct::System => {
+                        start::close_menu();
+                        open_start();
+                    }
+                    start::StartAct::Nothing => {}
+                }
+                return LRESULT(0);
+            }
             if let (Some(from), Some(Kind::Pin(to))) = (dragging, up) {
                 if from != to && reorder_pin(from, to) {
                     return LRESULT(0);
@@ -136,13 +160,34 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             LRESULT(0)
         }
+        // The Start press lost its capture without a release here.
+        WM_CAPTURECHANGED => {
+            start::start_cancel();
+            LRESULT(0)
+        }
+        WM_CANCELMODE => {
+            start::start_cancel();
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_MBUTTONUP => {
             if let Some(h) = win_at(hit(hwnd, lparam)) {
                 let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
             LRESULT(0)
         }
+        // A right press that activates the bar opens its context menu, so an open Start menu
+        // losing activation to it must not hand the focus back first (see `focus::Taker`).
+        WM_MOUSEACTIVATE => {
+            focus::bar_menu_press((lparam.0 as u32 >> 16) == WM_RBUTTONDOWN);
+            start::start_mouse_activate((lparam.0 as u32 >> 16) == WM_LBUTTONDOWN);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_RBUTTONDOWN => {
+            focus::bar_menu_press(false);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_RBUTTONUP => {
+            focus::bar_menu_press(false);
             context_menu(hwnd, hit(hwnd, lparam));
             LRESULT(0)
         }

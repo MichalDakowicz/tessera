@@ -9,6 +9,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Repositions the bar when the display layout or available work area changes
 - Moves the bar out of the way of fullscreen apps and restores it when they close
 - Keeps the bar below fullscreen apps on its display and restores it when they minimise
+- Improves Start menu launch, search and selection behavior
+- Closing Start hands focus back to the app you were using
 - Adds a taskbar that sits on the screen edge and keeps other windows clear of it
 - Shows running windows as icon buttons, grouped under the pinned app they belong to
 - Pins apps and folders to the taskbar from your own grids
@@ -43,3 +45,14 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Keeps the selected grid and file warnings when settings reloads outside changes
 - Taskbar buttons can show the window title next to the icon, or down the bar on side bars
 - Buttons that do not fit shrink, then move into an overflow menu instead of under the clock
+- Shows a generic app or folder icon on pins whose target is missing
+- Start opens next to its button on every screen edge and stays in the monitor work area
+- Clicking the Start button again closes the menu and keeps it closed, however fast you click
+- Shift+click on Start opens the Windows Start menu even while tessera's Start is open
+- Moves through Start tiles and search results with the arrow keys and opens them with Enter
+- Finds Store apps such as Calculator in Start search, even without a shortcut
+- Start menu has a power button with lock, sign out, sleep, restart and shut down
+- Asks before signing out, restarting or shutting down from the Start power button
+- Start menu opens tessera settings from its footer
+- Reaches the Start footer buttons with Tab or Down and opens them with Enter
+- Scrolls the Start menu's pinned tiles with the mouse wheel or the arrow keys

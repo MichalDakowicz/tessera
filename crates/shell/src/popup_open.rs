@@ -89,6 +89,9 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         clear_popup_state(HWND::default());
         return;
     };
+    // A visible popup can activate during creation, so capture its Escape target first.
+    let focus = focus::remember();
+    STATE.with(|s| s.borrow_mut().popup_focus = focus);
     let Ok(p) = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         POPUP_CLASS,

@@ -6,32 +6,54 @@
 //! short-lived thread and posts its result back.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use super::*;
 use tessera_core::SearchSort;
-use windows::Win32::UI::Shell::SetWindowSubclass;
 
+#[path = "start_apps.rs"]
+mod start_apps;
+#[path = "start_click.rs"]
+mod start_click;
+#[path = "start_footer.rs"]
+mod start_footer;
+#[path = "start_footer_layout.rs"]
+mod start_footer_layout;
+#[path = "start_icons.rs"]
+mod start_icons;
+#[path = "start_keys.rs"]
+mod start_keys;
 #[path = "start_layout.rs"]
 mod start_layout;
 #[path = "start_open.rs"]
 mod start_open;
 #[path = "start_paint.rs"]
 mod start_paint;
+#[path = "start_power.rs"]
+mod start_power;
+#[path = "start_privilege.rs"]
+mod start_privilege;
+#[path = "start_scan.rs"]
+mod start_scan;
+#[path = "start_scroll.rs"]
+mod start_scroll;
 #[path = "start_search.rs"]
 mod start_search;
 #[path = "start_window.rs"]
 mod start_window;
 
+use start_footer_layout::*;
 use start_layout::*;
-use start_search::{scan_apps, scan_files, Entry};
-use start_window::{edit_proc, start_proc};
+use start_search::Entry;
+use start_window::start_proc;
 
 const START_CLASS: PCWSTR = w!("TesseraStart");
 pub(crate) const WM_START_FILES: u32 = WM_APP + 2;
 const WM_START_KEY: u32 = WM_APP + 3;
+/// Load the shell images of the tiles on screen that the cache lacks, outside `WM_PAINT`.
+const WM_START_ICONS: u32 = WM_APP + 4;
 const WM_CTLCOLOREDIT: u32 = 0x0133;
 const EN_CHANGE: usize = 0x0300;
 const EM_SETSEL: u32 = 0x00B1;
@@ -42,17 +64,30 @@ struct Start {
     edit: HWND,
     index: Vec<Entry>,
     results: Vec<usize>,
-    sel: usize,
+    sel: Option<usize>,
     hover: Option<usize>,
-    icons: HashMap<String, HICON>,
+    /// First pinned-tile row on screen, and the wheel delta below one notch. Reset on open.
+    top: usize,
+    wheel: i32,
+    /// Footer buttons under the mouse, pressed, and holding the keyboard selection. While
+    /// `foot_sel` is set, Enter acts on it instead of `sel`.
+    foot_hover: Option<Foot>,
+    press: Option<Press>,
+    foot_sel: Option<Foot>,
+    /// Icon font for the footer glyphs, deleted on close.
+    glyph: HFONT,
+    icons: start_icons::Cache,
+    /// A `WM_START_ICONS` is posted and not handled yet.
+    icons_pending: bool,
     brush: HBRUSH,
     sort: SearchSort,
     scanning: bool,
-    /// Where the folder scan leaves its result before posting `WM_START_FILES`. Shared with the
-    /// scan thread, so the list is freed with whichever side lets go last, even if the menu
-    /// closes before the notice arrives.
-    files: Arc<Mutex<Option<Vec<Entry>>>>,
+    closing: bool,
+    /// Batches are only retained while the menu or its scan worker is alive.
+    scan: start_scan::Results,
     cancel: Arc<AtomicBool>,
+    /// The app that was foreground when the menu opened (never tessera's own), or null.
+    prev: focus::Saved,
 }
 
 thread_local! {
@@ -77,12 +112,77 @@ pub fn is_open() -> bool {
     START.with(|s| s.borrow().is_some())
 }
 
-/// Close the Start window on its UI thread. DestroyWindow dispatches with no state borrowed.
-pub(crate) unsafe fn close() {
-    let win = START.with(|s| s.borrow().as_ref().map(|s| s.win));
-    if let Some(win) = win {
-        let _ = DestroyWindow(win);
+pub(crate) use start_click::{
+    cancel as start_cancel, mouse_activate as start_mouse_activate, press as start_press, release as start_release,
+    Act as StartAct,
+};
+
+/// Open the menu at `button` unless it is open already.
+pub unsafe fn open_menu(bar: HWND, button: RECT) {
+    start_open::show(bar, button);
+}
+
+/// Close the menu if it is open, as Escape does.
+pub unsafe fn close_menu() {
+    close_open(focus::Close::Cancel);
+}
+
+/// Close a menu whose anchor or fonts are changing, without transferring focus.
+pub(crate) unsafe fn close_for_geometry() {
+    close_open(focus::Close::GeometryChanged);
+}
+
+unsafe fn close_open(why: focus::Close) {
+    let open = START.with(|st| st.borrow().as_ref().map(|st| st.win));
+    // SAFETY: the live menu belongs to this thread and the state borrow has ended.
+    if let Some(win) = open {
+        dismiss(win, why);
     }
+}
+
+/// Close the menu for `why`. A close that launched nothing hands the foreground back to the
+/// app that had it before the menu opened (see `focus::should_restore`).
+unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
+    let prev = START.with(|st| {
+        let mut st = st.borrow_mut();
+        let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
+        st.closing = true;
+        Some(st.prev)
+    });
+    // SAFETY: the menu belongs to this thread. The borrow is over and closing guards re-entry,
+    // so the WM_ACTIVATE that SetForegroundWindow sends here closes nothing twice.
+    if let Some(prev) = prev {
+        if matches!(why, focus::Close::Activated(_)) {
+            start_click::lost_activation(GetWindow(hwnd, GW_OWNER).unwrap_or_default());
+        }
+        // While the menu is still foreground, so Windows lets the hand-back through.
+        focus::hand_back(prev, why);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+fn menu_edit(hwnd: HWND) -> Option<HWND> {
+    START.with(|st| st.borrow().as_ref().filter(|st| st.win == hwnd && !st.closing).map(|st| st.edit))
+}
+
+/// The pins changed to `len` tiles: pull the scroll offset back into range for the menu's
+/// current geometry (searching or not, so the grid is right when the query is cleared) and,
+/// while the tiles are shown, the selection onto a tile that still exists.
+pub(crate) unsafe fn clamp_tiles(len: usize) {
+    let Some((win, edit)) = START.with(|st| st.borrow().as_ref().map(|st| (st.win, st.edit))) else { return };
+    // SAFETY: the menu's windows belong to this thread; no borrow is held across the reads.
+    let searching = is_searching(edit);
+    let c = client_rect(win);
+    let m = STATE.with(|s| metrics(&s.borrow()));
+    START.with(|st| {
+        if let Some(st) = st.borrow_mut().as_mut() {
+            st.top = tile_top(st.top, len, &c, &m);
+            if !searching {
+                st.sel = st.sel.and_then(|i| len.checked_sub(1).map(|last| i.min(last)));
+                st.hover = None;
+            }
+        }
+    });
 }
 
 /// Re-apply the backdrop to the open Start menu, if any (config or theme changed).
@@ -117,24 +217,6 @@ pub unsafe fn retheme() {
     }
 }
 
-/// Drop the icon cache when `extra` more icons would push it past its bound. Done before a frame
-/// loads its rows, so an icon already loaded for the frame is never destroyed under it.
-unsafe fn trim_icons(st: &mut Start, extra: usize) {
-    if st.icons.len() + extra > 96 {
-        for (_, h) in st.icons.drain() {
-            if !h.is_invalid() {
-                let _ = DestroyIcon(h);
-            }
-        }
-        logo::clear_cache();
-    }
-}
-
-unsafe fn icon_for(st: &mut Start, path: &str) -> HICON {
-    trim_icons(st, 0);
-    *st.icons.entry(path.to_string()).or_insert_with(|| file_icon(Path::new(path)))
-}
-
 fn is_searching(edit: HWND) -> bool {
     unsafe { GetWindowTextLengthW(edit) > 0 }
 }
@@ -149,55 +231,9 @@ fn edit_text(edit: HWND) -> String {
     }
 }
 
-// ---------------------------------------------------------------- show
-
-pub unsafe fn show(bar: HWND, button: RECT) {
-    if is_open() {
-        return;
-    }
-    let Some((win, edit, sort, paths, bg)) = start_open::create(bar, button) else { return };
-    let scanning = !paths.is_empty();
-    let files = Arc::new(Mutex::new(None));
-    let cancel = Arc::new(AtomicBool::new(false));
-    START.with(|st| {
-        *st.borrow_mut() = Some(Start {
-            win,
-            edit,
-            index: scan_apps(),
-            results: Vec::new(),
-            sel: 0,
-            hover: None,
-            icons: HashMap::new(),
-            brush: CreateSolidBrush(bg),
-            sort,
-            scanning,
-            files: files.clone(),
-            cancel: cancel.clone(),
-        });
-    });
-    if scanning {
-        let h = bar.0 as isize;
-        std::thread::spawn(move || {
-            let Some(found) = scan_files(paths, &cancel) else { return };
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            if let Ok(mut slot) = files.lock() {
-                *slot = Some(found);
-            }
-            // The resident bar forwards the notice to the current menu, if any.
-            let _ = PostMessageW(Some(HWND(h as *mut c_void)), WM_START_FILES, WPARAM(0), LPARAM(0));
-        });
-    }
-    material::apply(win, false);
-    let _ = ShowWindow(win, SW_SHOW);
-    let _ = SetForegroundWindow(win);
-    let _ = SetFocus(Some(edit));
-}
-
 /// Forward a scan notice from the resident bar, without holding a Start borrow.
 pub(crate) unsafe fn files_ready() {
-    let win = START.with(|st| st.borrow().as_ref().map(|st| st.win));
+    let win = START.with(|st| st.borrow().as_ref().filter(|st| !st.closing).map(|st| st.win));
     if let Some(win) = win {
         SendMessageW(win, WM_START_FILES, None, None);
     }

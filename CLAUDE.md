@@ -37,6 +37,14 @@ crates/shell   tessera.exe, the resident process.
   start_paint.rs   Start menu painting: search box, tiles, result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)
+  start_keys.rs    Start menu keyboard movement over tiles, rows and the footer
+  start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
+  start_footer_layout.rs  Start menu footer geometry: strip and button rects
+  start_power.rs   power menu: lock, sign out, sleep, restart, shut down
+  start_privilege.rs  enables the shutdown privilege, aborting the action when it fails
+  start_apps.rs    AppsFolder enumeration on the scan thread
+  start_scan.rs    scan thread result slot and cancellation
+  start_icons.rs   Start menu icon cache for result rows
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
   logo.rs        GDI+ drawing: bundled Start logo, scaled icons, rounded rects

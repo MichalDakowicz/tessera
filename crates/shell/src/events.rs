@@ -162,7 +162,7 @@ unsafe fn refresh_bar(hwnd: HWND, reason: Refresh) {
 /// Called on the bar's thread, without borrows held across window destruction.
 pub(crate) unsafe fn close_transients() {
     popup::close();
-    start::close();
+    start::close_for_geometry();
 }
 
 /// The refresh to run once the current one finishes, given a new `r` arriving meanwhile.
