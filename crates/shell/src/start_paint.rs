@@ -99,7 +99,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let sel = st.sel.filter(|_| st.foot_sel.is_none());
 
                 if searching {
-                    if list.is_empty() {
+                    if list.is_empty() && rows_shown > 0 {
                         let mut r = RECT { left: 0, top: m.top, right: c.right, bottom: m.top + m.row * 2 };
                         SetTextColor(mem, dim);
                         let msg = if st.scanning { "Searching…" } else { "No results" };

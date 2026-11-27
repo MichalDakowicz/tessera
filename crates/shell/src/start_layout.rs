@@ -92,8 +92,9 @@ pub(super) unsafe fn line_height(font: HFONT) -> i32 {
     tm.tmHeight.max(1)
 }
 
+/// Result rows that fit wholly above the footer; none on a menu too short for one.
 pub(super) fn max_rows(c: &RECT, m: &Metrics) -> usize {
-    (((c.bottom - m.foot - m.top - m.pad) / m.row).max(1)) as usize
+    ((c.bottom - m.foot - m.top - m.pad).max(0) / m.row.max(1)) as usize
 }
 
 pub(super) fn tile_cols(c: &RECT, m: &Metrics) -> usize {
@@ -221,6 +222,17 @@ pub(super) mod tests {
         // A stale offset past the end is pulled back.
         assert_eq!(view(false, 30, 9, &c, &m), 5..30);
         assert_eq!(view(true, 30, 9, &c, &m), 0..9);
+    }
+
+    #[test]
+    fn no_result_row_when_none_fits_above_the_footer() {
+        let m = sample();
+        // 64 footer + 68 top + 16 pad leave 51 px: less than one 52 px row.
+        let c = RECT { left: 0, top: 0, right: 560, bottom: 199 };
+        assert_eq!(max_rows(&c, &m), 0);
+        assert_eq!(view(true, 5, 0, &c, &m), 0..0);
+        assert_eq!(max_rows(&RECT { bottom: 200, ..c }, &m), 1);
+        assert_eq!(max_rows(&RECT { bottom: 50, ..c }, &m), 0);
     }
 
     #[test]

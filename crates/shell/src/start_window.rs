@@ -91,13 +91,16 @@ unsafe fn focus_field(hwnd: HWND, lparam: LPARAM) {
     }
 }
 
-/// The item on screen under client point `p`.
+/// The item on screen under client point `p`; never one in the footer strip.
 unsafe fn hit(hwnd: HWND, p: POINT) -> Option<usize> {
     let searching = is_searching(menu_edit(hwnd)?);
     let c = client_rect(hwnd);
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
+        if p.y >= footer_rect(&c, &m).top {
+            return None;
+        }
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
