@@ -24,6 +24,7 @@ crates/shell   tessera.exe, the resident process.
   input.rs       hit testing and left clicks
   menu.rs        bar context menu
   popup.rs       group and window-list popup
+  popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
   start_layout.rs  Start menu geometry: metrics, search field, tile and row rects
