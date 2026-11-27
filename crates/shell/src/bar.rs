@@ -192,7 +192,18 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             LRESULT(0)
         }
+        // A right press that activates the bar opens its context menu, so an open Start menu
+        // losing activation to it must not hand the focus back first (see `focus::Taker`).
+        WM_MOUSEACTIVATE => {
+            focus::bar_menu_press((lparam.0 as u32 >> 16) == WM_RBUTTONDOWN);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_RBUTTONDOWN => {
+            focus::bar_menu_press(false);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_RBUTTONUP => {
+            focus::bar_menu_press(false);
             context_menu(hwnd, hit(hwnd, lparam));
             LRESULT(0)
         }

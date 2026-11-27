@@ -3,6 +3,18 @@
 
 use super::*;
 
+thread_local! {
+    /// Set while a right-button press is activating the bar: its context menu takes the focus
+    /// next, so a menu losing activation to it must not hand the focus elsewhere first.
+    static BAR_MENU_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Mark (or clear) a right-button press on the bar. The bar sets it from `WM_MOUSEACTIVATE`,
+/// before any activation change, and clears it once the press arrives.
+pub(crate) fn bar_menu_press(on: bool) {
+    BAR_MENU_PRESS.set(on);
+}
+
 /// Why a menu closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Close {
@@ -21,6 +33,8 @@ pub(crate) enum Taker {
     Nobody,
     /// The bar that owns the menu.
     Bar,
+    /// The bar, activated by a right-button press: its context menu takes the focus.
+    BarMenu,
     /// Another tessera window (a popup, a menu) that asked for the focus on purpose.
     OwnOther,
     /// A window of another process: the user switched apps.
@@ -96,6 +110,8 @@ pub(crate) unsafe fn taker(me: HWND, lparam: LPARAM, bar: HWND) -> Taker {
     let h = if h.0.is_null() { GetForegroundWindow() } else { h };
     if h.0.is_null() || h == me {
         Taker::Nobody
+    } else if h == bar && BAR_MENU_PRESS.get() {
+        Taker::BarMenu
     } else if h == bar {
         Taker::Bar
     } else if own(h) {
@@ -139,6 +155,11 @@ mod tests {
         assert!(!should_restore(Close::Launch, UP));
         assert!(!should_restore(Close::Activated(Taker::Foreign), UP));
         assert!(!should_restore(Close::Activated(Taker::OwnOther), UP));
+    }
+
+    #[test]
+    fn right_click_on_the_bar_leaves_focus_to_its_menu() {
+        assert!(!should_restore(Close::Activated(Taker::BarMenu), UP));
     }
 
     #[test]
