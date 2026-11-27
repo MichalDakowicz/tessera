@@ -15,7 +15,6 @@ pub const ANCHORS: &[(Anchor, &str)] = &[(Anchor::Left, "Left"), (Anchor::Center
 pub const LABELS: &[(Labels, &str)] = &[(Labels::Icons, "Icons only"), (Labels::Titles, "Icons and titles")];
 pub const SORTS: &[(SearchSort, &str)] = &[
     (SearchSort::Relevance, "Relevance"),
-    (SearchSort::Recent, "Recently used"),
     (SearchSort::Name, "Name"),
     (SearchSort::Size, "Size"),
     (SearchSort::Modified, "Date modified"),
@@ -116,7 +115,7 @@ mod tests {
     fn labels_are_plain() {
         assert_eq!(name_of(Labels::Titles, LABELS), "Icons and titles");
         assert_eq!(name_of(Anchor::Center, ANCHORS), "Centre");
-        assert_eq!(name_of(SearchSort::Recent, SORTS), "Recently used");
+        assert_eq!(name_of(SearchSort::Modified, SORTS), "Date modified");
     }
 
     #[test]
