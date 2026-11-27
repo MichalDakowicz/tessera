@@ -60,6 +60,15 @@ pub(crate) unsafe fn reload_pins(hwnd: HWND) {
     }
 }
 
+fn next_generation(generation: u64) -> u64 {
+    generation.wrapping_add(1)
+}
+
+fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
+    s.pins_generation = next_generation(s.pins_generation);
+    (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
+}
+
 /// Make `cfg` the current config, redoing only what changed. `force_pins`
 /// rebuilds pins regardless (first run, Windows pin changes). No STATE borrow
 /// is held across the popup close, which pumps messages.
@@ -138,7 +147,8 @@ pub(crate) unsafe fn rebuild_pin_resources(cfg: &Config) {
     let (old, old_tiles, tile_targets_changed) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let tile_targets_changed = !s.start_tiles.iter().map(|p| &p.target).eq(tiles.iter().map(|p| &p.target));
-        (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles), tile_targets_changed)
+        let (old, old_tiles) = replace_pins(&mut s, pins, tiles);
+        (old, old_tiles, tile_targets_changed)
     });
     // Shell queries above may dispatch a paint of the old pins. Clear scaled copies before
     // destroying their HICONs, whose handles can then be reused.
@@ -151,6 +161,24 @@ pub(crate) unsafe fn rebuild_pin_resources(cfg: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_generation_wraps() {
+        assert_eq!(next_generation(0), 1);
+        assert_eq!(next_generation(u64::MAX), 0);
+    }
+
+    #[test]
+    fn replace_pins_bumps_generation() {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let saved_gen = s.pins_generation;
+            let (old_pins, old_tiles) = replace_pins(&mut s, vec![], vec![]);
+            assert_eq!(s.pins_generation, next_generation(saved_gen));
+            let _ = replace_pins(&mut s, old_pins, old_tiles);
+            s.pins_generation = saved_gen;
+        });
+    }
 
     #[test]
     fn same_config_is_no_change() {

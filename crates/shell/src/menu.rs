@@ -20,25 +20,29 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     let Ok(menu) = CreatePopupMenu() else { return };
     // What this button can do depends on what it is.
     let wins = button_windows(target);
-    let (pin_local_idx, synced, can_pin) = STATE.with(|s| {
+    let (pin_local_idx, synced, pin_target) = STATE.with(|s| {
         let s = s.borrow();
         match target {
             Some(Kind::Win(g)) => {
                 let first = groups(&s).get(g).and_then(|ws| ws.first().copied()).map(|j| &s.wins[j]);
-                (None, false, first.is_some_and(|w| (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w)))
+                (
+                    None,
+                    false,
+                    first.filter(|w| (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w)).map(pin_snapshot),
+                )
             }
             Some(Kind::Pin(i)) => {
                 let max = s.pins.iter().filter_map(|p| p.local).max();
-                (s.pins[i].local.map(|l| (l, max, pin_key(&s.pins[i]))), s.pins[i].synced, false)
+                (s.pins[i].local.map(|l| (l, max, pin_key(&s.pins[i]))), s.pins[i].synced, None)
             }
-            _ => (None, false, false),
+            _ => (None, false, None),
         }
     });
     if !wins.is_empty() {
         let label = if wins.len() > 1 { w!("Close all windows") } else { w!("Close window") };
         let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE, label);
     }
-    if can_pin {
+    if pin_target.is_some() {
         let _ = AppendMenuW(menu, MF_STRING, CMD_PIN, w!("Pin to taskbar"));
     }
     if let Some((local, max, _)) = &pin_local_idx {
@@ -71,26 +75,17 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
             }
         }
         CMD_PIN => {
-            if let Some(Kind::Win(g)) = target {
-                let w = STATE.with(|s| {
-                    let s = s.borrow();
-                    groups(&s)
-                        .get(g)
-                        .and_then(|ws| ws.first())
-                        .map(|&j| (s.wins[j].aumid.clone(), s.wins[j].path.clone()))
+            if let Some((aumid, path)) = pin_target {
+                pin_local(&Win {
+                    hwnd: HWND::default(),
+                    title: String::new(),
+                    exe: String::new(),
+                    icon: HICON::default(),
+                    img: None,
+                    aumid,
+                    path,
+                    title_px: 0,
                 });
-                if let Some((aumid, path)) = w {
-                    pin_local(&Win {
-                        hwnd: HWND::default(),
-                        title: String::new(),
-                        exe: String::new(),
-                        icon: HICON::default(),
-                        img: None,
-                        aumid,
-                        path,
-                        title_px: 0,
-                    });
-                }
             }
         }
         CMD_UNPIN | CMD_LEFT | CMD_RIGHT => {
@@ -145,5 +140,31 @@ pub(crate) fn win_at(kind: Option<Kind>) -> Option<HWND> {
     match kind {
         Some(Kind::Win(_)) => button_windows(kind).first().copied(),
         _ => None,
+    }
+}
+
+fn pin_snapshot(w: &Win) -> (Option<String>, String) {
+    (w.aumid.clone(), w.path.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_target_is_a_snapshot() {
+        let mut win = Win {
+            hwnd: HWND::default(),
+            title: String::new(),
+            exe: String::new(),
+            icon: HICON::default(),
+            img: None,
+            aumid: Some("app".into()),
+            path: "first".into(),
+            title_px: 0,
+        };
+        let snapshot = pin_snapshot(&win);
+        win.path = "second".into();
+        assert_eq!(snapshot, (Some("app".into()), "first".into()));
     }
 }

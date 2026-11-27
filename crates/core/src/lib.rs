@@ -78,6 +78,7 @@ pub enum Slot {
 #[serde(default)]
 pub struct Search {
     pub enabled: bool,
+    #[serde(deserialize_with = "deserialize_search_sort")]
     pub sort: SearchSort,
     pub index_paths: Vec<String>,
 }
@@ -96,6 +97,14 @@ pub enum SearchSort {
     Name,
     Size,
     Modified,
+}
+
+// Legacy "recent" used modification time; normalize it when loading.
+fn deserialize_search_sort<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SearchSort, D::Error> {
+    Ok(match SearchSort::deserialize(deserializer)? {
+        SearchSort::Recent => SearchSort::Modified,
+        sort => sort,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -577,5 +586,14 @@ mod tests {
         let g = &c.grids[0];
         assert_eq!((g.name.as_str(), g.placement, g.columns, g.rows), ("Grid", Placement::InTaskbar, 2, 1));
         assert_eq!(g.slots.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod legacy_sort_test {
+    #[test]
+    fn recent_loads_as_modified() {
+        let search: super::Search = serde_json::from_str(r#"{"sort":"recent"}"#).unwrap();
+        assert_eq!(search.sort, super::SearchSort::Modified);
     }
 }
