@@ -1,6 +1,6 @@
 # Goal
 
-_Set 2026-11-18 · status: active · 22/28 bars met_
+_Set 2026-11-18 · status: active · 21/28 bars met_
 
 **Goal.** The taskbar and the Start menu are usable every day and can be restyled from
 tessera-config: every visual setting applies live, without a restart, and looks right in
@@ -38,9 +38,9 @@ hook, on-disk search index.
 - [ ] tessera-config shows plain labels (not enum names), settings grouped in sections, a reset-to-defaults action, and every new setting · proof: on-screen test 2026-11-27 (main at 598bac1, 125 % scale): all pages checked; plain labels, section headers, "Reset appearance and taskbar…" present; gap: Start footer account setting not exposed yet (comes with the popover style work)
 
 ### Feels
-- [x] Hover and pressed states on every bar button; tooltips with the window title on running buttons · proof: on-screen smoke on main 1cbbf58 (hover fill on pins and running buttons; TesseraTip tooltips with pin name and full window title; hidden while popups/Start open; no crash; GDI/USER flat)
+- [x] Hover and pressed states on every bar button; tooltips with the window title on running buttons · proof: pointer.rs unit tests (press_shows_only_while_over_the_button, a_lost_release_ends_the_press_on_the_next_move, the_clock_never_looks_pressed); on-screen smoke on main 1cbbf58 (hover fill on pins and running buttons; TesseraTip tooltips with pin name and full window title; hidden while popups/Start open; no crash; GDI/USER flat)
 - [x] A settings change shows on the bar in under a second · proof: tester run 1 (within the 0.8 s wait; app click to bar about 1.1-1.6 s including click delay), run 2 slider drag
-- [x] Idle CPU 0 %, private working set under 10 MB with the menu hidden and under 40 MB open, tessera.exe under 2 MB · proof: `Get-Process` measurements on 2026-11-27: idle CPU 0 %, private 5.7 MB hidden and 8.5 MB open, tessera.exe 546,816 B
+- [ ] Idle CPU 0 %, private working set under 10 MB with the menu hidden and under 40 MB open, tessera.exe under 2 MB · proof: `Get-Process` measurements on 2026-11-27: idle CPU 0 %, tessera.exe 546,816 B; private WS is 5.5 MB on a fresh start but ~18 MB after a heavy config + Start use; PR #24 (heap retention) pending on-screen verification
 
 ### Holds up
 - [x] No GDI or USER handle growth across 50 config reloads and 20 Start menu open/close cycles · proof: tester runs 2026-11-27 across bar-material, bar-labels and start-menu (PRs #12, #13, #15): no GDI/USER growth across 50+ reloads and 20–40 Start cycles

@@ -10,7 +10,7 @@ _Updated 2026-11-27_
   - `fix/heap-retention` — PR `#24` open, investigating memory retention (~18 MB after heavy config + Start use).
   - `feat/popover-start` — popover unit 4 in progress.
 
-**Goal.** Taskbar and Start menu usable daily and restyleable live; tessera can start with Windows: 22/28 bars met, status active. Acrylic/Mica blur is blocked on this PC (Windows blur is off system-wide). Remaining for the goal:
+**Goal.** Taskbar and Start menu usable daily and restyleable live; tessera can start with Windows: 21/28 bars met, status active. Acrylic/Mica blur is blocked on this PC (Windows blur is off system-wide). Remaining for the goal:
 - Popover units 4–7: Start menu restyle, account footer + `show_account` toggle in `tessera-config`, Recommended/All sections, and slide animation.
 - Solid 100 % and 60 % opacity screenshots for the backdrop/opacity bar.
 - Memory retention fix (`fix/heap-retention`).

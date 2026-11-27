@@ -103,7 +103,7 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #23):
 - Pins: `Pinned` grid in config plus read-only Windows taskbar pins (`sync_windows_pins`).
   Context menu: close, pin, unpin, move left/right, settings, exit. Group and overflow slots
   open a popup in the Windows 11 popover style (rounded corners, shadow, larger rows, widened
-  for long names, 12 px offset from a floating bar).
+  for long names, 12 DIP from the visible bar (15 px at 125 %)).
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity, and
   `theme.backdrop` Solid / Acrylic / Mica on bar, popups, and Start (Acrylic/Mica blur
