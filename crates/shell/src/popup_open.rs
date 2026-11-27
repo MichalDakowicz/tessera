@@ -26,17 +26,18 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
 
 /// Open the overflow popup: rows for the hidden `pins`, then the hidden windows.
 pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
-    open(bar, 0, pins, wins, button);
-    STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        // Only if the popup opened: its window rows then stand for whole window groups.
-        s.popup_overflow = !s.popup_hwnd.0.is_null();
-    });
+    if open(bar, 0, pins, wins, button) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            // Only if this call opened the popup: its window rows then stand for whole window groups.
+            s.popup_overflow = true;
+        });
+    }
 }
 
-unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
+unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) -> bool {
     if OPENING.replace(true) {
-        return;
+        return false;
     }
     let _opening = Opening;
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
@@ -95,7 +96,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
             .collect();
         if !STATE.with(|s| pins_unchanged(generation, s.borrow().pins_generation)) {
             clear_popup_state(HWND::default());
-            return;
+            return false;
         }
         STATE.with(|s| {
             let mut s = s.borrow_mut();
@@ -122,7 +123,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     });
     let Ok(hinst) = GetModuleHandleW(None) else {
         clear_popup_state(HWND::default());
-        return;
+        return false;
     };
     // Capture the Escape target before the popup is shown and takes the foreground.
     let focus = focus::remember();
@@ -145,7 +146,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         None,
     ) else {
         clear_popup_state(HWND::default());
-        return;
+        return false;
     };
     STATE.with(|s| s.borrow_mut().popup_hwnd = p);
     let style = STATE.with(|s| s.borrow().popup_look.as_ref().map(|l| l.st));
@@ -164,7 +165,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     // The frame change sends messages; show only a popup that is still the open one. Shown
     // activated as `WS_VISIBLE` did, then foreground for the wheel and Escape.
     if STATE.with(|s| s.borrow().popup_hwnd != p) {
-        return;
+        return false;
     }
     // `WS_BORDER` on the opaque path takes its width from the client area: grow the window so
     // the client keeps the measured size, and place it again at that size.
@@ -174,11 +175,12 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         let _ = SetWindowPos(p, None, at.left, at.top, at.right - at.left, at.bottom - at.top, flags);
         if STATE.with(|s| s.borrow().popup_hwnd != p) {
-            return;
+            return false;
         }
     }
     let _ = ShowWindow(p, SW_SHOW);
     let _ = SetForegroundWindow(p);
+    STATE.with(|s| s.borrow().popup_hwnd == p)
 }
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.
