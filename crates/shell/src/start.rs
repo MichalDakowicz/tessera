@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use super::*;
 use tessera_core::SearchSort;
@@ -30,6 +31,7 @@ const WM_START_FILES: u32 = WM_APP + 2;
 const WM_START_KEY: u32 = WM_APP + 3;
 const WM_CTLCOLOREDIT: u32 = 0x0133;
 const EN_CHANGE: usize = 0x0300;
+const EM_SETSEL: u32 = 0x00B1;
 pub(crate) const SEARCH_HINT: &str = "Search apps, files and folders";
 
 struct Start {
@@ -43,6 +45,10 @@ struct Start {
     brush: HBRUSH,
     sort: SearchSort,
     scanning: bool,
+    /// Where the folder scan leaves its result before posting `WM_START_FILES`. Shared with the
+    /// scan thread, so the list is freed with whichever side lets go last, even if the menu
+    /// closes before the notice arrives.
+    files: Arc<Mutex<Option<Vec<Entry>>>>,
 }
 
 thread_local! {
@@ -121,11 +127,13 @@ fn is_searching(edit: HWND) -> bool {
     unsafe { GetWindowTextLengthW(edit) > 0 }
 }
 
+/// The whole query; one small allocation per keystroke, only while the menu is open.
 fn edit_text(edit: HWND) -> String {
     unsafe {
-        let mut buf = [0u16; 256];
+        let len = GetWindowTextLengthW(edit).max(0) as usize;
+        let mut buf = vec![0u16; len + 1];
         let n = GetWindowTextW(edit, &mut buf);
-        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+        String::from_utf16_lossy(&buf[..(n.max(0) as usize).min(len)])
     }
 }
 
@@ -205,6 +213,7 @@ pub unsafe fn show(bar: HWND, button: RECT) {
     start_edit::init();
 
     let scanning = !paths.is_empty();
+    let files = Arc::new(Mutex::new(None));
     START.with(|st| {
         *st.borrow_mut() = Some(Start {
             win,
@@ -217,16 +226,18 @@ pub unsafe fn show(bar: HWND, button: RECT) {
             brush: CreateSolidBrush(bg),
             sort,
             scanning,
+            files: files.clone(),
         });
     });
     if scanning {
         let h = win.0 as isize;
         std::thread::spawn(move || {
-            let files = Box::into_raw(Box::new(scan_files(paths)));
-            let hwnd = HWND(h as *mut c_void);
-            if PostMessageW(Some(hwnd), WM_START_FILES, WPARAM(0), LPARAM(files as isize)).is_err() {
-                drop(Box::from_raw(files));
+            let found = scan_files(paths);
+            if let Ok(mut slot) = files.lock() {
+                *slot = Some(found);
             }
+            // If the menu is gone the post fails or is dropped; the list goes with the last Arc.
+            let _ = PostMessageW(Some(HWND(h as *mut c_void)), WM_START_FILES, WPARAM(0), LPARAM(0));
         });
     }
     material::apply(win, false);

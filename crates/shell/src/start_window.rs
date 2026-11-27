@@ -19,14 +19,9 @@ pub(super) unsafe extern "system" fn edit_proc(
             start_edit::paint(hwnd);
             return LRESULT(0);
         }
-        WM_PAINT => {
-            // Opaque default: the control paints itself, then the hint goes over an empty box.
-            let _ = HideCaret(Some(hwnd));
-            let r = DefSubclassProc(hwnd, msg, wparam, lparam);
-            start_edit::hint_on_window(hwnd);
-            let _ = ShowCaret(Some(hwnd));
-            return r;
-        }
+        WM_PAINT => return start_edit::paint_opaque(hwnd, wparam, lparam),
+        WM_IME_STARTCOMPOSITION => start_edit::set_composing(hwnd, true),
+        WM_IME_ENDCOMPOSITION => start_edit::set_composing(hwnd, false),
         WM_KEYDOWN if matches!(wparam.0 as u16, 0x26 | 0x28 | 0x0D | 0x1B) => {
             SendMessageW(parent, WM_START_KEY, Some(wparam), Some(LPARAM(0)));
             return LRESULT(0);
@@ -59,8 +54,12 @@ unsafe fn recompute(hwnd: HWND) {
             st.edit
         })
     });
-    if let Some(edit) = edit.filter(|_| start_edit::wanted()) {
-        let _ = InvalidateRect(Some(edit), None, false);
+    if let Some(edit) = edit {
+        if start_edit::wanted() {
+            let _ = InvalidateRect(Some(edit), None, false);
+        }
+        // The text may have crossed empty, so the hint may have to appear or go.
+        start_edit::sync_hint(edit);
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
@@ -89,6 +88,21 @@ unsafe fn activate(hwnd: HWND, i: usize) {
     }
 }
 
+/// A click in the search field outside the edit control (its padding) focuses the edit and puts the
+/// caret at the end, as a click on the control itself would.
+unsafe fn focus_field(hwnd: HWND, lparam: LPARAM) {
+    let p = point(lparam);
+    let c = client_rect(hwnd);
+    let field = STATE.with(|s| field_rect(&c, &metrics(&s.borrow())));
+    let edit = START.with(|st| st.borrow().as_ref().map(|st| st.edit));
+    if let Some(edit) = edit.filter(|_| contains(&field, p)) {
+        // No borrow is held: SetFocus and SendMessage can run other window procedures.
+        let _ = SetFocus(Some(edit));
+        let n = GetWindowTextLengthW(edit).max(0) as usize;
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(n)), Some(LPARAM(n as isize)));
+    }
+}
+
 unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let p = point(lparam);
     let c = client_rect(hwnd);
@@ -106,7 +120,7 @@ unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
                     r.top += sc(&s, 20);
                     r.bottom += sc(&s, 20);
                 }
-                p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+                contains(&r, p)
             })
         })
     })
@@ -156,17 +170,18 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_START_FILES => {
-            let files = Box::from_raw(lparam.0 as *mut Vec<Entry>);
-            let open = START.with(|st| {
-                if let Some(st) = st.borrow_mut().as_mut() {
-                    st.index.extend(*files);
+            // The scan left its result in the slot this window owns; a stale notice finds it empty.
+            let got = START.with(|st| {
+                let mut st = st.borrow_mut();
+                let Some(st) = st.as_mut() else { return false };
+                let files = st.files.lock().ok().and_then(|mut slot| slot.take());
+                files.is_some_and(|files| {
+                    st.index.extend(files);
                     st.scanning = false;
                     true
-                } else {
-                    false
-                }
+                })
             });
-            if open {
+            if got {
                 recompute(hwnd);
             }
             LRESULT(0)
@@ -184,6 +199,10 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             if changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            focus_field(hwnd, lparam);
             LRESULT(0)
         }
         WM_LBUTTONUP => {

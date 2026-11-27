@@ -24,6 +24,11 @@ pub(super) fn field_rect(c: &RECT, m: &Metrics) -> RECT {
     RECT { left: m.pad, top: m.pad, right: c.right - m.pad, bottom: m.pad + m.edit_h }
 }
 
+/// Whether `p` is inside `r` (right and bottom edges excluded, as for GDI rectangles).
+pub(super) fn contains(r: &RECT, p: POINT) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
 /// Where the edit control goes inside `field`: horizontal padding, `line_h` tall, centred.
 pub(super) fn edit_pos(field: &RECT, line_h: i32, pad_x: i32) -> RECT {
     let top = field.top + ((field.bottom - field.top - line_h) / 2).max(0);
@@ -71,5 +76,20 @@ pub(super) fn item_count(st: &Start, s: &State, searching: bool) -> usize {
         st.results.len()
     } else {
         s.start_tiles.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contains_excludes_right_and_bottom_edges() {
+        let r = RECT { left: 10, top: 20, right: 30, bottom: 40 };
+        assert!(contains(&r, POINT { x: 10, y: 20 }));
+        assert!(contains(&r, POINT { x: 29, y: 39 }));
+        assert!(!contains(&r, POINT { x: 30, y: 25 }));
+        assert!(!contains(&r, POINT { x: 15, y: 40 }));
+        assert!(!contains(&r, POINT { x: 9, y: 25 }));
     }
 }

@@ -1,11 +1,14 @@
-//! The Start menu search box on the alpha path. The EDIT control paints with plain GDI, which
-//! leaves alpha 0 in a window whose frame is extended into the client area (DWM then shows the
-//! box see-through or additive, and dark text on it vanishes). So its WM_PAINT is replaced: the
-//! control renders itself through `WM_PRINTCLIENT` into a buffered-paint DIB over the menu
-//! colour, the alpha of that DIB is forced to 255, and the result is presented. Text, caret
-//! line and cue banner are all drawn by the control itself, just into an opaque surface.
+//! The Start menu search box: tessera's own hint text, and the box's painting on the alpha path.
+//!
+//! The hint ("Search apps, files and folders") is drawn by tessera, not the system cue banner,
+//! whenever the box is empty and no IME composition is in progress. On the opaque default the
+//! control paints itself and the hint goes on top, clipped to the update region. On the alpha
+//! path (frame extended into the client area) plain GDI leaves alpha 0, so the control's
+//! WM_PAINT is replaced: it renders through `WM_PRINTCLIENT` into a buffered-paint DIB over the
+//! field colour, the hint is added, the DIB alpha is forced to 255 and the result presented.
 
 use super::*;
+use std::cell::Cell;
 use windows::Win32::UI::Controls::{
     BeginBufferedPaint, BufferedPaintInit, BufferedPaintSetAlpha, BufferedPaintUnInit, EndBufferedPaint,
     BPBF_TOPDOWNDIB,
@@ -14,8 +17,18 @@ use windows::Win32::UI::Controls::{
 const PRF_CLIENT: isize = 0x0000_0004;
 const PRF_ERASEBKGND: isize = 0x0000_0008;
 
-/// Per-thread buffered paint setup; call when the menu opens, pair with `exit`.
+thread_local! {
+    /// An IME composition is in progress in the search box (the box can be empty meanwhile).
+    static COMPOSING: Cell<bool> = const { Cell::new(false) };
+    /// Whether the hint was showing when last checked, to repaint only when that flips.
+    static SHOWN: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Per-thread buffered paint setup and a fresh hint state; call when the menu opens (on an
+/// empty box), pair with `exit`.
 pub(crate) fn init() {
+    COMPOSING.with(|c| c.set(false));
+    SHOWN.with(|c| c.set(true));
     // SAFETY: plain per-thread initialisation, no pointers involved.
     unsafe {
         let _ = BufferedPaintInit();
@@ -61,7 +74,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
 /// Draw the search hint into `hdc` (the edit's client area) when the box is empty, in the dim menu
 /// colour. The system cue banner is not used: its colour cannot be set and it vanishes on focus.
 pub(crate) unsafe fn hint(hdc: HDC, hwnd: HWND) {
-    if GetWindowTextLengthW(hwnd) > 0 {
+    if !hint_visible(GetWindowTextLengthW(hwnd), COMPOSING.with(Cell::get)) {
         return;
     }
     let dim = STATE.with(|s| rgb(s.borrow().pal.menu_text_dim));
@@ -76,11 +89,47 @@ pub(crate) unsafe fn hint(hdc: HDC, hwnd: HWND) {
     SelectObject(hdc, old);
 }
 
-/// `hint` straight onto the window, for the opaque default path.
-pub(crate) unsafe fn hint_on_window(hwnd: HWND) {
-    let dc = GetDC(Some(hwnd));
-    hint(dc, hwnd);
-    ReleaseDC(Some(hwnd), dc);
+/// Whether the hint belongs in a box holding `len` characters: only when it is empty and no IME
+/// composition string is showing in it.
+pub(crate) fn hint_visible(len: i32, composing: bool) -> bool {
+    len == 0 && !composing
+}
+
+/// An IME composition in the box `hwnd` started (`on`) or ended; hide or restore the hint.
+pub(crate) unsafe fn set_composing(hwnd: HWND, on: bool) {
+    COMPOSING.with(|c| c.set(on));
+    sync_hint(hwnd);
+}
+
+/// Repaint the box `hwnd` when the hint has to appear or go: the control redraws only the text it
+/// changed, which neither erases an old hint nor draws a new one. Call after a text change.
+pub(crate) unsafe fn sync_hint(hwnd: HWND) {
+    let show = hint_visible(GetWindowTextLengthW(hwnd), COMPOSING.with(Cell::get));
+    if SHOWN.with(|c| c.replace(show)) != show {
+        // The alpha path paints the whole box opaque itself; the default needs the erase.
+        let _ = InvalidateRect(Some(hwnd), None, !wanted());
+    }
+}
+
+/// WM_PAINT of the box `hwnd` on the opaque default: the control paints itself, then the hint
+/// goes over it, clipped to the same update region so text outside it is not drawn twice.
+pub(crate) unsafe fn paint_opaque(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Read the update region before the control's BeginPaint validates it.
+    let rgn = CreateRectRgn(0, 0, 0, 0);
+    let kind = GetUpdateRgn(hwnd, rgn, false);
+    let _ = HideCaret(Some(hwnd));
+    let r = DefSubclassProc(hwnd, WM_PAINT, wparam, lparam);
+    if kind != NULLREGION && kind != RGN_ERROR {
+        let dc = GetDC(Some(hwnd));
+        // SAFETY: `rgn` is live (deleted below); SelectClipRgn copies it into the DC. Both are
+        // client coordinates of `hwnd`.
+        SelectClipRgn(dc, Some(rgn));
+        hint(dc, hwnd);
+        ReleaseDC(Some(hwnd), dc);
+    }
+    let _ = ShowCaret(Some(hwnd));
+    let _ = DeleteObject(rgn.into());
+    r
 }
 
 /// Messages after which the control has drawn something itself, outside WM_PAINT: typing, edits,
@@ -131,5 +180,13 @@ mod tests {
         assert!(!redraws(WM_MOUSEMOVE, WPARAM(0)));
         assert!(!redraws(WM_PAINT, WPARAM(0)));
         assert!(!redraws(WM_TIMER, WPARAM(0)));
+    }
+
+    #[test]
+    fn hint_shows_only_when_empty_and_not_composing() {
+        assert!(hint_visible(0, false));
+        assert!(!hint_visible(1, false));
+        assert!(!hint_visible(0, true));
+        assert!(!hint_visible(3, true));
     }
 }
