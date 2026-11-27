@@ -78,6 +78,7 @@ pub enum Slot {
 #[serde(default)]
 pub struct Search {
     pub enabled: bool,
+    #[serde(deserialize_with = "deserialize_search_sort")]
     pub sort: SearchSort,
     pub index_paths: Vec<String>,
 }
@@ -96,6 +97,14 @@ pub enum SearchSort {
     Name,
     Size,
     Modified,
+}
+
+// Legacy "recent" used modification time; normalize it when loading.
+fn deserialize_search_sort<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SearchSort, D::Error> {
+    Ok(match SearchSort::deserialize(deserializer)? {
+        SearchSort::Recent => SearchSort::Modified,
+        sort => sort,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
