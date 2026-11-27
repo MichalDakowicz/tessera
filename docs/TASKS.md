@@ -40,6 +40,8 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] Start open costs ~0.4 s CPU (app index rebuilt per open)
 - [ ] search rows allocate per paint
 - [ ] heap not returned after heavy configs
+- [ ] Start search caret overlaps the hint's first letter (fix/start-caret)
+- [ ] Start footer account setting not in tessera-config yet (popover units)
 
 ## 3. Start menu (`feat/start-menu`)
 - [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
