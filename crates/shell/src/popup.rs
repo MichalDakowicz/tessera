@@ -29,35 +29,46 @@ pub(crate) unsafe fn close() {
     }
 }
 
-/// Rows in the open popup: a group's items, or the listed windows.
+/// The popup lists pins and windows (window list or overflow) rather than a group's items.
+pub(crate) fn is_list(s: &State) -> bool {
+    !s.popup_wins.is_empty() || !s.popup_pins.is_empty()
+}
+
+/// Rows in the open popup: a group's items, or the listed pins and windows.
 pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
-    if s.popup_wins.is_empty() {
-        s.pins.get(pin).map_or(0, |p| p.items.len())
+    if is_list(s) {
+        s.popup_pins.len() + s.popup_wins.len()
     } else {
-        s.popup_wins.len()
+        s.pins.get(pin).map_or(0, |p| p.items.len())
     }
 }
 
 /// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
 /// anchored to the button's screen rect.
 pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
+    open(bar, pin, vec![], wins, button);
+}
+
+/// Open the overflow popup: rows for the hidden `pins`, then the hidden windows.
+pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
+    open(bar, 0, pins, wins, button);
+}
+
+unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
     // A popup that is still open would otherwise be orphaned by the new one. No borrow is held.
     close();
     let (w, h, edge, px, todo, border) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup_wins = wins;
-        // Scale the bar's window images to the row icon size once, not on every paint.
+        s.popup_pins = pins;
+        // Scale the bar's pin and window images to the row icon size once, not on every paint.
         let px = popup_icon_px(&s);
-        let imgs = s
-            .popup_wins
-            .iter()
-            .map(|h| {
-                s.wins.iter().find(|w| w.hwnd == *h).and_then(|w| w.img.as_ref()).and_then(|i| logo::rescale(i, px))
-            })
-            .collect();
+        let pin_imgs = s.popup_pins.iter().map(|&i| s.pins.get(i).and_then(|p| p.img.as_ref()));
+        let win_imgs = s.popup_wins.iter().map(|h| s.wins.iter().find(|w| w.hwnd == *h).and_then(|w| w.img.as_ref()));
+        let imgs = pin_imgs.chain(win_imgs).map(|i| i.and_then(|i| logo::rescale(i, px))).collect();
         s.popup_imgs = imgs;
         // Group items whose file icon failed (App Execution Alias stubs): ask the shell instead.
-        let todo: Vec<(usize, Option<String>, String)> = if s.popup_wins.is_empty() {
+        let todo: Vec<(usize, Option<String>, String)> = if !is_list(&s) {
             let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
             let bad = items.iter().enumerate().filter(|(_, it)| it.icon.is_invalid());
             bad.map(|(i, it)| (i, it.aumid.clone(), it.target.clone().unwrap_or_default())).collect()
@@ -65,7 +76,7 @@ pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: 
             vec![]
         };
         let n = popup_len(&s, pin).max(1) as i32;
-        let width = if s.popup_wins.is_empty() { 240 } else { 300 };
+        let width = if is_list(&s) { 300 } else { 240 };
         // Under glass the border is drawn into the frame instead (see `material::spec`).
         let border = if material::alpha_on(&s, false) { WINDOW_STYLE(0) } else { WS_BORDER };
         (sc(&s, width), n * popup_row(&s) + sc(&s, 8), s.cfg.taskbar.position, px, todo, border)
@@ -142,6 +153,7 @@ fn clear_popup_state(hwnd: HWND) {
         s.popup = None;
         s.popup_hwnd = HWND::default();
         s.popup_wins.clear();
+        s.popup_pins.clear();
         Some(std::mem::take(&mut s.popup_imgs))
     });
     // Only the current popup owns the cached frame; a stale one must leave the new one's alone.
@@ -195,7 +207,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 right: c.right - pad,
                 bottom: pad + (i as i32 + 1) * row,
             };
-            if s.popup_wins.is_empty() {
+            if !is_list(&s) {
                 let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
                 for (i, it) in items.iter().enumerate() {
                     let r = row_rect(i);
@@ -213,20 +225,28 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                     text(hdc, &it.label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
             } else {
-                for (i, h) in s.popup_wins.iter().enumerate() {
-                    let Some(w) = s.wins.iter().find(|w| w.hwnd == *h) else { continue };
+                // Overflow pins first, then windows; each row is (icon, image, text).
+                let empty = String::new();
+                // A row whose pin or window is gone stays as a blank row, so indices keep matching.
+                let pins = s.popup_pins.iter().map(|&i| {
+                    s.pins.get(i).map_or((HICON::default(), None, &empty), |p| (p.icon, p.img.as_ref(), &p.label))
+                });
+                let wins = s.popup_wins.iter().map(|h| s.wins.iter().find(|w| w.hwnd == *h));
+                let wins =
+                    wins.map(|w| w.map_or((HICON::default(), None, &empty), |w| (w.icon, w.img.as_ref(), &w.title)));
+                for (i, (icon, img, label)) in pins.chain(wins).enumerate() {
                     let r = row_rect(i);
                     if hover == Some(i) {
                         fill(hdc, &r, hov);
                     }
                     // The bar's image may be a different size; use the copy scaled when the popup opened.
-                    match s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(w.img.as_ref()) {
+                    match s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(img) {
                         Some(img) => logo::draw(hdc, img, r.left + sc(&s, 10), r.top + (r.bottom - r.top - px) / 2),
-                        None => draw_icon(hdc, w.icon, &r, px, Some(sc(&s, 10))),
+                        None => draw_icon(hdc, icon, &r, px, Some(sc(&s, 10))),
                     }
                     let mut tr =
                         RECT { left: r.left + text_x, top: r.top, right: r.right - sc(&s, 8), bottom: r.bottom };
-                    text(hdc, &w.title, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    text(hdc, label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
             }
             SelectObject(hdc, old);
@@ -261,19 +281,26 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            // A window row focuses that window; a group row launches its item.
-            let (win, target) = STATE.with(|s| {
+            // A window row focuses that window; a group row launches its item; an overflow pin
+            // row does what clicking the pin does, anchored to the overflow button.
+            let (win, target, pin_row) = STATE.with(|s| {
                 let s = s.borrow();
-                let Some((pin, Some(i))) = s.popup else { return (None, None) };
-                if s.popup_wins.is_empty() {
-                    (None, s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone()))
+                let Some((pin, Some(i))) = s.popup else { return (None, None, None) };
+                if !is_list(&s) {
+                    (None, s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone()), None)
+                } else if i < s.popup_pins.len() {
+                    (None, None, Some(s.popup_pins[i]))
                 } else {
-                    (s.popup_wins.get(i).copied(), None)
+                    (s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None)
                 }
             });
+            let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
             let _ = DestroyWindow(hwnd);
             if let Some(h) = win {
                 toggle(h, HWND::default());
+            }
+            if let Some(i) = pin_row.filter(|_| !bar.0.is_null()) {
+                open_pin(bar, i, Kind::Overflow);
             }
             if let Some(t) = target {
                 let t = wide(&t);

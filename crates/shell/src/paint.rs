@@ -8,9 +8,21 @@ pub(crate) unsafe fn fill(hdc: HDC, r: &RECT, c: COLORREF) {
     let _ = DeleteObject(b.into());
 }
 
+/// Draw `s` in `r`. Text up to 256 UTF-16 units (every window title) goes through a stack
+/// buffer, so painting titles does not allocate.
 pub(crate) unsafe fn text(hdc: HDC, s: &str, r: &mut RECT, flags: DRAW_TEXT_FORMAT) {
-    let mut t: Vec<u16> = s.encode_utf16().collect();
-    DrawTextW(hdc, &mut t, r, flags | DT_NOPREFIX);
+    let mut buf = [0u16; 256];
+    let mut n = 0;
+    for u in s.encode_utf16() {
+        if n == buf.len() {
+            let mut t: Vec<u16> = s.encode_utf16().collect();
+            DrawTextW(hdc, &mut t, r, flags | DT_NOPREFIX);
+            return;
+        }
+        buf[n] = u;
+        n += 1;
+    }
+    DrawTextW(hdc, &mut buf[..n], r, flags | DT_NOPREFIX);
 }
 
 pub(crate) unsafe fn draw_icon(hdc: HDC, icon: HICON, r: &RECT, px: i32, left_pad: Option<i32>) {
@@ -103,8 +115,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let mut front = face;
                 let stacked = many && horiz && (is_active || hovered);
                 if stacked {
-                    let (fw, fh) = (face.right - face.left, face.bottom - face.top);
-                    front.right = face.left + fw * 89 / 100;
+                    // A titled button keeps the peek of an icon button, not one scaled to its width.
+                    let fh = face.bottom - face.top;
+                    let fw = (face.right - face.left).min(sc(&s, s.cfg.taskbar.icon_size as i32 + 20));
+                    front.right = face.right - (fw - fw * 89 / 100);
                     let back = RECT {
                         left: face.right - fw * 30 / 100,
                         right: face.right,
@@ -147,8 +161,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                         face_radius(radius, &front),
                     );
                 }
-                // Running indicator: short dim pill, long accent pill when active.
-                let rr = r;
+                // Running indicator: short dim pill, long accent pill when active, under the icon.
+                let ir = labels::icon_rect(&s, &Btn { r, ..b }, horiz);
+                let rr = ir;
                 let indicator = |running: bool, active: bool| {
                     if !running {
                         return;
@@ -189,13 +204,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                             logo::draw(
                                 mem,
                                 img,
-                                r.left + (r.right - r.left - img.px) / 2,
-                                r.top + (r.bottom - r.top - img.px) / 2,
+                                ir.left + (ir.right - ir.left - img.px) / 2,
+                                ir.top + (ir.bottom - ir.top - img.px) / 2,
                             );
-                        } else if p.icon.is_invalid() {
+                        } else if p.icon.is_invalid() && !b.label {
                             text(mem, &p.label, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                         } else {
-                            draw_icon(mem, p.icon, &r, px, None);
+                            draw_icon(mem, p.icon, &ir, px, None);
                         }
                         indicator(!pin_wins(&s, i).is_empty(), is_active);
                     }
@@ -205,16 +220,20 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                             Some(img) => logo::draw(
                                 mem,
                                 img,
-                                r.left + (r.right - r.left - img.px) / 2,
-                                r.top + (r.bottom - r.top - img.px) / 2,
+                                ir.left + (ir.right - ir.left - img.px) / 2,
+                                ir.top + (ir.bottom - ir.top - img.px) / 2,
                             ),
-                            None => draw_icon(mem, first.icon, &r, px, None),
+                            None => draw_icon(mem, first.icon, &ir, px, None),
                         }
                         indicator(true, is_active);
                     }
+                    Kind::Overflow => labels::draw_overflow(mem, &face),
                     Kind::Clock => {
                         clock::draw(mem, &r, &now, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }), &mut clock_lines);
                     }
+                }
+                if let Some(j) = labels::title_win(&s, b.kind, &grp).filter(|_| b.label) {
+                    labels::draw_title(mem, &s, &r, &front, horiz, &s.wins[j].title);
                 }
             }
             SelectObject(mem, old_font);

@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tessera_core::{Anchor, Config, Edge, Grid, Palette, Placement, Slot, PINNED_GRID};
+use tessera_core::{Anchor, Config, Edge, Grid, Labels, Palette, Placement, Slot, PINNED_GRID};
 use windows::core::{w, Result, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -32,10 +32,12 @@ mod bar;
 mod cfg;
 mod clock;
 mod input;
+mod labels;
 mod layout;
 mod logo;
 mod material;
 mod menu;
+mod overflow;
 mod paint;
 mod pins;
 mod popup;
@@ -120,7 +122,9 @@ struct State {
     drag_cancelled: bool,
     /// When non-empty the popup lists these windows instead of a group's items.
     popup_wins: Vec<HWND>,
-    /// Row icons made when the popup opens: window images rescaled (parallel to `popup_wins`),
+    /// Pins listed before `popup_wins` by the overflow popup.
+    popup_pins: Vec<usize>,
+    /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
     /// or for a group the shell images of items whose file icon failed (parallel to its items).
     popup_imgs: Vec<Option<logo::Img>>,
     dpi: u32,
@@ -141,12 +145,16 @@ enum Kind {
     Start,
     Pin(usize),
     Win(usize),
+    /// Lists the buttons that do not fit on the bar.
+    Overflow,
     Clock,
 }
 
 struct Btn {
     r: RECT,
     kind: Kind,
+    /// Drawn with its window title next to (or under) the icon.
+    label: bool,
 }
 
 thread_local! {
@@ -163,6 +171,7 @@ thread_local! {
         drag: None,
         drag_cancelled: false,
         popup_wins: vec![],
+        popup_pins: vec![],
         popup_imgs: vec![],
         dpi: 96,
         font: HFONT::default(),

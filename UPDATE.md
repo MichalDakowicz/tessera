@@ -35,3 +35,5 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Keeps vivid custom text colours true at letter edges, with no faint light fringe
 - Brings back the Start search hint when you clear the box, and hides it while typing with an IME
 - Clicking anywhere in the Start search box puts the cursor in it
+- Taskbar buttons can show the window title next to the icon, or under it on side bars
+- Buttons that do not fit shrink, then move into an overflow menu instead of under the clock

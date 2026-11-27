@@ -46,11 +46,24 @@ pub(crate) struct LayoutIn {
     pub anchor: Anchor,
     pub pins: usize,
     pub wins: usize,
+    /// Window buttons show their title.
+    pub labels: bool,
+    /// Preferred length of a titled button on a horizontal bar.
+    pub label_width: i32,
+    /// Pins with running windows (titled like window buttons); missing entries count as false.
+    pub pin_running: Vec<bool>,
 }
 
-/// Button rectangles in client coordinates: Start, pins, window groups, clock.
+/// Extra length a titled button gets on a vertical bar for its one line of text.
+pub(crate) const LABEL_LINE: i32 = 14;
+
+/// Shortest titled button on a horizontal bar beyond the icon, so a title keeps a few letters.
+const LABEL_MIN: i32 = 30;
+
+/// Button rectangles in client coordinates: Start, pins, window groups, overflow, clock.
 /// The full bar breadth is the hit area; the visible face is inset by the painter.
-// Overflow, title labels and floating bars plug in here in a later unit.
+/// Buttons never reach the clock or the bar end: titles shrink first, then the buttons that
+/// still do not fit leave the bar and the last visible slot becomes `Kind::Overflow`.
 pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     let horiz = is_horizontal(i.edge);
     let thick = thickness(i.icon, i.dpi);
@@ -64,8 +77,21 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
             RECT { left: 0, top: pos, right: i.w, bottom: pos + len }
         }
     };
-    let n = i.show_start as usize + i.pins + i.wins;
-    let len = if n == 0 { 0 } else { n as i32 * bw + (n as i32 - 1) * gap };
+    let labelled = |k: Kind| {
+        i.labels
+            && match k {
+                Kind::Win(_) => true,
+                Kind::Pin(p) => i.pin_running.get(p).copied().unwrap_or(false),
+                _ => false,
+            }
+    };
+    let kinds = || {
+        i.show_start
+            .then_some(Kind::Start)
+            .into_iter()
+            .chain((0..i.pins).map(Kind::Pin))
+            .chain((0..i.wins).map(Kind::Win))
+    };
     let clock_len = match (i.show_clock, horiz) {
         (false, _) => 0,
         (true, true) => scale(100, i.dpi),
@@ -73,33 +99,43 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     };
     let total = if horiz { i.w } else { i.h };
     let clock_pos = total - clock_len;
+    // Buttons end one pad before the clock (or the bar end when the clock is hidden).
+    let limit = clock_pos - pad;
+    let (full, min_label) = if horiz {
+        let full = scale(i.label_width, i.dpi).max(bw);
+        (full, (bw + scale(LABEL_MIN, i.dpi)).min(full))
+    } else {
+        (bw + scale(LABEL_LINE, i.dpi), bw + scale(LABEL_LINE, i.dpi))
+    };
+    let n = kinds().count();
+    let k = kinds().filter(|&k| labelled(k)).count();
+    let f = overflow::fit(n, k, bw, full, min_label, gap, limit - pad);
+    let titled = |k: Kind| labelled(k) && f.lw > bw;
+    let slots = f.shown + f.overflow as usize;
+    let len = kinds().take(f.shown).map(|k| if titled(k) { f.lw } else { bw }).sum::<i32>()
+        + f.overflow as i32 * bw
+        + (slots as i32 - 1).max(0) * gap;
     // Left anchors the group at the start of the bar (the default); Center is the Windows 11 look.
     let mut pos = pad;
     if horiz && i.anchor == Anchor::Center {
-        pos = ((total - len) / 2).min(clock_pos - len - pad).max(pad);
+        pos = ((total - len) / 2).min(limit - len).max(pad);
     }
-    let mut v = Vec::with_capacity(n + 1);
-    let mut push = |kind: Kind| {
-        v.push(Btn { r: mk(pos, bw), kind });
-        pos += bw + gap;
-    };
-    if i.show_start {
-        push(Kind::Start);
-    }
-    for p in 0..i.pins {
-        push(Kind::Pin(p));
-    }
-    for w in 0..i.wins {
-        push(Kind::Win(w));
+    let mut v = Vec::with_capacity(slots + 1);
+    let shown = kinds().take(f.shown).map(|k| (k, titled(k)));
+    for (kind, label) in shown.chain(f.overflow.then_some((Kind::Overflow, false))) {
+        let l = if label { f.lw } else { bw };
+        v.push(Btn { r: mk(pos, l), kind, label });
+        pos += l + gap;
     }
     if i.show_clock {
-        v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock });
+        v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock, label: false });
     }
     v
 }
 
 pub(crate) fn layout(c: &RECT, s: &State) -> Vec<Btn> {
     let tb = &s.cfg.taskbar;
+    let labels = tb.labels == Labels::Titles;
     compute(&LayoutIn {
         edge: tb.position,
         w: c.right,
@@ -112,6 +148,9 @@ pub(crate) fn layout(c: &RECT, s: &State) -> Vec<Btn> {
         anchor: tb.start_button,
         pins: s.pins.len(),
         wins: groups(s).len(),
+        labels,
+        label_width: tb.label_width as i32,
+        pin_running: if labels { (0..s.pins.len()).map(|p| !pin_wins(s, p).is_empty()).collect() } else { vec![] },
     })
 }
 
@@ -122,10 +161,10 @@ pub(crate) unsafe fn client_rect(hwnd: HWND) -> RECT {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn base() -> LayoutIn {
+    pub(crate) fn base() -> LayoutIn {
         LayoutIn {
             edge: Edge::Bottom,
             w: 1000,
@@ -138,11 +177,14 @@ mod tests {
             anchor: Anchor::Left,
             pins: 2,
             wins: 1,
+            labels: false,
+            label_width: 160,
+            pin_running: vec![],
         }
     }
 
     /// (left, top, right, bottom) of each button.
-    fn rects(v: &[Btn]) -> Vec<(i32, i32, i32, i32)> {
+    pub(crate) fn rects(v: &[Btn]) -> Vec<(i32, i32, i32, i32)> {
         v.iter().map(|b| (b.r.left, b.r.top, b.r.right, b.r.bottom)).collect()
     }
 
@@ -192,8 +234,9 @@ mod tests {
         // Narrow bar: pushed left so it never runs under the clock.
         let n = compute(&LayoutIn { anchor: Anchor::Center, w: 320, ..base() });
         assert_eq!(n[0].r.left, 320 - 100 - 188 - 12);
+        // A bar the clock fills shows only the clock: no button is drawn under it.
         let tiny = compute(&LayoutIn { anchor: Anchor::Center, w: 100, ..base() });
-        assert_eq!(tiny[0].r.left, 12);
+        assert_eq!(rects(&tiny), [(0, 0, 100, 48)]);
     }
 
     #[test]

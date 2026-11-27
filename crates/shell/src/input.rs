@@ -43,35 +43,50 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
             });
             click_windows(hwnd, kind, wins, active);
         }
-        Kind::Pin(i) => {
-            let (target, wins, active) = STATE.with(|s| {
-                let s = s.borrow();
-                let ws: Vec<HWND> = pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect();
-                (s.pins[i].target.clone(), ws, s.active)
-            });
-            if target.is_none() {
-                let c = client_rect(hwnd);
-                let r =
-                    STATE.with(|s| layout(&c, &s.borrow()).into_iter().find(|b| b.kind == Kind::Pin(i)).map(|b| b.r));
-                if let Some(r) = r {
-                    let mut tl = POINT { x: r.left, y: r.top };
-                    let mut br = POINT { x: r.right, y: r.bottom };
-                    let _ = ClientToScreen(hwnd, &mut tl);
-                    let _ = ClientToScreen(hwnd, &mut br);
-                    show_popup(hwnd, i, vec![], RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y });
-                }
-                return;
-            }
-            if wins.is_empty() {
-                if let Some(t) = target {
-                    let t = wide(&t);
-                    ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
-                }
-            } else {
-                click_windows(hwnd, kind, wins, active);
+        Kind::Pin(i) => open_pin(hwnd, i, kind),
+        Kind::Overflow => {
+            let (pins, wins) = STATE.with(|s| hidden(hwnd, &s.borrow()));
+            if let Some(r) = button_screen_rect(hwnd, Kind::Overflow) {
+                show_list(hwnd, pins, wins, r);
             }
         }
         Kind::Clock => {}
+    }
+}
+
+/// Pins and windows of the window groups that have no button on the bar, in bar order.
+fn hidden(hwnd: HWND, s: &State) -> (Vec<usize>, Vec<HWND>) {
+    // SAFETY: GetClientRect only reads the bar window; it pumps no messages.
+    let shown = layout(&unsafe { client_rect(hwnd) }, s);
+    let vis = |k: Kind| shown.iter().any(|b| b.kind == k);
+    let pins = (0..s.pins.len()).filter(|&i| !vis(Kind::Pin(i))).collect();
+    let grp = groups(s);
+    let wins =
+        grp.iter().enumerate().filter(|(g, _)| !vis(Kind::Win(*g))).flat_map(|(_, ws)| ws).map(|&j| s.wins[j].hwnd);
+    (pins, wins.collect())
+}
+
+/// Click on pin `i`: launch it, or show its running windows or its group items in a popup
+/// anchored to the button `at` (the pin itself, or the overflow button when it is hidden).
+pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
+    let Some((target, wins, active)) = STATE.with(|s| {
+        let s = s.borrow();
+        let ws: Vec<HWND> = pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect();
+        s.pins.get(i).map(|p| (p.target.clone(), ws, s.active))
+    }) else {
+        return;
+    };
+    match target {
+        None => {
+            if let Some(r) = button_screen_rect(hwnd, at) {
+                show_popup(hwnd, i, vec![], r);
+            }
+        }
+        Some(t) if wins.is_empty() => {
+            let t = wide(&t);
+            ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+        }
+        Some(_) => click_windows(hwnd, at, wins, active),
     }
 }
 
