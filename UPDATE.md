@@ -28,6 +28,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Starts tessera with Windows from the new General page in settings
 - Shows the clock date and time in your Windows region format
 - Keeps a copy of a settings file it cannot read as config.json.bad instead of losing it
+- Bar buttons show hover and pressed states
 - Tells you when Start with Windows points to another copy of tessera
 - Highlights the active app with a larger, squarer button and a thicker accent line under it
 - Shows changes made to the settings file outside the settings app while it is open

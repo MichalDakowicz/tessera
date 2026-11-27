@@ -47,6 +47,7 @@ mod menu;
 mod overflow;
 mod paint;
 mod pins;
+mod pointer;
 mod popup;
 mod popup_open;
 mod popup_paint;
@@ -126,7 +127,8 @@ struct State {
     start_tiles: Vec<Pin>,
     wins: Vec<Win>,
     active: HWND,
-    hover: Option<Kind>,
+    /// The button under the pointer and the one held down.
+    pointer: pointer::Pointer,
     /// Open group popup: (pin index, hovered row).
     popup: Option<(usize, Option<usize>)>,
     /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
@@ -191,7 +193,7 @@ thread_local! {
         start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
-        hover: None,
+        pointer: pointer::Pointer { hover: None, pressed: None },
         popup: None,
         popup_hwnd: HWND::default(),
         popup_prev: HWND::default(),
