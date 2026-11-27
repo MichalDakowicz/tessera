@@ -25,7 +25,11 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
         match target {
             Some(Kind::Win(g)) => {
                 let first = groups(&s).get(g).and_then(|ws| ws.first().copied()).map(|j| &s.wins[j]);
-                (None, false, first.filter(|w| (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w)).map(pin_snapshot))
+                (
+                    None,
+                    false,
+                    first.filter(|w| (w.aumid.is_some() || !w.path.is_empty()) && !pinned_exe(&s, w)).map(pin_snapshot),
+                )
             }
             Some(Kind::Pin(i)) => {
                 let max = s.pins.iter().filter_map(|p| p.local).max();
@@ -73,8 +77,14 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
         CMD_PIN => {
             if let Some((aumid, path)) = pin_target {
                 pin_local(&Win {
-                    hwnd: HWND::default(), title: String::new(), exe: String::new(),
-                    icon: HICON::default(), img: None, aumid, path, title_px: 0,
+                    hwnd: HWND::default(),
+                    title: String::new(),
+                    exe: String::new(),
+                    icon: HICON::default(),
+                    img: None,
+                    aumid,
+                    path,
+                    title_px: 0,
                 });
             }
         }
@@ -135,4 +145,26 @@ pub(crate) fn win_at(kind: Option<Kind>) -> Option<HWND> {
 
 fn pin_snapshot(w: &Win) -> (Option<String>, String) {
     (w.aumid.clone(), w.path.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_target_is_a_snapshot() {
+        let mut win = Win {
+            hwnd: HWND::default(),
+            title: String::new(),
+            exe: String::new(),
+            icon: HICON::default(),
+            img: None,
+            aumid: Some("app".into()),
+            path: "first".into(),
+            title_px: 0,
+        };
+        let snapshot = pin_snapshot(&win);
+        win.path = "second".into();
+        assert_eq!(snapshot, (Some("app".into()), "first".into()));
+    }
 }

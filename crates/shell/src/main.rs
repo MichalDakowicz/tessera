@@ -1,7 +1,7 @@
 //! tessera shell: a docked taskbar (app bar) with a start button, pinned grid
 //! slots, running-window buttons and a clock.
 //!
-//! Efficiency rules (see PERF.md): no polling and no background threads. The
+//! Efficiency rules (see PERF.md): no polling and no resident background threads. The
 //! loop blocks in the kernel until a window message, a shell-hook event or a
 //! config-file change arrives. The only timer is one tick per minute for the
 //! clock.
@@ -275,14 +275,14 @@ fn main() -> Result<()> {
         let dir = config_dir();
         let _ = std::fs::create_dir_all(&dir);
         let dir_w = wide(&dir.to_string_lossy());
-        let watch = FindFirstChangeNotificationW(
+        let mut watch = FindFirstChangeNotificationW(
             PCWSTR(dir_w.as_ptr()),
             false,
             FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
         )
         .ok();
         // Also wake when the Windows taskbar pins change, so synced pins follow.
-        let win_pins = winpins::Watch::new();
+        let mut win_pins = winpins::Watch::new();
         let mut handles: Vec<HANDLE> = watch.iter().copied().collect();
         if let Some(w) = &win_pins {
             handles.extend(w.handles());
@@ -291,15 +291,30 @@ fn main() -> Result<()> {
         let mut msg = MSG::default();
         'outer: loop {
             let r = MsgWaitForMultipleObjects(Some(&handles), false, INFINITE, QS_ALLINPUT);
+            if wait_failed(r.0, handles.len()) {
+                handles.clear();
+                if let Some(h) = watch.take() {
+                    let _ = FindCloseChangeNotification(h);
+                }
+                win_pins = None;
+                continue;
+            }
             let idx = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
             if idx < handles.len() {
                 let h = handles[idx];
                 if Some(h) == watch {
-                    let _ = FindNextChangeNotification(h);
+                    if FindNextChangeNotification(h).is_err() {
+                        handles.retain(|&item| item != h);
+                        let _ = FindCloseChangeNotification(h);
+                        watch = None;
+                    }
                     reload(hwnd);
                 } else {
-                    if let Some(w) = &win_pins {
-                        w.rearm(h);
+                    if win_pins.as_ref().is_some_and(|w| !w.rearm(h)) {
+                        if let Some(w) = win_pins.take() {
+                            let old = w.handles();
+                            handles.retain(|item| !old.contains(item));
+                        }
                     }
                     reload_pins(hwnd);
                 }
@@ -327,4 +342,19 @@ fn main() -> Result<()> {
         logo::shutdown();
     }
     Ok(())
+}
+
+// WAIT_FAILED or an abandoned handle cannot be safely retried.
+fn wait_failed(result: u32, count: usize) -> bool {
+    result == u32::MAX || (result >= 0x80 && (result - 0x80) < count as u32)
+}
+
+#[cfg(test)]
+mod wait_tests {
+    #[test]
+    fn retires_failed_or_abandoned_waits() {
+        assert!(super::wait_failed(u32::MAX, 2));
+        assert!(super::wait_failed(0x81, 2));
+        assert!(!super::wait_failed(2, 2));
+    }
 }

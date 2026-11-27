@@ -210,15 +210,17 @@ impl Watch {
         let mut key = HKEY::default();
         RegOpenKeyExW(HKEY_CURRENT_USER, TASKBAND, None, KEY_NOTIFY, &mut key).ok().ok()?;
         let w = Watch { dir, reg_event, key };
-        w.rearm_reg();
+        if !w.rearm_reg() {
+            return None;
+        }
         Some(w)
     }
 
     /// # Safety
     ///
     /// `self.key` and `self.reg_event` are live handles owned by `Watch` until `Drop`.
-    unsafe fn rearm_reg(&self) {
-        let _ = RegNotifyChangeKeyValue(self.key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(self.reg_event), true);
+    unsafe fn rearm_reg(&self) -> bool {
+        RegNotifyChangeKeyValue(self.key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(self.reg_event), true).is_ok()
     }
 
     pub fn handles(&self) -> [HANDLE; 2] {
@@ -231,11 +233,11 @@ impl Watch {
     ///
     /// `self.dir`, `self.reg_event`, and `self.key` are live handles owned by `Watch`; `which` is
     /// one of `self.handles()`.
-    pub unsafe fn rearm(&self, which: HANDLE) {
+    pub unsafe fn rearm(&self, which: HANDLE) -> bool {
         if which == self.dir {
-            let _ = FindNextChangeNotification(self.dir);
+            FindNextChangeNotification(self.dir).is_ok()
         } else {
-            self.rearm_reg();
+            self.rearm_reg()
         }
     }
 }

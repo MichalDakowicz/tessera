@@ -588,3 +588,12 @@ mod tests {
         assert_eq!(g.slots.len(), 2);
     }
 }
+
+#[cfg(test)]
+mod legacy_sort_test {
+    #[test]
+    fn recent_loads_as_modified() {
+        let search: super::Search = serde_json::from_str(r#"{"sort":"recent"}"#).unwrap();
+        assert_eq!(search.sort, super::SearchSort::Modified);
+    }
+}
