@@ -73,8 +73,10 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         let mut s = s.borrow_mut();
         s.cfg = cfg.clone();
         s.pal = pal;
+        // Any applied change can move the buttons (Start alignment, edge, sizes), so the hover
+        // is stale; the next mouse move sets it again.
+        s.hover = None;
         if rebuild {
-            s.hover = None;
             dragging = s.drag.take().is_some();
             s.drag_cancelled |= dragging;
         }
