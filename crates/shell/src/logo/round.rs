@@ -9,7 +9,8 @@ use windows::Win32::Graphics::GdiPlus::*;
 use super::{argb, started};
 
 /// GDI+ drawing state for one DC. Create it after the target bitmap is selected into the DC and
-/// drop it before another bitmap is selected or the DC is freed.
+/// drop it before another bitmap is selected or the DC is freed. Drop it before drawing GDI on
+/// top of its fills: deleting the graphics is what guarantees they are on the DC.
 pub struct Round {
     g: *mut GpGraphics,
     path: *mut GpPath,

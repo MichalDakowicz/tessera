@@ -141,6 +141,17 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     if STATE.with(|s| s.borrow().popup_hwnd != p) {
         return;
     }
+    // `WS_BORDER` on the opaque path takes its width from the client area: grow the window so
+    // the client keeps the measured size, and place it again at that size.
+    let (ow, oh) = outer_size(p, w, h);
+    if (ow, oh) != (w, h) {
+        let at = popover::placement::place(popover::placement::Kind::Flyout, edge, work, button, ow, oh, gap);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(p, None, at.left, at.top, at.right - at.left, at.bottom - at.top, flags);
+        if STATE.with(|s| s.borrow().popup_hwnd != p) {
+            return;
+        }
+    }
     let _ = ShowWindow(p, SW_SHOW);
     let _ = SetForegroundWindow(p);
 }
@@ -154,4 +165,32 @@ unsafe fn work_area(bar: HWND) -> (RECT, RECT) {
     }
     let screen = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
     (screen, screen)
+}
+
+/// Outer size of `hwnd` for a client area of `w` x `h`, with its current styles at its DPI.
+unsafe fn outer_size(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
+    let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
+    let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+    let mut r = RECT { left: 0, top: 0, right: w, bottom: h };
+    if AdjustWindowRectExForDpi(&mut r, style, false, ex, GetDpiForWindow(hwnd)).is_err() {
+        return (w, h);
+    }
+    rect_size(&r)
+}
+
+/// Width and height of `r`.
+fn rect_size(r: &RECT) -> (i32, i32) {
+    (r.right - r.left, r.bottom - r.top)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rect_size_counts_the_frame_on_both_sides() {
+        // A client of 200 x 100 with a 1 px border adjusts to (-1, -1, 201, 101).
+        assert_eq!(rect_size(&RECT { left: -1, top: -1, right: 201, bottom: 101 }), (202, 102));
+        assert_eq!(rect_size(&RECT { left: 0, top: 0, right: 200, bottom: 100 }), (200, 100));
+    }
 }

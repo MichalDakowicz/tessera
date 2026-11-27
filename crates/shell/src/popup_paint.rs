@@ -47,22 +47,23 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             let view = s.popup_view;
             let shown = view.rows(len);
             let hover_fill = if s.popup_down { p.flyout_pressed } else { p.flyout_hover };
-            // One GDI+ graphics, path and brush for this pass's rounded fills, made on the first.
-            let mut round: Option<logo::Round> = None;
-            let mut round_fill = |r: &RECT, col: u32, radius: i32| {
-                if round.is_none() {
-                    round = logo::Round::new(hdc);
+            // All of this pass's rounded fills go first, through one GDI+ graphics that is
+            // deleted before any GDI icon or text is drawn, so GDI+ cannot paint over them later.
+            let hovered = hover.filter(|i| shown.contains(i) && *i < len).map(|i| rows.rect(view, i, c.right));
+            let thumb = rows.thumb(view, len, c.right, c.bottom);
+            if hovered.is_some() || thumb.is_some() {
+                if let Some(mut g) = logo::Round::new(hdc) {
+                    if let Some(r) = hovered {
+                        g.fill(&r, rgb(hover_fill).0, None, rows.radius);
+                    }
+                    if let Some(t) = thumb {
+                        g.fill(&t, rgb(p.scroll_thumb).0, None, rows.thumb_w / 2);
+                    }
                 }
-                if let Some(g) = round.as_mut() {
-                    g.fill(r, rgb(col).0, None, radius);
-                }
-            };
-            // One row: rounded hover or pressed fill, icon, then its text.
-            let mut row = |i: usize, icon: HICON, img: Option<&logo::Img>, label: &str| {
+            }
+            // One row: icon, then its text, over the hover fill drawn above.
+            let row = |i: usize, icon: HICON, img: Option<&logo::Img>, label: &str| {
                 let r = rows.rect(view, i, c.right);
-                if hover == Some(i) {
-                    round_fill(&r, hover_fill, rows.radius);
-                }
                 match img {
                     Some(img) => logo::draw(hdc, img, r.left + rows.icon_x, r.top + (rows.row - rows.icon) / 2),
                     None => draw_icon(hdc, icon, &r, rows.icon, Some(rows.icon_x)),
@@ -92,9 +93,6 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                     // The bar's image may be a different size; use the copy scaled when the popup opened.
                     row(i, icon, s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(img), label);
                 }
-            }
-            if let Some(t) = rows.thumb(view, len, c.right, c.bottom) {
-                round_fill(&t, p.scroll_thumb, rows.thumb_w / 2);
             }
             SelectObject(hdc, old);
         });
