@@ -50,6 +50,12 @@ fn luminance(c: u32) -> f64 {
     0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
 }
 
+/// WCAG contrast ratio (1..=21) between two 0xRRGGBB colours.
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 /// White on a dark background, black on a light one: whichever has the higher WCAG contrast.
 fn contrast_text(bg: u32) -> u32 {
     let l = luminance(bg);
@@ -252,6 +258,13 @@ mod tests {
         th.foreground = Some("#102030".into());
         let p = palette(&th, false, None);
         assert_eq!((p.text, p.menu_text), (0x102030, 0x102030));
+    }
+
+    #[test]
+    fn contrast_ratio() {
+        assert!((contrast(0x000000, 0xFFFFFF) - 21.0).abs() < 1e-9);
+        assert!((contrast(0xFFFFFF, 0x000000) - 21.0).abs() < 1e-9);
+        assert!((contrast(0x777777, 0x777777) - 1.0).abs() < 1e-9);
     }
 
     #[test]
