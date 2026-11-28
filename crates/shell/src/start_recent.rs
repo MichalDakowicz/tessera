@@ -35,14 +35,15 @@ pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
         return vec![];
     };
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
-    // Find data carries each shortcut's modified time, when its target was last opened.
-    let links = rd.flatten().filter_map(|e| {
+    // Find data carries each shortcut's modified time, when its target was last opened. Cancel
+    // is read before every entry, so a folder full of other files still stops at once.
+    let shortcut = |e: std::fs::DirEntry| {
         let p = e.path();
         let lnk = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"));
         let m = e.metadata().ok().filter(|m| lnk && m.is_file())?;
         Some((m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64, p))
-    });
-    let Some(links) = until(links, cancelled) else { return vec![] };
+    };
+    let Some(links) = until(rd.flatten(), shortcut, cancelled) else { return vec![] };
     let links = newest(links, CANDIDATES);
     if cancelled() {
         return vec![];
@@ -64,14 +65,19 @@ pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
     found.into_iter().map(|(t, path)| recent(path, clock.text(t))).collect()
 }
 
-/// Every item of `items`, or `None` as soon as `cancelled`.
-fn until<T>(items: impl Iterator<Item = T>, cancelled: impl Fn() -> bool) -> Option<Vec<T>> {
+/// Every item of `items` that `keep` maps to something, or `None` as soon as `cancelled`,
+/// which is read before each item, whether `keep` takes it or not.
+fn until<T, U>(
+    items: impl Iterator<Item = T>,
+    mut keep: impl FnMut(T) -> Option<U>,
+    cancelled: impl Fn() -> bool,
+) -> Option<Vec<U>> {
     let mut out = Vec::new();
     for item in items {
         if cancelled() {
             return None;
         }
-        out.push(item);
+        out.extend(keep(item));
     }
     (!cancelled()).then_some(out)
 }
@@ -149,10 +155,26 @@ mod tests {
         assert_eq!((r.name.as_str(), r.when.as_str()), ("Report.pdf", "2h ago"));
     }
 
+    /// Entries the filter skips still count: a cancel lands before the next one is read.
+    #[test]
+    fn cancel_is_read_before_every_entry_even_skipped_ones() {
+        let (reads, kept) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let cancelled = || {
+            reads.set(reads.get() + 1);
+            reads.get() > 3
+        };
+        let skip_all = |_: i32| -> Option<i32> {
+            kept.set(kept.get() + 1);
+            None
+        };
+        assert_eq!(until(0..100, skip_all, cancelled), None);
+        assert_eq!(kept.get(), 3, "three entries filtered, then the cancel stopped the walk");
+    }
+
     #[test]
     fn cancel_stops_collecting_and_deduping() {
-        assert_eq!(until(1..4, || false), Some(vec![1, 2, 3]));
-        assert_eq!(until(1..4, || true), None);
+        assert_eq!(until(1..4, Some, || false), Some(vec![1, 2, 3]));
+        assert_eq!(until(1..4, Some, || true), None);
         let calls = std::cell::Cell::new(0);
         let stop_after_two = || {
             calls.set(calls.get() + 1);
