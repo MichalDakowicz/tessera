@@ -272,9 +272,26 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         // Losing focus (click elsewhere) dismisses the menu.
+        // Not while it is being brought forward, and a loss right after opening that the user
+        // did not cause is taken back once (see `start_fg`).
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
             let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
-            dismiss(hwnd, focus::Close::Activated(focus::taker(hwnd, lparam, bar)));
+            let taker = focus::taker(hwnd, lparam, bar);
+            match start_fg::inactive(hwnd, taker) {
+                start_fg::Inactive::Ignore => {}
+                start_fg::Inactive::Reclaim => {
+                    let _ = PostMessageW(Some(hwnd), WM_START_RECLAIM, WPARAM(0), LPARAM(0));
+                }
+                start_fg::Inactive::Close => dismiss(hwnd, focus::Close::Activated(taker)),
+            }
+            LRESULT(0)
+        }
+        WM_START_RECLAIM => {
+            if let Some(edit) = menu_edit(hwnd) {
+                if !start_fg::bring(hwnd, edit) {
+                    dismiss(hwnd, focus::Close::Refused);
+                }
+            }
             LRESULT(0)
         }
         WM_DESTROY => {

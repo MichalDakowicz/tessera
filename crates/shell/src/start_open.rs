@@ -16,6 +16,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     crate::pointer::hide_tip();
     // Before the menu exists, so the remembered window is the app the user was in.
     let prev = focus::remember();
+    let opened_at = windows::Win32::System::SystemInformation::GetTickCount();
     let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
     // The account for the footer, unless hidden: a name lookup, no messages pumped. The scan
     // thread reads its picture for an avatar `px` wide.
@@ -52,12 +53,16 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             scan: Arc::clone(&scan),
             cancel: Arc::clone(&cancel),
             prev,
+            guard: start_fg::Guard { opened_at, ..Default::default() },
         });
     });
     start_scan::spawn(bar, paths, avatar, scan, cancel);
-    let _ = ShowWindow(win, SW_SHOW);
-    let _ = SetForegroundWindow(win);
-    let _ = SetFocus(Some(edit));
+    // Shown without activation, so the menu is never active in this thread alone: it becomes
+    // active only as the foreground window, or the open is given up.
+    let _ = ShowWindow(win, SW_SHOWNA);
+    if !start_fg::bring(win, edit) {
+        dismiss(win, focus::Close::Refused);
+    }
 }
 
 /// Where Start goes: the work area with its bar-side edge at the visible bar, and the placement
