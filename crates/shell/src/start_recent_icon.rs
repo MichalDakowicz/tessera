@@ -1,16 +1,22 @@
 //! Recent file icons, extracted and scaled on the Start scan thread (see `start_recent`) and
 //! handed to the menu as finished bitmaps, so the UI thread only blends them. A GDI bitmap
-//! belongs to the process, not the thread that made it.
+//! belongs to the process, not the thread that made it. A cloud file (OneDrive placeholder) is
+//! never opened for its icon: it gets its type's icon by extension, so nothing is downloaded.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::HDC;
-use windows::Win32::UI::Shell::SIID_DOCNOASSOC;
-use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+use windows::Win32::UI::Shell::{
+    SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SIID_DOCNOASSOC,
+};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
-use super::{file_icon, logo, stock_icon};
+use super::start_recent_path::{local, Local};
+use super::{file_icon, logo, stock_icon, wide};
 
 /// A recent file's icon, scaled once to the size its row draws at.
 pub(super) struct RecentIcon(logo::Img);
@@ -36,7 +42,7 @@ impl RecentIcon {
 /// the rest `None`, once `cancel` is set; it is read before every extraction.
 pub(super) fn icons(paths: &[&str], px: i32, cancel: &AtomicBool) -> Vec<Option<RecentIcon>> {
     // SAFETY: the scan thread has COM initialized for the call, and every path was just checked
-    // to be a local file with no reparse point (see `start_recent_path`).
+    // to be a local file with no redirecting reparse point (see `start_recent_path`).
     each_until(paths, |p| unsafe { extract(p, px) }, || cancel.load(Ordering::Relaxed))
 }
 
@@ -60,9 +66,13 @@ fn each_until<T, U>(
         .collect()
 }
 
-/// The file's shell icon, or the stock document icon, scaled to `px`; the handle is freed.
+/// The file's shell icon (by extension for a cloud file, or one that no longer checks out), or
+/// the stock document icon, scaled to `px`; the handle is freed.
 unsafe fn extract(path: &str, px: i32) -> Option<RecentIcon> {
-    let mut icon = file_icon(Path::new(path));
+    let mut icon = match local(path) {
+        Some(Local::Plain) => file_icon(Path::new(path)),
+        _ => type_icon(path),
+    };
     if icon.is_invalid() {
         icon = stock_icon(SIID_DOCNOASSOC);
     }
@@ -72,6 +82,25 @@ unsafe fn extract(path: &str, px: i32) -> Option<RecentIcon> {
         let _ = DestroyIcon(icon);
     }
     img.map(RecentIcon)
+}
+
+/// The icon Windows shows for the file's type, from its name alone: `SHGFI_USEFILEATTRIBUTES`
+/// with only the file name passed, so the file is not opened, read or hydrated.
+///
+/// # Safety
+///
+/// The returned `HICON` (when valid) is owned by the caller and must be freed with `DestroyIcon`.
+unsafe fn type_icon(path: &str) -> HICON {
+    let name = Path::new(path).file_name().map(|n| wide(&n.to_string_lossy())).unwrap_or_else(|| vec![0]);
+    let mut info = SHFILEINFOW::default();
+    SHGetFileInfoW(
+        PCWSTR(name.as_ptr()),
+        FILE_ATTRIBUTE_NORMAL,
+        Some(&mut info),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+    );
+    info.hIcon
 }
 
 #[cfg(test)]

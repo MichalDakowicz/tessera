@@ -1,7 +1,7 @@
 //! Recent shortcut targets for the Start menu's Recommended list (see `start_recent`): each
 //! shortcut resolved without UI, search or network, and kept only when it points at an existing
-//! file on a local fixed drive, reached without a reparse point. Nothing here touches a share or
-//! a device path.
+//! file on a local fixed drive, reached without a redirecting reparse point (cloud files are
+//! allowed, see `start_recent_path`). Nothing here touches a share or a device path.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,9 +40,9 @@ pub(super) unsafe fn targets<'a>(
 }
 
 /// The local file a shortcut points at. The stored path must already be a local file reached
-/// without a reparse point (see `start_recent_path`), so a link to a share, a mapped drive, a
-/// device or anything behind a symbolic link or junction is dropped before `Resolve` can reach
-/// for it, and the resolved path is checked the same way again.
+/// without a redirecting reparse point (see `start_recent_path`), so a link to a share, a mapped
+/// drive, a device or anything behind a symbolic link or junction is dropped before `Resolve`
+/// can reach for it, and the resolved path is checked the same way again.
 ///
 /// `Resolve` runs with `SLR_NOSEARCH | SLR_NOTRACK`, so a target that moved is not looked for:
 /// its shortcut is dropped rather than recovered. Searching or link tracking could walk other

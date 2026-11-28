@@ -29,7 +29,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Settings can hide the account picture and name in Start
 - Start footer buttons show a tooltip: Settings, Power, or your account name
 - Start shows two rows of pins with Show all to expand them
-- Start recommends your recently opened files, with when you last opened each one
+- Start recommends recently opened files, OneDrive ones too, with when you last opened each one
 - Start lists all installed apps from A to Z below Recommended, and scrolls to reach them
 - Adds a Start menu with pinned tiles and search over apps and folders you choose
 - Sorts search results by relevance, name, date modified or size

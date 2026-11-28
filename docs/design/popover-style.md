@@ -507,9 +507,14 @@ cards and no "View" switch). The three sections scroll together with a 2 px thum
 apps ("Recently added") are not recommended yet.
 
 Recent files are listed only when the shortcut's stored target and its resolved target are both
-existing files on a local fixed drive with no reparse point (symbolic link, junction, mount point
-or cloud placeholder) on the file or any folder above it; launching checks the same attributes
-again without opening the file. Shortcuts are resolved with `SLR_NOSEARCH | SLR_NOTRACK`, so a
+existing files on a local fixed drive with no redirecting reparse point (symbolic link, junction,
+mount point or any other non-cloud tag) on the file or any folder above it; launching checks the
+same attributes again without opening the file. OneDrive files are kept: their placeholders are
+cloud reparse points (`IO_REPARSE_TAG_CLOUD` and `_1` to `_F`), the one tag allowed, read from the
+parent folder's directory entry (`FindFirstFileExW`, `dwReserved0`) so the file is not opened.
+A cloud file is never opened by the scan: its icon comes from its extension alone
+(`SHGetFileInfoW` with `SHGFI_USEFILEATTRIBUTES`), so listing it downloads nothing; opening it
+from Recommended goes through `ShellExecuteW` like any file, which may download it. Shortcuts are resolved with `SLR_NOSEARCH | SLR_NOTRACK`, so a
 file that was moved or renamed since it was opened is dropped, not recovered: finding it would
 mean searching drives or asking the link tracking service, which could reach a share.
 
