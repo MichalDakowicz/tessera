@@ -27,13 +27,10 @@ pub(super) struct Recent {
     pub(super) when: String,
 }
 
-/// The newest recent files, at most `MAX`; empty when Windows is set not to show them or the
-/// menu closed meanwhile (`cancel`). Only existing files on a local fixed drive are listed.
+/// The newest recent files, at most `MAX`; empty when the menu closed meanwhile (`cancel`).
+/// The caller checks `tracking` first. Only existing files on a local fixed drive are listed.
 pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
     let cancelled = || cancel.load(Ordering::Relaxed);
-    if !tracking() {
-        return vec![];
-    }
     let Some(dir) = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Recent")) else {
         return vec![];
     };
@@ -80,7 +77,7 @@ fn until<T>(items: impl Iterator<Item = T>, cancelled: impl Fn() -> bool) -> Opt
 }
 
 /// Whether Windows shows recently opened items in Start: on unless `Start_TrackDocs` is 0.
-fn tracking() -> bool {
+pub(super) fn tracking() -> bool {
     let (mut v, mut n) = (1u32, 4u32);
     // SAFETY: static terminated strings; `v` and `n` are live locals of the size passed.
     let rc = unsafe {

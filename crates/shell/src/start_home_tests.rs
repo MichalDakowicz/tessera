@@ -11,7 +11,7 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
 }
 
 fn home(pins: usize, expanded: bool, recent: usize, lines: usize) -> Home {
-    Home::new(&CLIENT, &sample(), Counts { pins, expanded, recent, lines, more_w: 80 })
+    Home::new(&CLIENT, &sample(), Counts { pins, expanded, recent, lines, more_w: 80, rec_on: true })
 }
 
 /// Ten All lines: A, two apps, B, three apps, C, two apps.
@@ -165,4 +165,21 @@ fn all_lists_apps_by_letter_once_each() {
     let (l, a) = (Line::Letter, Line::App);
     assert_eq!(lines(&index), vec![l('#'), a(2), l('A'), a(1), l('C'), a(3), l('Z'), a(0)]);
     assert!(lines(&[]).is_empty());
+}
+
+#[test]
+fn hidden_recent_files_leave_no_section() {
+    let on = home(20, false, 0, 10);
+    let off = Home::new(
+        &CLIENT,
+        &sample(),
+        Counts { pins: 20, expanded: false, recent: 6, lines: 10, more_w: 80, rec_on: false },
+    );
+    assert!(!off.rec_on);
+    assert_eq!(off.recent, 0, "no recent slots");
+    // All takes Recommended's place.
+    assert_eq!(off.all_head, on.rec_head);
+    assert!(off.all < on.all);
+    assert_eq!(off.len(), on.len());
+    assert!(off.slot(off.len() - 1).is_some_and(|s| matches!(s, Slot::Line(_))));
 }

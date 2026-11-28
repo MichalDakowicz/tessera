@@ -25,6 +25,8 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
         let account = shown.then(|| start_user::load(pick(look.fonts.caption, s.font)));
         (account, shown.then(|| metrics(&s).avatar))
     });
+    // One registry value; the scan thread reads no recent files when Windows hides them.
+    let recent_on = start_recent::tracking();
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
     START.with(|st| {
@@ -41,6 +43,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             expanded: false,
             recent: Vec::new(),
             recent_ready: false,
+            recent_on,
             all: Vec::new(),
             foot_hover: None,
             press: None,
@@ -58,7 +61,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             prev,
         });
     });
-    start_scan::spawn(bar, paths, avatar, scan, cancel);
+    start_scan::spawn(bar, paths, recent_on, avatar, scan, cancel);
     let _ = ShowWindow(win, SW_SHOW);
     let _ = SetForegroundWindow(win);
     let _ = SetFocus(Some(edit));

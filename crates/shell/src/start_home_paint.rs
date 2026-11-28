@@ -88,8 +88,12 @@ pub(super) unsafe fn paint(mem: HDC, h: &Home, scroll: i32, s: &State, st: &Star
     let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
     SelectObject(mem, pick(look.fonts.strong, fallback).into());
     SetTextColor(mem, rgb(k.text));
-    for (head, title) in [(h.pin_head, "Pinned"), (h.rec_head, "Recommended"), (h.all_head, "All")] {
-        text(mem, title, &mut h.header(head, scroll), flags | DT_END_ELLIPSIS);
+    for (head, title, shown) in
+        [(h.pin_head, "Pinned", true), (h.rec_head, "Recommended", h.rec_on), (h.all_head, "All", true)]
+    {
+        if shown {
+            text(mem, title, &mut h.header(head, scroll), flags | DT_END_ELLIPSIS);
+        }
     }
     for j in h.shown_in(scroll, 3) {
         if let Some(Line::Letter(c)) = st.all.get(j) {
@@ -151,11 +155,11 @@ unsafe fn tiles(mem: HDC, h: &Home, scroll: i32, s: &State, st: &Start) {
 }
 
 /// The recent file rows on screen (icon, then name over when it was opened), or a hint once
-/// the scan found none.
+/// the scan found none. Nothing when Windows hides recent files.
 unsafe fn recent(mem: HDC, h: &Home, scroll: i32, st: &Start) {
     let (k, m) = (&st.look.st.c, &h.m);
     if h.recent == 0 {
-        if st.recent_ready {
+        if st.recent_ready && h.rec_on {
             let top = h.rec - scroll;
             let mut r = RECT { left: m.header_x, top, right: h.view_right() - m.x, bottom: top + m.row };
             SetTextColor(mem, rgb(k.text_secondary));

@@ -74,7 +74,7 @@ mod tests {
     use super::*;
 
     fn home(recent: usize, lines: usize) -> Home {
-        Home::new(&CLIENT, &sample(), Counts { pins: 3, expanded: false, recent, lines, more_w: 80 })
+        Home::new(&CLIENT, &sample(), Counts { pins: 3, expanded: false, recent, lines, more_w: 80, rec_on: true })
     }
 
     #[test]

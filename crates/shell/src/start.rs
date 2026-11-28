@@ -108,6 +108,9 @@ struct Start {
     /// Recent files for "Recommended", from the scan thread; `recent_ready` once they arrived.
     recent: Vec<start_recent::Recent>,
     recent_ready: bool,
+    /// Windows shows recent files in Start (`Start_TrackDocs`), read on open. When it does not,
+    /// the Recommended section is left out and All moves up.
+    recent_on: bool,
     /// The All list over `index`, rebuilt as scan batches arrive.
     all: Vec<start_home::Line>,
     /// Footer buttons under the mouse, pressed, and holding the keyboard selection. While

@@ -20,16 +20,26 @@ pub(super) struct Batch {
     pub picture: Option<Vec<u8>>,
 }
 
-/// Scan for the menu: first the apps and `paths`, then the Store apps, then the account picture
-/// for an `avatar` px wide avatar (`None` when the account is hidden).
-pub(super) fn spawn(bar: HWND, paths: Vec<String>, avatar: Option<i32>, results: Results, cancel: Arc<AtomicBool>) {
+/// Scan for the menu: first the recent files (when `recent` is on), then the apps and `paths`,
+/// then the Store apps, then the account picture for an `avatar` px wide avatar (`None` when the
+/// account is hidden).
+pub(super) fn spawn(
+    bar: HWND,
+    paths: Vec<String>,
+    recent: bool,
+    avatar: Option<i32>,
+    results: Results,
+    cancel: Arc<AtomicBool>,
+) {
     let bar = bar.0 as isize;
     std::thread::spawn(move || {
         let cancelled = || cancel.load(Ordering::Relaxed);
         // A few dozen shortcuts, shown before the index walks are done.
-        let recent = start_recent::read(&cancel);
-        if !post(bar, &results, &cancel, Batch { recent: Some(recent), ..Batch::default() }) {
-            return;
+        if recent {
+            let recent = start_recent::read(&cancel);
+            if !post(bar, &results, &cancel, Batch { recent: Some(recent), ..Batch::default() }) {
+                return;
+            }
         }
         let Some(entries) = scan_apps(&cancel) else { return };
         let shortcuts = entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect();

@@ -268,7 +268,11 @@ mod tests {
     fn home() -> Home {
         use super::super::start_home::Counts;
         use super::super::start_layout::tests::{sample, CLIENT};
-        Home::new(&CLIENT, &sample(), Counts { pins: 20, expanded: false, recent: 6, lines: 30, more_w: 80 })
+        Home::new(
+            &CLIENT,
+            &sample(),
+            Counts { pins: 20, expanded: false, recent: 6, lines: 30, more_w: 80, rec_on: true },
+        )
     }
 
     #[test]

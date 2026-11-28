@@ -40,6 +40,8 @@ pub(super) struct Counts {
     pub(super) recent: usize,
     pub(super) lines: usize,
     pub(super) more_w: i32,
+    /// Windows shows recent files in Start; when not, the Recommended section is left out.
+    pub(super) rec_on: bool,
 }
 
 /// The home view laid out for one client size, in unscrolled client coordinates.
@@ -53,6 +55,8 @@ pub(super) struct Home {
     pub(super) pins: usize,
     /// Tiles shown: all pins, or the first `PINNED_ROWS` rows.
     pub(super) tiles: usize,
+    /// The Recommended section is shown (see `Counts::rec_on`).
+    pub(super) rec_on: bool,
     pub(super) recent: usize,
     pub(super) lines: usize,
     /// Each section's header text box top, and its first item row.
@@ -78,10 +82,12 @@ impl Home {
         // Header box top to its first item row, as for "Pinned".
         let gap = m.grid_top - m.header_y;
         let grid = m.grid_top;
-        // An empty section keeps one row for its hint.
+        // An empty section keeps one row for its hint; a hidden Recommended takes no room.
+        let recent = if n.rec_on { n.recent } else { 0 };
         let rec_head = grid + tiles.div_ceil(cols).max(1) as i32 * m.tile_h + m.section_gap;
         let rec = rec_head + gap;
-        let all_head = rec + n.recent.div_ceil(REC_COLS).max(1) as i32 * m.row + m.section_gap;
+        let all_head =
+            if n.rec_on { rec + recent.div_ceil(REC_COLS).max(1) as i32 * m.row + m.section_gap } else { rec_head };
         let all = all_head + gap;
         Home {
             m: *m,
@@ -90,7 +96,8 @@ impl Home {
             expanded: n.expanded,
             pins: n.pins,
             tiles,
-            recent: n.recent,
+            rec_on: n.rec_on,
+            recent,
             lines: n.lines,
             pin_head: m.header_y,
             grid,
@@ -194,6 +201,7 @@ pub(super) fn of(st: &Start, pins: usize, c: &RECT, m: &Metrics) -> Home {
         recent: st.recent.len(),
         lines: st.all.len(),
         more_w: st.look.more_w[usize::from(st.expanded)],
+        rec_on: st.recent_on,
     };
     Home::new(c, m, n)
 }
