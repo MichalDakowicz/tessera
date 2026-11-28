@@ -173,6 +173,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(brush.0 as isize)
         }
         WM_START_KEY => {
+            tooltip::hide();
             match VIRTUAL_KEY(wparam.0 as u16) {
                 VK_ESCAPE => dismiss(hwnd, focus::Close::Cancel),
                 VK_RETURN => {
@@ -228,11 +229,20 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             LRESULT(0)
         }
+        WM_MOUSEHOVER => {
+            start_tip::hovered(hwnd);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            start_tip::left(hwnd);
+            LRESULT(0)
+        }
         WM_MOUSEWHEEL => {
             scroll(hwnd, wparam, lparam);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            tooltip::hide();
             focus_field(hwnd, lparam);
             start_footer::on_down(hwnd, lparam);
             LRESULT(0)
@@ -261,6 +271,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            tooltip::hide();
             let closed = START.with(|st| st.borrow_mut().take_if(|st| st.win == hwnd));
             if let Some(st) = closed {
                 start_scan::cancel(&st.scan, &st.cancel);

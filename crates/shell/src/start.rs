@@ -44,6 +44,8 @@ mod start_scroll;
 mod start_search;
 #[path = "start_tiles.rs"]
 mod start_tiles;
+#[path = "start_tip.rs"]
+mod start_tip;
 #[path = "start_user.rs"]
 mod start_user;
 #[path = "start_window.rs"]

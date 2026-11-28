@@ -91,7 +91,7 @@ pub(super) unsafe fn at(hwnd: HWND, lparam: LPARAM) -> Option<Foot> {
 }
 
 /// The metrics and the account button's width in the open menu (0 when none is open).
-fn geometry() -> (Metrics, i32) {
+pub(super) fn geometry() -> (Metrics, i32) {
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
@@ -112,8 +112,12 @@ unsafe fn set<T: Copy + PartialEq>(hwnd: HWND, pick: impl FnOnce(&mut Start) -> 
     }
 }
 
+/// Mouse move: the button under the pointer gets the hover fill, and its tooltip on a rest.
 pub(super) unsafe fn on_move(hwnd: HWND, lparam: LPARAM) {
-    set(hwnd, |st| &mut st.foot_hover, at(hwnd, lparam));
+    let now = at(hwnd, lparam);
+    let before = START.with(|st| st.borrow().as_ref().and_then(|st| st.foot_hover));
+    set(hwnd, |st| &mut st.foot_hover, now);
+    start_tip::moved(hwnd, before, now);
 }
 
 /// Mouse press: record the zone it started in and capture the mouse until the release.

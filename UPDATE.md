@@ -27,6 +27,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Start shows your account picture and name; click it to lock or sign out
 - Start opens tessera settings from a gear icon next to the power button
 - Settings can hide the account picture and name in Start
+- Start footer buttons show a tooltip: Settings, Power, or your account name
 - Adds a Start menu with pinned tiles and search over apps and folders you choose
 - Sorts search results by relevance, name, date modified or size
 - Adds a settings app for theme, taskbar position and size, grids and search folders
