@@ -55,7 +55,7 @@ unsafe fn open_path(path: &str) {
 
 /// Act on item `i` of the current view: launch it and close the menu, or for the home view's
 /// "Show all" / "Show less", fold the pinned tiles. Items off screen (scrolled away or under the
-/// footer) are never launched by the mouse; the keyboard scrolls its selection into view first.
+/// footer) are never launched; the keyboard scrolls its selection into view first.
 /// A recent file is checked again just before it opens: one gone since the scan only beeps.
 unsafe fn activate(hwnd: HWND, i: usize) {
     let Some(edit) = menu_edit(hwnd) else { return };
@@ -73,6 +73,10 @@ unsafe fn activate(hwnd: HWND, i: usize) {
                 return Some(st.index[r].path.clone());
             }
             let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            // Neither Enter nor a click acts on an item scrolled out of view.
+            if !h.visible(st.scroll.clamp(0, h.max_scroll())).contains(&i) {
+                return None;
+            }
             match h.slot(i)? {
                 Slot::More => {
                     st.expanded = !st.expanded;

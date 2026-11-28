@@ -109,32 +109,63 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
 }
 
 /// A key in the home view: inside the footer as before, else over the sections, handing over
-/// to the footer past either end. Tab out of the footer lands on a section's first item. The
-/// selection is scrolled into view.
+/// to the footer past either end. Tab out of the footer lands on a section's first item, Up
+/// goes back to the content's selection. Whatever the content selection ends on is scrolled
+/// into view.
 fn home_key(st: &mut Start, h: &Home, key: VIRTUAL_KEY, shift: bool, order: &[Foot]) {
-    let sel = match shown(st.foot_sel, order) {
+    match home_target(shown(st.foot_sel, order), st.sel, h, key, shift, order, &st.all) {
+        Target::Foot(foot) => st.foot_sel = foot,
+        Target::Content(sel) => {
+            st.foot_sel = None;
+            st.sel = sel;
+            st.scroll = reveal_scroll(h, st.scroll, sel, &st.all);
+        }
+        Target::Stay => {}
+    }
+}
+
+/// Where a home view key leaves the keyboard selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    /// In the footer, on this button (`None` only when the footer had none to give).
+    Foot(Option<Foot>),
+    /// In the content, on this slot.
+    Content(Option<usize>),
+    Stay,
+}
+
+/// Where `key` moves the home selection from footer button `foot` or content slot `sel`.
+fn home_target(
+    foot: Option<Foot>,
+    sel: Option<usize>,
+    h: &Home,
+    key: VIRTUAL_KEY,
+    shift: bool,
+    order: &[Foot],
+    lines: &[start_home::Line],
+) -> Target {
+    match foot {
         Some(f) => match foot_step(Some(f), key, shift, false, order) {
-            Some(None) if key == VK_TAB => h.entry(shift, &st.all),
-            Some(foot) => {
-                st.foot_sel = foot;
-                return;
-            }
-            None => return,
+            Some(None) if key == VK_TAB => Target::Content(h.entry(shift, lines)),
+            Some(None) => Target::Content(sel),
+            Some(foot) => Target::Foot(foot),
+            None => Target::Stay,
         },
-        None => match h.step(st.sel, key, shift, &st.all) {
-            Move::To(i) => Some(i),
-            Move::Footer => {
-                st.foot_sel = foot_step(None, key, shift, true, order).flatten();
-                return;
-            }
-            Move::Stay => return,
+        None => match h.step(sel, key, shift, lines) {
+            Move::To(i) => Target::Content(Some(i)),
+            Move::Footer => Target::Foot(foot_step(None, key, shift, true, order).flatten()),
+            Move::Stay => Target::Stay,
         },
-    };
-    st.foot_sel = None;
-    st.sel = sel;
-    if let Some(s) = sel.and_then(|i| h.slot(i)) {
-        let max = h.max_scroll();
-        st.scroll = start_scroll::follow(st.scroll.clamp(0, max), h.reveal(s, &st.all), h.view_top, h.view_bottom, max);
+    }
+}
+
+/// The scroll offset that shows slot `sel` in context, from `scroll`.
+fn reveal_scroll(h: &Home, scroll: i32, sel: Option<usize>, lines: &[start_home::Line]) -> i32 {
+    let max = h.max_scroll();
+    let scroll = scroll.clamp(0, max);
+    match sel.and_then(|i| h.slot(i)) {
+        Some(s) => start_scroll::follow(scroll, h.reveal(s, lines), h.view_top, h.view_bottom, max),
+        None => scroll,
     }
 }
 
@@ -232,5 +263,37 @@ mod tests {
         assert_eq!(navigate(Some(0), 3, 1, VK_DOWN), Some(1));
         assert_eq!(navigate(Some(2), 3, 1, VK_DOWN), Some(2));
         assert_eq!(navigate(Some(2), 3, 1, VK_UP), Some(1));
+    }
+
+    fn home() -> Home {
+        use super::super::start_home::Counts;
+        use super::super::start_layout::tests::{sample, CLIENT};
+        Home::new(&CLIENT, &sample(), Counts { pins: 20, expanded: false, recent: 6, lines: 30, more_w: 80 })
+    }
+
+    #[test]
+    fn up_from_the_footer_returns_to_the_selection_in_view() {
+        let h = home();
+        let lines = vec![start_home::Line::App(0); 30];
+        let last = h.len() - 1;
+        let to = home_target(Some(Foot::Settings), Some(last), &h, VK_UP, false, WITH, &lines);
+        assert_eq!(to, Target::Content(Some(last)));
+        // Scrolled to the top, the last All line is under the footer until revealed.
+        assert!(!h.visible(0).contains(&last));
+        let scroll = reveal_scroll(&h, 0, Some(last), &lines);
+        assert!(h.visible(scroll).contains(&last));
+        let r = h.rect(h.slot(last).unwrap(), scroll);
+        assert!(r.top >= h.view_top && r.bottom <= h.view_bottom);
+    }
+
+    #[test]
+    fn tab_from_the_footer_enters_the_first_section() {
+        let h = home();
+        let lines = vec![start_home::Line::App(0); 30];
+        assert_eq!(home_target(Some(Foot::Power), None, &h, VK_TAB, false, WITH, &lines), Target::Content(Some(0)));
+        assert_eq!(
+            home_target(Some(Foot::Power), None, &h, VK_LEFT, false, WITH, &lines),
+            Target::Foot(Some(Foot::Settings))
+        );
     }
 }
