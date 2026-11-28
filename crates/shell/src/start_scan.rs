@@ -23,17 +23,12 @@ pub(super) struct Batch {
     pub picture: Option<Vec<u8>>,
 }
 
-/// Scan for the menu: first the account picture for an `avatar` px wide avatar (`None` when
-/// the account is hidden), then the apps and `paths`, then the Store apps.
+/// Scan for the menu: first the apps and `paths`, then the Store apps, then the account picture
+/// for an `avatar` px wide avatar (`None` when the account is hidden).
 pub(super) fn spawn(bar: HWND, paths: Vec<String>, avatar: Option<i32>, results: Results, cancel: Arc<AtomicBool>) {
     let bar = bar.0 as isize;
     std::thread::spawn(move || {
         let cancelled = || cancel.load(Ordering::Relaxed);
-        // The file read is the one step that could block on a remote path; it is small, so it
-        // goes first and the footer fills in before the index.
-        if let Some(picture) = avatar.and_then(|px| start_user_pic::read(px, cancelled)) {
-            post(bar, &results, &cancel, Batch { picture: Some(picture), ..Batch::default() });
-        }
         let Some(mut entries) = scan_apps(&cancel) else { return };
         let shortcuts = entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect();
         let Some(files) = scan_files(paths, &cancel) else { return };
@@ -44,6 +39,14 @@ pub(super) fn spawn(bar: HWND, paths: Vec<String>, avatar: Option<i32>, results:
         }
         let entries = start_apps::scan(shortcuts, cancelled);
         post(bar, &results, &cancel, Batch { entries, done: true, picture: None });
+        // The picture read could block on a remote path, so it comes last and never holds
+        // back the index.
+        if cancelled() {
+            return;
+        }
+        if let Some(picture) = avatar.and_then(|px| start_user_pic::read(px, cancelled)) {
+            post(bar, &results, &cancel, Batch { picture: Some(picture), ..Batch::default() });
+        }
     });
 }
 
@@ -96,6 +99,17 @@ mod tests {
         assert_eq!(got[0].picture.as_deref(), Some(&[1u8, 2, 3][..]));
         assert!(got[0].entries.is_empty() && !got[0].done);
         assert!(drain(&results).is_empty());
+    }
+
+    #[test]
+    fn a_picture_after_the_last_index_batch_still_arrives() {
+        let (results, flag) = slot();
+        assert!(push(&results, &flag, Batch { entries: Vec::new(), done: true, picture: None }));
+        assert!(push(&results, &flag, Batch { picture: Some(vec![4]), ..Batch::default() }));
+        let got = drain(&results);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].done && got[0].picture.is_none());
+        assert_eq!(got[1].picture.as_deref(), Some(&[4u8][..]));
     }
 
     #[test]
