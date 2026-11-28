@@ -17,7 +17,7 @@ pub(super) unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
         st.results = search(&st.index, &q, st.sort, rows);
         if !q.is_empty() {
             let kept = st.results.iter().position(|&i| Some(i) == selected);
-            st.sel = result_sel(st.sel, kept, st.results.len(), reset_selection);
+            st.sel = result_sel(st.sel, kept, st.results.len(), reset_selection, st.keyed);
         } else if reset_selection {
             st.sel = None;
         }
@@ -39,12 +39,15 @@ pub(super) unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
 
-/// The selection in fresh results. It starts on the first row; only a row the keyboard moved
-/// to further down follows its item (`kept`) when a scan batch reorders the list. Following
-/// the first row too let a better match arriving later push the selection to row 2.
-fn result_sel(old: Option<usize>, kept: Option<usize>, len: usize, reset: bool) -> Option<usize> {
-    let moved = !reset && old.is_some_and(|i| i > 0);
-    (len > 0).then(|| kept.filter(|_| moved).unwrap_or(0))
+/// The selection in fresh results. A new query starts on the first row, and until the keyboard
+/// moves (`navigated`, the menu's `keyed`) the top result stays selected as scan batches
+/// re-rank the list, so a better match arriving later is the one Enter opens. Once the user has
+/// navigated, even back to the first row, the selection follows its item (`kept`, found by its
+/// stable index entry), so a later batch never changes what Enter opens; it falls back to the
+/// top only when that item is gone.
+fn result_sel(old: Option<usize>, kept: Option<usize>, len: usize, reset: bool, navigated: bool) -> Option<usize> {
+    let follow = !reset && navigated && old.is_some();
+    (len > 0).then(|| kept.filter(|_| follow).unwrap_or(0))
 }
 
 unsafe fn open_path(path: &str) {
@@ -116,23 +119,30 @@ mod tests {
 
     #[test]
     fn new_query_selects_the_first_result() {
-        assert_eq!(result_sel(Some(3), Some(2), 5, true), Some(0));
-        assert_eq!(result_sel(None, None, 5, true), Some(0));
-        assert_eq!(result_sel(Some(1), None, 0, true), None);
+        assert_eq!(result_sel(Some(3), Some(2), 5, true, true), Some(0));
+        assert_eq!(result_sel(None, None, 5, true, false), Some(0));
+        assert_eq!(result_sel(Some(1), None, 0, true, true), None);
     }
 
-    /// A scan batch inserts a better match above the selected first row: it stays on top.
+    /// Before any arrow key, a better match arriving above the first row takes the selection.
     #[test]
-    fn scan_batch_keeps_the_top_row_selected() {
-        assert_eq!(result_sel(Some(0), Some(1), 4, false), Some(0));
-        assert_eq!(result_sel(None, None, 4, false), Some(0));
+    fn untouched_selection_stays_on_the_top_result() {
+        assert_eq!(result_sel(Some(0), Some(1), 4, false, false), Some(0));
+        assert_eq!(result_sel(None, None, 4, false, false), Some(0));
+    }
+
+    /// The user went down and back up to the first result: a batch pushing it to row 2 must
+    /// not swap what Enter opens.
+    #[test]
+    fn navigated_first_result_keeps_its_item() {
+        assert_eq!(result_sel(Some(0), Some(1), 4, false, true), Some(1));
     }
 
     /// A row the keyboard moved to follows its item, or falls back to the top when it is gone.
     #[test]
     fn moved_selection_follows_its_item() {
-        assert_eq!(result_sel(Some(2), Some(3), 5, false), Some(3));
-        assert_eq!(result_sel(Some(2), None, 5, false), Some(0));
-        assert_eq!(result_sel(Some(2), None, 0, false), None);
+        assert_eq!(result_sel(Some(2), Some(3), 5, false, true), Some(3));
+        assert_eq!(result_sel(Some(2), None, 5, false, true), Some(0));
+        assert_eq!(result_sel(Some(2), None, 0, false, true), None);
     }
 }
