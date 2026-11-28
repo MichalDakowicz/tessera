@@ -104,13 +104,7 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
         return false;
     };
     let mut buf = BUF.take();
-<<<<<<< HEAD
     fill_text(&mut buf, kind, client_rect(bar));
-    // Measured before the buffer goes back: GetDC and the text extent send no messages.
-    let ext = (buf.len() > 1).then(|| text_extent(tip, look.font, &buf[..buf.len() - 1])).flatten();
-=======
-    fill_text(&mut buf, kind);
->>>>>>> caa0be0 (feat(start): show tooltips on the footer buttons)
     BUF.set(buf);
     let Some(btn) = button_screen_rect(bar, kind) else { return false };
     present(tip, bar, edge, btn, look)
