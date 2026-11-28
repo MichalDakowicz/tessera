@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 mod picture;
 mod round;
-pub use picture::{circle_from_file, Ready};
+pub use picture::{circle_from_bytes, Ready};
 pub use round::Round;
 
 /// GDI+ PixelFormat32bppPARGB.

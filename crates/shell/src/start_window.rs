@@ -197,17 +197,24 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_FILES => {
             // The worker may have posted both batches before this notice is dispatched.
-            let got = START.with(|st| {
+            let (got, picture) = START.with(|st| {
                 let mut st = st.borrow_mut();
-                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
-                let batches = st.scan.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
-                let got = !batches.is_empty();
-                for batch in batches {
+                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return (false, None) };
+                let (mut got, mut picture) = (false, None);
+                for batch in start_scan::drain(&st.scan) {
+                    if batch.picture.is_some() {
+                        picture = batch.picture;
+                        continue;
+                    }
+                    got = true;
                     st.index.extend(batch.entries);
                     st.scanning = !batch.done;
                 }
-                got
+                (got, picture)
             });
+            if let Some(bytes) = picture {
+                start_user::set_picture(hwnd, &bytes);
+            }
             if got {
                 recompute(hwnd, false);
             }

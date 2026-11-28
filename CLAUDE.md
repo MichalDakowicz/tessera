@@ -65,13 +65,14 @@ crates/shell   tessera.exe, the resident process.
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down
-  start_user.rs    footer account: display name, initials, account picture (loaded on open)
+  start_user.rs    footer account: display name, initials, picture decoded when the scan reads it
+  start_user_pic.rs  account picture file read on the scan thread (local, no reparse points)
   start_tip.rs     footer button tooltips (Settings, Power, account name) in the bar's tip window
   start_privilege.rs  enables the shutdown privilege, aborting the action when it fails
   start_apps.rs    AppsFolder enumeration on the scan thread
   start_shortcut_names.rs  resolves sibling shortcuts' localized names via one Shell folder
   start_scan_profile.rs  ignored release benchmark for profiling Start scan and search
-  start_scan.rs    scan thread result slot and cancellation
+  start_scan.rs    scan thread result slot (index batches, account picture) and cancellation
   start_icons.rs   Start menu icon cache for result rows
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   winpins/blob.rs  Taskband Favorites blob parsing

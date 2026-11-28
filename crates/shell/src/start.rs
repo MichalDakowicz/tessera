@@ -48,6 +48,8 @@ mod start_tiles;
 mod start_tip;
 #[path = "start_user.rs"]
 mod start_user;
+#[path = "start_user_pic.rs"]
+mod start_user_pic;
 #[path = "start_window.rs"]
 mod start_window;
 

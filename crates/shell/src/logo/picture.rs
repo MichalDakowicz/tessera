@@ -4,12 +4,12 @@
 
 use std::ffi::c_void;
 
-use windows::core::PCWSTR;
 use windows::Win32::Graphics::Gdi::{
     AlphaBlend, CreateCompatibleDC, DeleteDC, GetObjectW, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP,
     BLENDFUNCTION, HDC, HGDIOBJ,
 };
-use windows::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromFile, GpBitmap, Status};
+use windows::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromStream, GpBitmap, Status};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 use super::{scale, started, Img};
 
@@ -64,23 +64,26 @@ impl Drop for Ready {
     }
 }
 
-/// The image file at `path` (any format GDI+ reads: JPEG, PNG, BMP) scaled to `px` square,
-/// clipped to a circle and made ready to blit. `None` when GDI+ is not started or the file
-/// cannot be read.
+/// The image file read into `bytes` (any format GDI+ reads: JPEG, PNG, BMP) scaled to `px`
+/// square, clipped to a circle and made ready to blit. `None` when GDI+ is not started or the
+/// bytes do not decode. Decoding from memory opens no file, so this cannot block on a share.
 ///
 /// # Safety
 ///
-/// GDI+ must be started on this thread and `path` must be a NUL-terminated wide string.
-pub unsafe fn circle_from_file(path: PCWSTR, px: i32) -> Option<Ready> {
-    if !started() || px <= 0 {
+/// GDI+ must be started on this thread.
+pub unsafe fn circle_from_bytes(bytes: &[u8], px: i32) -> Option<Ready> {
+    if !started() || px <= 0 || bytes.is_empty() {
         return None;
     }
+    // The stream holds its own copy of `bytes`.
+    let stream = SHCreateMemStream(Some(bytes))?;
     let mut src: *mut GpBitmap = std::ptr::null_mut();
-    if GdipCreateBitmapFromFile(path, &mut src) != Status(0) || src.is_null() {
+    if GdipCreateBitmapFromStream(&stream, &mut src) != Status(0) || src.is_null() {
         return None;
     }
-    // `scale` disposes `src`, which releases the file.
+    // GDI+ reads the stream lazily, so scale (which disposes `src`) before it is released.
     let img = scale(src, px)?;
+    drop(stream);
     let mut bm = BITMAP::default();
     let got = GetObjectW(img.bmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
     if got == 0 || bm.bmBits.is_null() {
