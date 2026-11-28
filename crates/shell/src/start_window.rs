@@ -217,7 +217,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_FILES => {
             // The worker may have posted every batch before this notice is dispatched.
-            let (got, picture) = start_scan::take(hwnd);
+            let (got, picture) = start_take::take(hwnd);
             if let Some(bytes) = picture {
                 start_user::set_picture(hwnd, &bytes);
             }
