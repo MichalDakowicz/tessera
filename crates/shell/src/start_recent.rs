@@ -3,24 +3,17 @@
 //! shortcuts first, resolved to their targets, files only, one row per target. Honours the
 //! Windows setting "Show recently opened items in Start" (`Start_TrackDocs`).
 
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
-use windows::core::{w, Interface, PCWSTR};
-use windows::Win32::Foundation::MAX_PATH;
-use windows::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_DIRECTORY};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
-    COINIT_DISABLE_OLE1DDE, STGM_READ,
-};
+use windows::core::w;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 use super::start_ago::Clock;
-use super::wide;
+pub(super) use super::start_recent_link::local_file;
+use super::start_recent_link::targets;
 
 /// Rows in the Recommended list: three rows of two, as Windows shows.
 pub(super) const MAX: usize = 6;
@@ -34,8 +27,10 @@ pub(super) struct Recent {
     pub(super) when: String,
 }
 
-/// The newest recent files, at most `MAX`; empty when Windows is set not to show them.
+/// The newest recent files, at most `MAX`; empty when Windows is set not to show them or the
+/// menu closed meanwhile (`cancel`). Only existing files on a local fixed drive are listed.
 pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
+    let cancelled = || cancel.load(Ordering::Relaxed);
     if !tracking() {
         return vec![];
     }
@@ -50,20 +45,38 @@ pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
         let m = e.metadata().ok().filter(|m| lnk && m.is_file())?;
         Some((m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64, p))
     });
-    let links = newest(links.collect(), CANDIDATES);
-    // SAFETY: the scan thread; the apartment is left before returning and the link object is
-    // released inside `targets`.
-    unsafe {
+    let Some(links) = until(links, cancelled) else { return vec![] };
+    let links = newest(links, CANDIDATES);
+    if cancelled() {
+        return vec![];
+    }
+    // SAFETY: the scan thread; the apartment is left before returning, and the link object is
+    // released inside `dedupe`, which consumes `targets`, before that.
+    let found = unsafe {
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_err() {
             return vec![];
         }
-        let clock = Clock::now();
-        // The link object is released inside `dedupe`, before the apartment is left.
-        let out =
-            dedupe(targets(&links, cancel), MAX).into_iter().map(|(t, path)| recent(path, clock.text(t))).collect();
+        let found = dedupe(targets(&links, cancel), MAX, cancelled);
         CoUninitialize();
-        out
+        found
+    };
+    if cancelled() {
+        return vec![];
     }
+    let clock = Clock::now();
+    found.into_iter().map(|(t, path)| recent(path, clock.text(t))).collect()
+}
+
+/// Every item of `items`, or `None` as soon as `cancelled`.
+fn until<T>(items: impl Iterator<Item = T>, cancelled: impl Fn() -> bool) -> Option<Vec<T>> {
+    let mut out = Vec::new();
+    for item in items {
+        if cancelled() {
+            return None;
+        }
+        out.push(item);
+    }
+    (!cancelled()).then_some(out)
 }
 
 /// Whether Windows shows recently opened items in Start: on unless `Start_TrackDocs` is 0.
@@ -92,11 +105,12 @@ fn newest(mut links: Vec<(i64, PathBuf)>, n: usize) -> Vec<(i64, PathBuf)> {
 }
 
 /// One row per target (case-insensitive), first (newest) kept, at most `max`.
-fn dedupe(found: impl Iterator<Item = (i64, String)>, max: usize) -> Vec<(i64, String)> {
+/// Stops early, with what it has, once `cancelled`.
+fn dedupe(found: impl Iterator<Item = (i64, String)>, max: usize, cancelled: impl Fn() -> bool) -> Vec<(i64, String)> {
     let mut seen: Vec<String> = Vec::with_capacity(max);
     let mut out = Vec::with_capacity(max);
     for (t, path) in found {
-        if out.len() == max {
+        if out.len() == max || cancelled() {
             break;
         }
         let key = path.to_lowercase();
@@ -111,54 +125,6 @@ fn dedupe(found: impl Iterator<Item = (i64, String)>, max: usize) -> Vec<(i64, S
 fn recent(path: String, when: String) -> Recent {
     let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
     Recent { name, path, when }
-}
-
-/// The file targets of `links`, in order, skipping folders, shortcuts without a file target and
-/// local files that are gone. Lazy, so resolving stops once enough are found.
-///
-/// # Safety
-///
-/// COM must be initialized on this thread for as long as the iterator is used.
-unsafe fn targets<'a>(links: &'a [(i64, PathBuf)], cancel: &'a AtomicBool) -> impl Iterator<Item = (i64, String)> + 'a {
-    let link: Option<IShellLinkW> = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok();
-    links.iter().take_while(move |_| !cancel.load(Ordering::Relaxed)).filter_map(move |(t, p)| {
-        // SAFETY: COM is live per the contract; the path buffers outlive each call.
-        let target = unsafe { target(link.as_ref()?, p)? };
-        is_file(&target).then_some((*t, target))
-    })
-}
-
-/// The path a shortcut points at, when it points at the file system.
-unsafe fn target(link: &IShellLinkW, lnk: &Path) -> Option<String> {
-    let file: IPersistFile = link.cast().ok()?;
-    let path = wide(&lnk.to_string_lossy());
-    file.Load(PCWSTR(path.as_ptr()), STGM_READ).ok()?;
-    let mut buf = [0u16; MAX_PATH as usize];
-    // No resolve: that may search the disk or the network for a moved target.
-    link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
-}
-
-/// Whether `path` is a file to list. Only a path on a local fixed drive is checked on disk, so
-/// a share that is offline cannot stall the scan; others count as files when they have an
-/// extension, as folders rarely do.
-fn is_file(path: &str) -> bool {
-    let p = Path::new(path);
-    match local_root(path) {
-        // SAFETY: `root` is a terminated "X:\" string that outlives the call; nothing is opened.
-        Some(root) if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_FIXED => {
-            p.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 == 0)
-        }
-        _ => p.extension().is_some(),
-    }
-}
-
-/// The terminated drive root ("C:\") of a plain drive-letter path.
-fn local_root(path: &str) -> Option<[u16; 4]> {
-    let b = path.as_bytes();
-    let d = *b.first().filter(|c| c.is_ascii_alphabetic())?;
-    (b.get(1) == Some(&b':') && matches!(b.get(2), Some(b'\\' | b'/'))).then_some([d.into(), 58, 92, 0])
 }
 
 #[cfg(test)]
@@ -176,7 +142,7 @@ mod tests {
     #[test]
     fn one_row_per_target_newest_kept() {
         let found = [(9, r"C:\a.txt"), (8, r"C:\A.TXT"), (7, r"C:\b.txt"), (6, r"C:\c.txt"), (5, r"C:\d.txt")];
-        let got = dedupe(found.iter().map(|&(t, p)| (t, p.to_string())), 3);
+        let got = dedupe(found.iter().map(|&(t, p)| (t, p.to_string())), 3, || false);
         assert_eq!(got, vec![(9, r"C:\a.txt".into()), (7, r"C:\b.txt".into()), (6, r"C:\c.txt".into())]);
     }
 
@@ -187,13 +153,15 @@ mod tests {
     }
 
     #[test]
-    fn only_drive_letter_paths_are_checked_on_disk() {
-        assert_eq!(local_root(r"C:\x.txt"), Some([67, 58, 92, 0]));
-        assert_eq!(local_root(r"\\server\share\x.txt"), None);
-        assert_eq!(local_root("C:x"), None);
-        assert!(is_file(r"\\server\share\report.docx"));
-        assert!(!is_file(r"\\server\share\folder"));
-        assert!(!is_file(env!("CARGO_MANIFEST_DIR")));
-        assert!(is_file(concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml")));
+    fn cancel_stops_collecting_and_deduping() {
+        assert_eq!(until(1..4, || false), Some(vec![1, 2, 3]));
+        assert_eq!(until(1..4, || true), None);
+        let calls = std::cell::Cell::new(0);
+        let stop_after_two = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 2
+        };
+        let found = [(3, "a"), (2, "b"), (1, "c")].map(|(t, p)| (t, p.to_string()));
+        assert_eq!(dedupe(found.into_iter(), 6, stop_after_two).len(), 2);
     }
 }

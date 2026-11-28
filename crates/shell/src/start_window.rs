@@ -56,10 +56,12 @@ unsafe fn open_path(path: &str) {
 /// Act on item `i` of the current view: launch it and close the menu, or for the home view's
 /// "Show all" / "Show less", fold the pinned tiles. Items off screen (scrolled away or under the
 /// footer) are never launched by the mouse; the keyboard scrolls its selection into view first.
+/// A recent file is checked again just before it opens: one gone since the scan only beeps.
 unsafe fn activate(hwnd: HWND, i: usize) {
     let Some(edit) = menu_edit(hwnd) else { return };
     let searching = is_searching(edit);
     let c = client_rect(hwnd);
+    let mut recent = false;
     let path = STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
@@ -81,7 +83,10 @@ unsafe fn activate(hwnd: HWND, i: usize) {
                     None
                 }
                 Slot::Tile(t) => s.start_tiles.get(t)?.target.clone(),
-                Slot::Recent(r) => Some(st.recent.get(r)?.path.clone()),
+                Slot::Recent(r) => {
+                    recent = true;
+                    Some(st.recent.get(r)?.path.clone())
+                }
                 Slot::Line(j) => match st.all.get(j)? {
                     &Line::App(a) => Some(st.index[a].path.clone()),
                     Line::Letter(_) => None,
@@ -90,6 +95,7 @@ unsafe fn activate(hwnd: HWND, i: usize) {
         })
     });
     match path {
+        Some(p) if recent && !start_recent::local_file(&p) => pins::beep(),
         Some(p) => {
             open_path(&p);
             dismiss(hwnd, focus::Close::Launch);
