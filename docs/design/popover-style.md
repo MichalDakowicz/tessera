@@ -498,6 +498,14 @@ working set (bar only and with the popover open), GDI handle count and exe size 
 
 ### Unit 6 — optional, user decision: Recommended and All sections
 
+Built (`feat/popover-sections`): Pinned shows two tile rows until "Show all" (then "Show less");
+Recommended lists up to six recent files from `%APPDATA%\Microsoft\Windows\Recent` in two
+columns (name over "2h ago", "Yesterday", the weekday or the locale date), read on the Start scan
+thread and hidden when Windows' "Show recently opened items" (`Start_TrackDocs`) is off; All lists
+installed apps A to Z under letter headers (tessera has no app category data, so no category
+cards and no "View" switch). The three sections scroll together with a 2 px thumb. Newly installed
+apps ("Recently added") are not recommended yet.
+
 Windows shows "Recommended" (recent files and new apps) and "All" (category cards or a list).
 tessera has no recent-file source today; "All" could reuse the app index the search scan already
 builds. Each is its own unit with its own perf budget (the index is built on open already; recent
