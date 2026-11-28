@@ -38,9 +38,10 @@ impl Home {
         }
     }
 
-    /// The slot under client point `p`, never a letter header nor anything outside the viewport.
+    /// The slot under client point `p`, never a letter header nor anything outside the viewport
+    /// or the client.
     pub(super) fn hit(&self, p: POINT, scroll: i32, lines: &[Line]) -> Option<usize> {
-        if p.y < self.view_top || p.y >= self.view_bottom {
+        if p.y < self.view_top || p.y >= self.view_bottom || p.x < 0 || p.x >= self.view_right() {
             return None;
         }
         self.visible(scroll).find(|&i| {

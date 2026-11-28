@@ -183,3 +183,25 @@ fn hidden_recent_files_leave_no_section() {
     assert_eq!(off.len(), on.len());
     assert!(off.slot(off.len() - 1).is_some_and(|s| matches!(s, Slot::Line(_))));
 }
+
+#[test]
+fn recommended_columns_fit_a_narrow_menu() {
+    let wide = home(0, false, 6, 0);
+    let narrow_client = rect(0, 0, 300, CLIENT.bottom);
+    let n = Counts { pins: 0, expanded: false, recent: 6, lines: 0, more_w: 80, rec_on: true };
+    let narrow = Home::new(&narrow_client, &sample(), n);
+    let m = sample();
+    // The wide menu keeps the style's pitch.
+    assert_eq!(wide.rect(Slot::Recent(1), 0).right - wide.rect(Slot::Recent(0), 0).left, m.col_pitch * 2);
+    for i in 0..6 {
+        let r = narrow.rect(Slot::Recent(i), 0);
+        assert!(r.left >= m.x && r.right <= 300 - m.x, "column {i} inside the client: {r:?}");
+    }
+    // Nothing is hit right of the client or left of it.
+    let r = narrow.rect(Slot::Recent(1), 0);
+    let y = (r.top + r.bottom) / 2;
+    let lines: Vec<Line> = Vec::new();
+    assert!(narrow.hit(POINT { x: r.right - 1, y }, 0, &lines).is_some());
+    assert_eq!(narrow.hit(POINT { x: 300, y }, 0, &lines), None);
+    assert_eq!(narrow.hit(POINT { x: -1, y }, 0, &lines), None);
+}

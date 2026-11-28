@@ -160,6 +160,13 @@ impl Home {
         self.right
     }
 
+    /// A Recommended column's width: the style's pitch, narrowed so both columns fit inside the
+    /// content's insets on a narrow menu.
+    fn rec_pitch(&self) -> i32 {
+        let fit = (self.right - self.m.x * 2) / REC_COLS as i32;
+        self.m.col_pitch.min(fit.max(0))
+    }
+
     /// Where the action's label ends: in line with the content's right inset for headers.
     pub(super) fn more_text_right(&self) -> i32 {
         self.right - self.m.header_x
@@ -178,8 +185,8 @@ impl Home {
                 (m.x + col * m.tile_w, self.grid + row * m.tile_h, m.tile_w, m.tile_h)
             }
             Slot::Recent(i) => {
-                let (col, row) = ((i % REC_COLS) as i32, (i / REC_COLS) as i32);
-                (m.x + col * m.col_pitch, self.rec + row * m.row, m.col_pitch, m.row)
+                let (col, row, pitch) = ((i % REC_COLS) as i32, (i / REC_COLS) as i32, self.rec_pitch());
+                (m.x + col * pitch, self.rec + row * m.row, pitch, m.row)
             }
             Slot::Line(i) => (m.x, self.all + i as i32 * m.list_row, self.right - m.x * 2, m.list_row),
         };
