@@ -26,12 +26,12 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
             let h = start_home::of(st, pins, &c, &m);
             let missing = if searching {
-                start_icons::rows_missing(st, rows_shown, m.row_icon)
+                start_icon_load::rows_missing(st, rows_shown, m.row_icon)
             } else {
-                start_icons::home_missing(st, &s, &h)
+                start_icon_load::home_missing(st, &s, &h)
             };
             if missing {
-                start_icons::request_tiles(hwnd, st);
+                start_icon_load::request_tiles(hwnd, st);
             }
             Some(h)
         })

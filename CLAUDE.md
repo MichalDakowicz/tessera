@@ -61,15 +61,18 @@ crates/shell   tessera.exe, the resident process.
   start_home_tests.rs  home view layout, hit and keyboard unit tests
   start_all.rs     All list: installed apps A to Z under letter headers
   start_recent.rs  recent files from the Windows Recent folder, read on the scan thread
+  start_recent_link.rs  recent shortcut resolving, kept only for existing files on local fixed drives
   start_ago.rs     relative time text for recent files ("2h ago", weekday, locale date)
   start_scroll.rs  Start home view pixel scrolling: wheel, follow selection, scroll thumb
   start_look.rs    Start menu resolved popover style, fonts and edit brush; restyle on theme change
-  start_window.rs  Start menu wndproc and search box subclass, launch, hit testing
+  start_window.rs  Start menu wndproc: keys, mouse, scan notices, teardown, hit testing
+  start_activate.rs  Start results recompute and item activation (launch, Show all)
   start_paint.rs   Start menu painting: content, then bands, search pill and glyph, footer
   start_tiles.rs   Start menu rounded item fills and focus ring, search result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)
   start_keys.rs    Start menu keyboard movement over results, the home view and the footer
+  start_keys_tests.rs  Start keyboard movement unit tests
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down
@@ -81,7 +84,9 @@ crates/shell   tessera.exe, the resident process.
   start_shortcut_names.rs  resolves sibling shortcuts' localized names via one Shell folder
   start_scan_profile.rs  ignored release benchmark for profiling Start scan and search
   start_scan.rs    scan thread batches (recent files, shortcuts, folders, Store apps, account picture) and cancellation
+  start_take.rs    applies scan batches to the open menu, keeping the selection per view
   start_icons.rs   Start menu icon cache for tiles, recent files, All apps and result rows
+  start_icon_load.rs  posted loader for icons missing on screen, scaled before painting
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   winpins/blob.rs  Taskband Favorites blob parsing
   winpins/watch.rs  Windows pin folder and registry change notifications

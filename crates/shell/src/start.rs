@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use tessera_core::SearchSort;
 
+#[path = "start_activate.rs"]
+mod start_activate;
 #[path = "start_ago.rs"]
 mod start_ago;
 #[path = "start_all.rs"]
@@ -32,6 +34,8 @@ mod start_home_keys;
 mod start_home_paint;
 #[path = "start_home_view.rs"]
 mod start_home_view;
+#[path = "start_icon_load.rs"]
+mod start_icon_load;
 #[path = "start_icons.rs"]
 mod start_icons;
 #[path = "start_keys.rs"]
