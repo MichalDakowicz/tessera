@@ -33,8 +33,8 @@ The profile draws a 1920 px bar with four window entries and cycles between zero
 commit, Win32 heap totals, and handles. It uses the real shell icon extraction and GDI+
 paths without opening the bar or touching the saved config.
 
-Reload replaces the pin and tile vectors and drops stale scaled images. Button widths
-are per-frame allocations and each tracked window stores one measured title width.
+Reload replaces the pin and tile vectors and drops stale scaled images. Paint and input
+share cached button rectangles, and each tracked window stores one measured title width.
 `shellimg` has no app-owned cache. GDI+ stays initialized for the process lifetime.
 
 One opaque run measured private working set at 2,324 → 4,076 → 3,688 KiB. After five

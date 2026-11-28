@@ -111,7 +111,7 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
         return false;
     };
     let mut buf = BUF.take();
-    fill_text(&mut buf, kind);
+    fill_text(&mut buf, kind, client_rect(bar));
     // Measured before the buffer goes back: GetDC and the text extent send no messages.
     let ext = (buf.len() > 1).then(|| text_extent(tip, look.font, &buf[..buf.len() - 1])).flatten();
     BUF.set(buf);
@@ -185,16 +185,15 @@ unsafe fn paint(hwnd: HWND) {
 }
 
 /// The text for `kind` into `out`, NUL terminated, or just the NUL when it has none.
-unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind) {
+unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind, client: RECT) {
     if kind == Kind::Clock {
         clock_date(out);
         return;
     }
-    STATE.with(|s| {
-        let s = s.borrow();
-        let g = Groups::of(&s);
+    with_bar_layout(client, |s, layout| {
+        let g = &layout.groups;
         let n = g.of_kind(kind).len();
-        let title = labels::title_win(&s.wins, s.active, kind, &g).map(|j| s.wins[j].title.as_str());
+        let title = labels::title_win(&s.wins, s.active, kind, g).map(|j| s.wins[j].title.as_str());
         let tip = match kind {
             Kind::Start => Tip::Start,
             Kind::Overflow => Tip::Overflow,

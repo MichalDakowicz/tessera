@@ -60,6 +60,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_SIZE => {
             let client = client_rect(hwnd);
+            STATE.with(|s| s.borrow_mut().invalidate_layout_if_resized(client));
             surface::release_if_resized(surface::Slot::Bar, client.right, client.bottom);
             LRESULT(0)
         }

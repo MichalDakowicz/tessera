@@ -9,12 +9,7 @@ pub(crate) fn point(lparam: LPARAM) -> POINT {
 pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
     let p = point(lparam);
     let c = client_rect(hwnd);
-    STATE.with(|s| {
-        layout(&c, &s.borrow())
-            .into_iter()
-            .find(|b| p.x >= b.r.left && p.x < b.r.right && p.y >= b.r.top && p.y < b.r.bottom)
-            .map(|b| b.kind)
-    })
+    with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind))
 }
 
 pub(crate) unsafe fn open_start() {
@@ -34,18 +29,16 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
                 start::open_menu(hwnd, r);
             }
         }
-        Kind::Win(g) => {
-            let (wins, active) = STATE.with(|s| {
-                let s = s.borrow();
-                let ws: Vec<HWND> =
-                    groups(&s).get(g).map(|ws| ws.iter().map(|&j| s.wins[j].hwnd).collect()).unwrap_or_default();
+        Kind::Win(_) => {
+            let (wins, active) = with_bar_layout(client_rect(hwnd), |s, layout| {
+                let ws = layout.groups.of_kind(kind).iter().map(|&j| s.wins[j].hwnd).collect();
                 (ws, s.active)
             });
             click_windows(hwnd, kind, wins, active);
         }
         Kind::Pin(i) => open_pin(hwnd, i, kind),
         Kind::Overflow => {
-            let (pins, wins) = STATE.with(|s| hidden(hwnd, &s.borrow()));
+            let (pins, wins) = with_bar_layout(client_rect(hwnd), hidden);
             if let Some(r) = button_screen_rect(hwnd, Kind::Overflow) {
                 show_list(hwnd, pins, wins, r);
             }
@@ -56,12 +49,10 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
 
 /// Rows of the overflow popup: the pins with no button on the bar, then one window for each
 /// window group with no button (its title window; clicking the row opens the whole group).
-fn hidden(hwnd: HWND, s: &State) -> (Vec<usize>, Vec<HWND>) {
-    // SAFETY: GetClientRect only reads the bar window; it pumps no messages.
-    let c = unsafe { client_rect(hwnd) };
-    let g = Groups::of(s);
-    let (pins, grps) = hidden_items(&layout_for(&c, s, &g), s.pins.len(), g.grp.len());
-    let wins = grps.into_iter().filter_map(|i| labels::title_win(&s.wins, s.active, Kind::Win(i), &g));
+fn hidden(s: &State, layout: &bar_layout::BarLayout) -> (Vec<usize>, Vec<HWND>) {
+    let g = &layout.groups;
+    let (pins, grps) = hidden_items(&layout.buttons, s.pins.len(), g.grp.len());
+    let wins = grps.into_iter().filter_map(|i| labels::title_win(&s.wins, s.active, Kind::Win(i), g));
     (pins, wins.map(|j| s.wins[j].hwnd).collect())
 }
 
@@ -74,9 +65,8 @@ fn hidden_items(shown: &[Btn], pins: usize, groups: usize) -> (Vec<usize>, Vec<u
 /// Click on pin `i`: launch it, or show its running windows or its group items in a popup
 /// anchored to the button `at` (the pin itself, or the overflow button when it is hidden).
 pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
-    let Some((target, wins, active)) = STATE.with(|s| {
-        let s = s.borrow();
-        let ws: Vec<HWND> = pin_wins(&s, i).iter().map(|&j| s.wins[j].hwnd).collect();
+    let Some((target, wins, active)) = with_bar_layout(client_rect(hwnd), |s, layout| {
+        let ws: Vec<HWND> = layout.groups.of_kind(Kind::Pin(i)).iter().map(|&j| s.wins[j].hwnd).collect();
         s.pins.get(i).map(|p| (p.target.clone(), ws, s.active))
     }) else {
         return;
@@ -111,7 +101,7 @@ pub(crate) unsafe fn click_windows(bar: HWND, kind: Kind, wins: Vec<HWND>, activ
 /// Screen-space rectangle of a bar button, for anchoring popups.
 pub(crate) unsafe fn button_screen_rect(hwnd: HWND, kind: Kind) -> Option<RECT> {
     let c = client_rect(hwnd);
-    let r = STATE.with(|s| layout(&c, &s.borrow()).into_iter().find(|b| b.kind == kind).map(|b| b.r))?;
+    let r = with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| b.kind == kind).map(|b| b.r))?;
     let mut tl = POINT { x: r.left, y: r.top };
     let mut br = POINT { x: r.right, y: r.bottom };
     let _ = ClientToScreen(hwnd, &mut tl);

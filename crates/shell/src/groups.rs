@@ -46,7 +46,7 @@ pub(crate) fn groups(s: &State) -> Vec<Vec<usize>> {
     out
 }
 
-/// Window groups and the windows under each pin, worked out once per paint or hit test.
+/// Window groups and the windows under each pin.
 pub(crate) struct Groups {
     /// Unpinned windows by app, as `groups` returns them.
     pub grp: Vec<Vec<usize>>,

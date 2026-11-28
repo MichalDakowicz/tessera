@@ -83,12 +83,11 @@ unsafe fn update(hwnd: HWND, f: impl FnOnce(&mut Pointer)) -> (Pointer, Pointer)
     let kinds = dirty(a, b);
     if kinds.iter().any(Option::is_some) {
         let c = client_rect(hwnd);
-        let rects: Vec<RECT> = STATE.with(|s| {
-            let s = s.borrow();
-            layout(&c, &s).into_iter().filter(|btn| kinds.contains(&Some(btn.kind))).map(|btn| btn.r).collect()
+        let rects = with_bar_layout(c, |_, layout| {
+            kinds.map(|k| k.and_then(|kind| layout.buttons.iter().find(|btn| btn.kind == kind).map(|btn| btn.r)))
         });
         // InvalidateRect only marks the region; WM_PAINT comes later with no borrow held.
-        for r in &rects {
+        for r in rects.iter().flatten() {
             let _ = InvalidateRect(Some(hwnd), Some(r), false);
         }
     }

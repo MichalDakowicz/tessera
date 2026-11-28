@@ -162,7 +162,9 @@ unsafe fn cursor_on_start(bar: HWND) -> bool {
     }
     let c = client_rect(bar);
     STATE.with(|s| {
-        s.try_borrow().is_ok_and(|s| layout(&c, &s).iter().any(|b| b.kind == Kind::Start && contains(&b.r, p)))
+        s.try_borrow().is_ok_and(|s| {
+            BarLayout::with(c, &s, |layout| layout.buttons.iter().any(|b| b.kind == Kind::Start && contains(&b.r, p)))
+        })
     })
 }
 
