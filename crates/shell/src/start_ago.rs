@@ -1,11 +1,14 @@
 //! When a recent file was last opened, as the Recommended list's secondary line: "Just now",
 //! "5m ago", "2h ago", "Yesterday", the weekday within the week, then the short date. Weekday
-//! and date come from the user's locale. Made once per file on the Start scan thread.
+//! and date come from the user's locale. Days are local days under the time zone's rules at
+//! each time, so a file from before a daylight saving change lands on its own day. Made once
+//! per file on the Start scan thread.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+use windows::Win32::System::Time::{SystemTimeToTzSpecificLocalTime, TIME_ZONE_INFORMATION};
 
 const DAY: i64 = 86_400;
 
@@ -22,16 +25,15 @@ pub(super) enum Ago {
     Date,
 }
 
-/// Classify `then` against `now`, both local seconds since 1970. Under an hour counts in
-/// minutes whatever the day; the rest of today in hours; then calendar days. A time in the
-/// future (a clock change) is "now".
-pub(super) fn ago(now: i64, then: i64) -> Ago {
-    let d = now - then;
+/// Classify a time `elapsed` seconds ago, local `then`, against local `now` (local seconds since
+/// 1970). Under an hour counts in minutes whatever the day; the rest of today in hours; then
+/// calendar days. A time in the future (a clock change) is "now".
+pub(super) fn ago(elapsed: i64, now: i64, then: i64) -> Ago {
     let days = now.div_euclid(DAY) - then.div_euclid(DAY);
-    match d {
+    match elapsed {
         ..60 => Ago::Now,
-        60..3600 => Ago::Minutes(d / 60),
-        _ if days == 0 => Ago::Hours(d / 3600),
+        60..3600 => Ago::Minutes(elapsed / 60),
+        _ if days <= 0 => Ago::Hours(elapsed / 3600),
         _ if days == 1 => Ago::Yesterday,
         _ if days < 7 => Ago::Weekday,
         _ => Ago::Date,
@@ -69,27 +71,51 @@ fn secs(t: &SYSTEMTIME) -> i64 {
         + i64::from(t.wSecond)
 }
 
+/// UTC seconds since 1970 in local seconds, under zone `tz` (the current one when `None`) with
+/// its daylight saving rules at that time; `None` outside the years Windows can convert.
+fn local(utc: i64, tz: Option<&TIME_ZONE_INFORMATION>) -> Option<i64> {
+    let (y, m, d) = civil(utc.div_euclid(DAY));
+    let s = utc.rem_euclid(DAY);
+    let year = u16::try_from(y).ok().filter(|y| (1601..=30827).contains(y))?;
+    let t = SYSTEMTIME {
+        wYear: year,
+        wMonth: m,
+        wDay: d,
+        wHour: (s / 3600) as u16,
+        wMinute: (s % 3600 / 60) as u16,
+        wSecond: (s % 60) as u16,
+        ..Default::default()
+    };
+    let mut out = SYSTEMTIME::default();
+    // SAFETY: `tz` is null or a live struct, and `t` and `out` are live locals for the call.
+    unsafe { SystemTimeToTzSpecificLocalTime(tz.map(std::ptr::from_ref), &t, &mut out) }.ok()?;
+    Some(secs(&out))
+}
+
 /// The text for files opened at UTC seconds since 1970, against one clock reading.
 pub(super) struct Clock {
-    /// Local now, and the local offset from UTC, in seconds.
+    /// Now in UTC and in local seconds.
+    utc: i64,
     now: i64,
-    offset: i64,
 }
 
 impl Clock {
     pub(super) fn now() -> Clock {
         // SAFETY: both calls only fill a returned struct.
-        let (local, utc) = unsafe { (GetLocalTime(), GetSystemTime()) };
-        let now = secs(&local);
-        // Rounded to the quarter hour, which every time zone offset is a multiple of.
-        let offset = ((now - secs(&utc)) as f64 / 900.0).round() as i64 * 900;
-        Clock { now, offset }
+        let (local_now, utc) = unsafe { (GetLocalTime(), GetSystemTime()) };
+        Clock { utc: secs(&utc), now: secs(&local_now) }
     }
 
     /// The secondary line for a file opened at `utc` seconds since 1970.
     pub(super) fn text(&self, utc: i64) -> String {
-        let then = utc + self.offset;
-        match ago(self.now, then) {
+        // Today's offset only when Windows cannot convert the time.
+        let then = local(utc, None).unwrap_or(utc + self.now - self.utc);
+        self.text_at(utc, then)
+    }
+
+    /// The secondary line for a file opened at `utc`, which is `then` local time.
+    fn text_at(&self, utc: i64, then: i64) -> String {
+        match ago(self.utc - utc, self.now, then) {
             Ago::Now => "Just now".into(),
             Ago::Minutes(n) => format!("{n}m ago"),
             Ago::Hours(n) => format!("{n}h ago"),
@@ -122,30 +148,65 @@ mod tests {
 
     const H: i64 = 3600;
 
+    /// `ago` for a time `d` seconds before local `now`, with no zone change between.
+    fn back(now: i64, d: i64) -> Ago {
+        ago(d, now, now - d)
+    }
+
     #[test]
     fn steps_from_minutes_to_dates() {
         // Noon on day 20000.
         let now = 20_000 * DAY + 12 * H;
-        assert_eq!(ago(now, now), Ago::Now);
-        assert_eq!(ago(now, now + 500), Ago::Now, "a future time is now");
-        assert_eq!(ago(now, now - 59), Ago::Now);
-        assert_eq!(ago(now, now - 60), Ago::Minutes(1));
-        assert_eq!(ago(now, now - 3599), Ago::Minutes(59));
-        assert_eq!(ago(now, now - 2 * H), Ago::Hours(2));
-        assert_eq!(ago(now, now - 12 * H), Ago::Hours(12));
-        assert_eq!(ago(now, now - 12 * H - 1), Ago::Yesterday);
-        assert_eq!(ago(now, now - 36 * H), Ago::Yesterday);
-        assert_eq!(ago(now, now - 37 * H), Ago::Weekday);
-        assert_eq!(ago(now, now - 6 * DAY), Ago::Weekday);
-        assert_eq!(ago(now, now - 7 * DAY), Ago::Date);
+        assert_eq!(back(now, 0), Ago::Now);
+        assert_eq!(back(now, -500), Ago::Now, "a future time is now");
+        assert_eq!(back(now, 59), Ago::Now);
+        assert_eq!(back(now, 60), Ago::Minutes(1));
+        assert_eq!(back(now, 3599), Ago::Minutes(59));
+        assert_eq!(back(now, 2 * H), Ago::Hours(2));
+        assert_eq!(back(now, 12 * H), Ago::Hours(12));
+        assert_eq!(back(now, 12 * H + 1), Ago::Yesterday);
+        assert_eq!(back(now, 36 * H), Ago::Yesterday);
+        assert_eq!(back(now, 37 * H), Ago::Weekday);
+        assert_eq!(back(now, 6 * DAY), Ago::Weekday);
+        assert_eq!(back(now, 7 * DAY), Ago::Date);
     }
 
     #[test]
     fn minutes_win_over_the_day_change() {
         // 00:10, a file from 23:50 the day before.
         let now = 20_000 * DAY + 600;
-        assert_eq!(ago(now, now - 1200), Ago::Minutes(20));
-        assert_eq!(ago(now, now - 2 * H), Ago::Yesterday);
+        assert_eq!(back(now, 1200), Ago::Minutes(20));
+        assert_eq!(back(now, 2 * H), Ago::Yesterday);
+    }
+
+    /// Central European time: UTC+1, UTC+2 from the last Sunday of March 02:00 to the last
+    /// Sunday of October 03:00.
+    fn cet() -> TIME_ZONE_INFORMATION {
+        let at = |month, hour| SYSTEMTIME { wMonth: month, wDayOfWeek: 0, wDay: 5, wHour: hour, ..Default::default() };
+        TIME_ZONE_INFORMATION {
+            Bias: -60,
+            StandardDate: at(10, 3),
+            DaylightDate: at(3, 2),
+            DaylightBias: -60,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn days_follow_the_zone_rules_at_the_time() {
+        let tz = cet();
+        let utc = |d: u16, h: i64, m: i64| days(2026, 10, d) * DAY + h * H + m * 60;
+        // Monday 26 October 00:30 CET, after the change on Sunday 25 October.
+        let now_utc = utc(25, 23, 30);
+        let now = local(now_utc, Some(&tz)).unwrap();
+        assert_eq!(now, days(2026, 10, 26) * DAY + 30 * 60);
+        // Sunday 00:30 CEST, still summer time: 22:30 UTC on Saturday.
+        let then_utc = utc(24, 22, 30);
+        let then = local(then_utc, Some(&tz)).unwrap();
+        assert_eq!(then, days(2026, 10, 25) * DAY + 30 * 60);
+        assert_eq!(ago(now_utc - then_utc, now, then), Ago::Yesterday);
+        // Today's offset (+1) would have put it on Saturday.
+        assert_eq!(ago(now_utc - then_utc, now, then_utc + H), Ago::Weekday);
     }
 
     #[test]
@@ -162,15 +223,16 @@ mod tests {
 
     #[test]
     fn text_for_recent_steps() {
-        let c = Clock { now: 20_000 * DAY + 12 * H, offset: 0 };
-        assert_eq!(c.text(c.now - 30), "Just now");
-        assert_eq!(c.text(c.now - 5 * 60), "5m ago");
-        assert_eq!(c.text(c.now - 2 * H), "2h ago");
-        assert_eq!(c.text(c.now - 20 * H), "Yesterday");
-        assert!(!c.text(c.now - 3 * DAY).is_empty());
-        assert!(!c.text(c.now - 30 * DAY).is_empty());
-        // The offset moves a UTC time into the local day.
-        let east = Clock { now: c.now, offset: 2 * H };
-        assert_eq!(east.text(c.now - 4 * H), "2h ago");
+        let now = 20_000 * DAY + 12 * H;
+        let c = Clock { utc: now, now };
+        assert_eq!(c.text_at(now - 30, now - 30), "Just now");
+        assert_eq!(c.text_at(now - 5 * 60, now - 5 * 60), "5m ago");
+        assert_eq!(c.text_at(now - 2 * H, now - 2 * H), "2h ago");
+        assert_eq!(c.text_at(now - 20 * H, now - 20 * H), "Yesterday");
+        assert!(!c.text_at(now - 3 * DAY, now - 3 * DAY).is_empty());
+        assert!(!c.text_at(now - 30 * DAY, now - 30 * DAY).is_empty());
+        // Elapsed time comes from UTC: two hours ago is "2h ago" two hours east too.
+        let east = Clock { utc: now, now: now + 2 * H };
+        assert_eq!(east.text_at(now - 2 * H, now), "2h ago");
     }
 }
