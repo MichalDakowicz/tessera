@@ -54,6 +54,8 @@ mod start_power;
 mod start_privilege;
 #[path = "start_recent.rs"]
 mod start_recent;
+#[path = "start_recent_icon.rs"]
+mod start_recent_icon;
 #[path = "start_recent_link.rs"]
 mod start_recent_link;
 #[path = "start_recent_path.rs"]

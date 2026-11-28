@@ -19,14 +19,15 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
     // The account for the footer, unless hidden: a name lookup, no messages pumped. The scan
     // thread reads its picture for an avatar `px` wide.
-    let (account, avatar) = STATE.with(|s| {
+    // One registry value; the scan thread reads no recent files when Windows hides them.
+    let recent_on = start_recent::tracking();
+    let (account, avatar, recent_px) = STATE.with(|s| {
         let s = s.borrow();
         let shown = s.cfg.start.show_account;
         let account = shown.then(|| start_user::load(pick(look.fonts.caption, s.font)));
-        (account, shown.then(|| metrics(&s).avatar))
+        let m = metrics(&s);
+        (account, shown.then_some(m.avatar), recent_on.then_some(m.row_icon))
     });
-    // One registry value; the scan thread reads no recent files when Windows hides them.
-    let recent_on = start_recent::tracking();
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
     START.with(|st| {
@@ -61,7 +62,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             prev,
         });
     });
-    start_scan::spawn(bar, paths, recent_on, avatar, scan, cancel);
+    start_scan::spawn(bar, paths, recent_px, avatar, scan, cancel);
     let _ = ShowWindow(win, SW_SHOW);
     let _ = SetForegroundWindow(win);
     let _ = SetFocus(Some(edit));

@@ -1,6 +1,7 @@
 //! Recently opened files for the Start menu's "Recommended" list, read from the user's Windows
 //! Recent folder (`%APPDATA%\Microsoft\Windows\Recent`) on the Start scan thread: the newest
-//! shortcuts first, resolved to their targets, files only, one row per target. Honours the
+//! shortcuts first, resolved to their targets, files only, one row per target, each with its
+//! icon already scaled (see `start_recent_icon`). Honours the
 //! Windows setting "Show recently opened items in Start" (`Start_TrackDocs`).
 
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTME
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 use super::start_ago::Clock;
+use super::start_recent_icon::{icons, RecentIcon};
 use super::start_recent_link::targets;
 pub(super) use super::start_recent_path::local_file;
 
@@ -20,16 +22,19 @@ pub(super) const MAX: usize = 6;
 /// Shortcuts resolved at most to find `MAX` files: stale and duplicate ones are skipped.
 const CANDIDATES: usize = 32;
 
-/// A recent file: its name, its path (opened, and the icon's source) and when it was opened.
+/// A recent file: its name, its path (opened, and the icon's source), when it was opened and
+/// its icon, made on the scan thread.
 pub(super) struct Recent {
     pub(super) name: String,
     pub(super) path: String,
     pub(super) when: String,
+    pub(super) icon: Option<RecentIcon>,
 }
 
 /// The newest recent files, at most `MAX`; empty when the menu closed meanwhile (`cancel`).
 /// The caller checks `tracking` first. Only existing files on a local fixed drive are listed.
-pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
+/// Icons are made at `px`, the row icon size.
+pub(super) fn read(cancel: &AtomicBool, px: i32) -> Vec<Recent> {
     let cancelled = || cancel.load(Ordering::Relaxed);
     let Some(dir) = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Recent")) else {
         return vec![];
@@ -49,20 +54,23 @@ pub(super) fn read(cancel: &AtomicBool) -> Vec<Recent> {
         return vec![];
     }
     // SAFETY: the scan thread; the apartment is left before returning, and the link object is
-    // released inside `dedupe`, which consumes `targets`, before that.
-    let found = unsafe {
+    // released inside `dedupe`, which consumes `targets`, before that. The icons are extracted
+    // inside the apartment, off the UI thread.
+    let (found, icons) = unsafe {
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_err() {
             return vec![];
         }
         let found = dedupe(targets(&links, cancel), MAX, cancelled);
+        let paths: Vec<&str> = found.iter().map(|(_, p)| p.as_str()).collect();
+        let icons = icons(&paths, px, cancel);
         CoUninitialize();
-        found
+        (found, icons)
     };
     if cancelled() {
         return vec![];
     }
     let clock = Clock::now();
-    found.into_iter().map(|(t, path)| recent(path, clock.text(t))).collect()
+    found.into_iter().zip(icons).map(|((t, path), icon)| recent(path, clock.text(t), icon)).collect()
 }
 
 /// Every item of `items` that `keep` maps to something, or `None` as soon as `cancelled`,
@@ -125,9 +133,9 @@ fn dedupe(found: impl Iterator<Item = (i64, String)>, max: usize, cancelled: imp
     out
 }
 
-fn recent(path: String, when: String) -> Recent {
+fn recent(path: String, when: String, icon: Option<RecentIcon>) -> Recent {
     let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-    Recent { name, path, when }
+    Recent { name, path, when, icon }
 }
 
 #[cfg(test)]
@@ -151,7 +159,7 @@ mod tests {
 
     #[test]
     fn rows_are_named_after_the_file() {
-        let r = recent(r"C:\Users\me\Report.pdf".into(), "2h ago".into());
+        let r = recent(r"C:\Users\me\Report.pdf".into(), "2h ago".into(), None);
         assert_eq!((r.name.as_str(), r.when.as_str()), ("Report.pdf", "2h ago"));
     }
 

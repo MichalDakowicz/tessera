@@ -20,13 +20,14 @@ pub(super) struct Batch {
     pub picture: Option<Vec<u8>>,
 }
 
-/// Scan for the menu: first the recent files (when `recent` is on), then the apps and `paths`,
+/// Scan for the menu: first the recent files with their icons at `recent` px (when on), then the
+/// apps and `paths`,
 /// then the Store apps, then the account picture for an `avatar` px wide avatar (`None` when the
 /// account is hidden).
 pub(super) fn spawn(
     bar: HWND,
     paths: Vec<String>,
-    recent: bool,
+    recent: Option<i32>,
     avatar: Option<i32>,
     results: Results,
     cancel: Arc<AtomicBool>,
@@ -35,8 +36,8 @@ pub(super) fn spawn(
     std::thread::spawn(move || {
         let cancelled = || cancel.load(Ordering::Relaxed);
         // A few dozen shortcuts, shown before the index walks are done.
-        if recent {
-            let recent = start_recent::read(&cancel);
+        if let Some(px) = recent {
+            let recent = start_recent::read(&cancel, px);
             if !post(bar, &results, &cancel, Batch { recent: Some(recent), ..Batch::default() }) {
                 return;
             }

@@ -6,23 +6,22 @@ use super::start_home::{Home, Line};
 use super::start_icons::{fill_tile_fallbacks, get, row_icon, tile, tile_icon, tiles_missing, trim};
 use super::*;
 
-/// Whether something on the home view's screen has no icon loaded yet: a tile's shell image,
-/// a recent file's or an app's row icon.
+/// Whether something on the home view's screen has no icon loaded yet: a tile's shell image or
+/// an app's row icon. Recent files bring their icons from the scan thread.
 pub(super) fn home_missing(st: &Start, s: &State, h: &Home) -> bool {
     let scroll = st.scroll.clamp(0, h.max_scroll());
     let tiles = s.start_tiles.get(h.shown_in(scroll, 1)).unwrap_or_default();
     tiles_missing(st, tiles, h.m.tile_icon) || home_rows(st, h, scroll).any(|(p, px)| row_icon(st, p, px).is_none())
 }
 
-/// The row icons on the home view's screen, as paths with their sizes: recent files, then apps.
+/// The row icons the UI thread loads on the home view's screen, as paths with their sizes: the
+/// apps of the All list. Recent files are never loaded here; the scan thread made theirs.
 fn home_rows<'a>(st: &'a Start, h: &Home, scroll: i32) -> impl Iterator<Item = (&'a str, i32)> + 'a {
-    let (rec_px, list_px) = (h.m.row_icon, h.m.list_icon);
-    let recent = h.shown_in(scroll, 2).filter_map(move |i| st.recent.get(i)).map(move |f| (f.path.as_str(), rec_px));
-    let apps = h.shown_in(scroll, 3).filter_map(move |j| match st.all.get(j) {
+    let list_px = h.m.list_icon;
+    h.shown_in(scroll, 3).filter_map(move |j| match st.all.get(j) {
         Some(&Line::App(a)) => Some((st.index[a].path.as_str(), list_px)),
         _ => None,
-    });
-    recent.chain(apps)
+    })
 }
 
 pub(super) fn rows_missing(st: &Start, shown: usize, px: i32) -> bool {
@@ -45,7 +44,7 @@ pub(super) fn request_tiles(hwnd: HWND, st: &mut Start) {
     }
 }
 
-/// Load the icons on screen that the cache lacks (tiles, recent files, apps or results), then
+/// Load the icons on screen that the cache lacks (tiles, apps or results), then
 /// repaint. Runs from
 /// a posted message, never from `WM_PAINT`, so a slow shell lookup does not stall a frame.
 /// The request stays pending for the whole pass: a paint the shell dispatches meanwhile posts

@@ -173,7 +173,8 @@ unsafe fn recent(mem: HDC, h: &Home, scroll: i32, st: &Start) {
     for i in h.shown_in(scroll, 2) {
         let Some(f) = st.recent.get(i) else { continue };
         let r = h.rect(Slot::Recent(i), scroll);
-        if let Some(icon) = start_icons::row_icon(st, &f.path, px) {
+        // Made on the scan thread; painting only blends it.
+        if let Some(icon) = &f.icon {
             icon.draw(mem, &r, px, m.row_pad);
         }
         // Name and time stacked and centred on the icon.
