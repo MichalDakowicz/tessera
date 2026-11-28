@@ -1,5 +1,7 @@
 //! Keyboard movement in the current Start view and its footer.
 
+use super::start_home::Home;
+use super::start_home_keys::Move;
 use super::*;
 
 /// Where the footer selection goes on `key` from `foot` (`None` is the content above), over the
@@ -77,38 +79,62 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
     let searching = is_searching(edit);
     let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
     let c = client_rect(hwnd);
-    let (tiles, m, show_account) = STATE.with(|s| {
+    let (pins, m, show_account) = STATE.with(|s| {
         let s = s.borrow();
         (s.start_tiles.len(), metrics(&s), s.cfg.start.show_account)
     });
     let changed = START.with(|st| {
         let mut st = st.borrow_mut();
         let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
-        // Results move inside the rows shown; tiles move over every pin and scroll to follow,
-        // so Down reaches the footer only from the last pinned row.
-        let (n, cols, rows) = if searching {
-            (view(true, st.results.len(), 0, &c, &m).len(), 1, 0)
-        } else {
-            let rows = tile_rows(&c, &m);
-            (if rows == 0 { 0 } else { tiles }, tile_cols(&c, &m), rows)
-        };
         let keyed = !std::mem::replace(&mut st.keyed, true);
         let order = start_footer::order(show_account, st);
-        let from = shown(st.foot_sel, order);
-        if let Some(foot) = foot_step(from, key, shift, on_last_row(st.sel, n, cols), order) {
-            return std::mem::replace(&mut st.foot_sel, foot) != foot || keyed;
-        }
-        let old = (st.sel, st.top);
-        st.sel = navigate(st.sel, n, cols, key);
-        if let (false, Some(i)) = (searching, st.sel) {
-            let top = tile_top(st.top, tiles, &c, &m);
-            st.top = start_scroll::follow(top, i / cols, rows);
+        let old = (st.sel, st.scroll, shown(st.foot_sel, order));
+        if searching {
+            // Results move inside the rows shown.
+            let n = rows_view(st.results.len(), &c, &m).len();
+            let from = shown(st.foot_sel, order);
+            match foot_step(from, key, shift, on_last_row(st.sel, n, 1), order) {
+                Some(foot) => st.foot_sel = foot,
+                None => st.sel = navigate(st.sel, n, 1, key),
+            }
+        } else {
+            home_key(st, &start_home::of(st, pins, &c, &m), key, shift, order);
         }
         let hovered = st.hover.take().is_some();
-        (st.sel, st.top) != old || hovered || keyed
+        (st.sel, st.scroll, shown(st.foot_sel, order)) != old || hovered || keyed
     });
     if changed {
         let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// A key in the home view: inside the footer as before, else over the sections, handing over
+/// to the footer past either end. Tab out of the footer lands on a section's first item. The
+/// selection is scrolled into view.
+fn home_key(st: &mut Start, h: &Home, key: VIRTUAL_KEY, shift: bool, order: &[Foot]) {
+    let sel = match shown(st.foot_sel, order) {
+        Some(f) => match foot_step(Some(f), key, shift, false, order) {
+            Some(None) if key == VK_TAB => h.entry(shift, &st.all),
+            Some(foot) => {
+                st.foot_sel = foot;
+                return;
+            }
+            None => return,
+        },
+        None => match h.step(st.sel, key, shift, &st.all) {
+            Move::To(i) => Some(i),
+            Move::Footer => {
+                st.foot_sel = foot_step(None, key, shift, true, order).flatten();
+                return;
+            }
+            Move::Stay => return,
+        },
+    };
+    st.foot_sel = None;
+    st.sel = sel;
+    if let Some(s) = sel.and_then(|i| h.slot(i)) {
+        let max = h.max_scroll();
+        st.scroll = start_scroll::follow(st.scroll.clamp(0, max), h.reveal(s, &st.all), h.view_top, h.view_bottom, max);
     }
 }
 
@@ -198,22 +224,6 @@ mod tests {
         assert!(on_last_row(Some(11), 12, 5));
         assert!(!on_last_row(Some(1), 3, 1));
         assert!(on_last_row(Some(2), 3, 1));
-    }
-
-    #[test]
-    fn down_past_visible_rows_scrolls_before_the_footer() {
-        // 30 pins in 5 columns, 5 rows on screen: Down from row 4 goes to row 5 and scrolls one.
-        let (n, cols, rows) = (30, 5, 5);
-        assert!(!on_last_row(Some(22), n, cols));
-        let next = navigate(Some(22), n, cols, VK_DOWN).unwrap();
-        assert_eq!(next, 27);
-        assert_eq!(start_scroll::follow(0, next / cols, rows), 1);
-        // From the last pinned row Down enters the footer.
-        assert!(on_last_row(Some(27), n, cols));
-        assert_eq!(foot_step(None, VK_DOWN, false, on_last_row(Some(27), n, cols), WITH), Some(Some(Foot::Account)));
-        // Up back to the first row scrolls back to the top.
-        let up = navigate(Some(7), n, cols, VK_UP).unwrap();
-        assert_eq!(start_scroll::follow(1, up / cols, rows), 0);
     }
 
     #[test]

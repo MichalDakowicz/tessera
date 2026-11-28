@@ -1,5 +1,6 @@
 //! Start menu window procedure and actions for keys, mouse, results and teardown.
 
+use super::start_home::{Line, Slot};
 use super::start_keys::move_selection;
 use super::start_search::search;
 use super::*;
@@ -52,35 +53,50 @@ unsafe fn open_path(path: &str) {
     ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
 }
 
-/// Launch item `i` of the current view and close the menu. Items off screen (scrolled away or
-/// under the footer) are never launched.
+/// Act on item `i` of the current view: launch it and close the menu, or for the home view's
+/// "Show all" / "Show less", fold the pinned tiles. Items off screen (scrolled away or under the
+/// footer) are never launched by the mouse; the keyboard scrolls its selection into view first.
 unsafe fn activate(hwnd: HWND, i: usize) {
     let Some(edit) = menu_edit(hwnd) else { return };
     let searching = is_searching(edit);
     let c = client_rect(hwnd);
-    let m = STATE.with(|s| metrics(&s.borrow()));
-    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
-    let len = if searching {
-        START.with(|st| st.borrow().as_ref().map_or(0, |st| st.results.len()))
-    } else {
-        STATE.with(|s| s.borrow().start_tiles.len())
-    };
-    let top = tile_top(raw_top, len, &c, &m);
-    if !view(searching, len, top, &c, &m).contains(&i) {
-        return;
-    }
-    let path = if searching {
+    let path = STATE.with(|s| {
+        let s = s.borrow();
+        let m = metrics(&s);
         START.with(|st| {
-            let st = st.borrow();
-            let st = st.as_ref().filter(|st| st.win == hwnd)?;
-            st.results.get(i).map(|&r| st.index[r].path.clone())
+            let mut st = st.borrow_mut();
+            let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
+            if searching {
+                let r = *st.results.get(i).filter(|_| rows_view(st.results.len(), &c, &m).contains(&i))?;
+                return Some(st.index[r].path.clone());
+            }
+            let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            match h.slot(i)? {
+                Slot::More => {
+                    st.expanded = !st.expanded;
+                    // The action keeps its slot; whatever was under the pointer moved.
+                    st.hover = None;
+                    let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+                    st.scroll = st.scroll.clamp(0, h.max_scroll());
+                    None
+                }
+                Slot::Tile(t) => s.start_tiles.get(t)?.target.clone(),
+                Slot::Recent(r) => Some(st.recent.get(r)?.path.clone()),
+                Slot::Line(j) => match st.all.get(j)? {
+                    &Line::App(a) => Some(st.index[a].path.clone()),
+                    Line::Letter(_) => None,
+                },
+            }
         })
-    } else {
-        STATE.with(|s| s.borrow().start_tiles.get(i).and_then(|t| t.target.clone()))
-    };
-    if let Some(p) = path {
-        open_path(&p);
-        dismiss(hwnd, focus::Close::Launch);
+    });
+    match path {
+        Some(p) => {
+            open_path(&p);
+            dismiss(hwnd, focus::Close::Launch);
+        }
+        None => {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
     }
 }
 
@@ -106,39 +122,37 @@ unsafe fn hit(hwnd: HWND, p: POINT) -> Option<usize> {
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        if p.y >= footer_rect(&c, &m).top {
-            return None;
-        }
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let len = item_count(st, &s, searching);
-            let top = tile_top(st.top, len, &c, &m);
-            let mut items = view(searching, len, top, &c, &m);
-            items.find(|&i| contains(&item_rect(i, searching, top, &c, &m), p))
+            if searching {
+                return rows_view(st.results.len(), &c, &m).find(|&i| contains(&row_rect(i, &c, &m), p));
+            }
+            let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            h.hit(p, st.scroll.clamp(0, h.max_scroll()), &st.all)
         })
     })
 }
 
-/// Scroll the pinned tiles by the wheel delta in `wparam`, then hover the tile now under the
-/// cursor (`lparam`, screen coordinates). Search results do not scroll.
+/// Scroll the home view by the wheel delta in `wparam`, a tile row per notch, then hover the
+/// item now under the cursor (`lparam`, screen coordinates). Search results do not scroll.
 unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     if menu_edit(hwnd).is_none_or(is_searching) {
         return;
     }
     let delta = (wparam.0 >> 16) as u16 as i16 as i32;
     let c = client_rect(hwnd);
-    let (len, m) = STATE.with(|s| {
+    let moved = STATE.with(|s| {
         let s = s.borrow();
-        (s.start_tiles.len(), metrics(&s))
-    });
-    let (cols, rows) = (tile_cols(&c, &m), tile_rows(&c, &m));
-    let moved = START.with(|st| {
-        let mut st = st.borrow_mut();
-        let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
-        let old = tile_top(st.top, len, &c, &m);
-        (st.top, st.wheel) = start_scroll::wheel(st.top, st.wheel, delta, len, cols, rows);
-        st.top != old
+        let m = metrics(&s);
+        START.with(|st| {
+            let mut st = st.borrow_mut();
+            let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
+            let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            let old = st.scroll.clamp(0, h.max_scroll());
+            (st.scroll, st.wheel) = start_scroll::wheel(old, st.wheel, delta, m.tile_h, h.max_scroll());
+            st.scroll != old
+        })
     });
     if moved {
         let mut p = point(lparam);
@@ -196,22 +210,8 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_START_FILES => {
-            // The worker may have posted both batches before this notice is dispatched.
-            let (got, picture) = START.with(|st| {
-                let mut st = st.borrow_mut();
-                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return (false, None) };
-                let (mut got, mut picture) = (false, None);
-                for batch in start_scan::drain(&st.scan) {
-                    if batch.picture.is_some() {
-                        picture = batch.picture;
-                        continue;
-                    }
-                    got = true;
-                    st.index.extend(batch.entries);
-                    st.scanning = !batch.done;
-                }
-                (got, picture)
-            });
+            // The worker may have posted every batch before this notice is dispatched.
+            let (got, picture) = start_scan::take(hwnd);
             if let Some(bytes) = picture {
                 start_user::set_picture(hwnd, &bytes);
             }

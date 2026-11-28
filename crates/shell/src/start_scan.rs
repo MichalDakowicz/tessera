@@ -1,23 +1,21 @@
-//! The Start menu and its short-lived worker share a slot for the two index batches and the
-//! account picture.
+//! The Start menu and its short-lived worker share a slot for its batches: the recent files
+//! first, then the index in parts (shortcuts, folders, Store apps), then the account picture.
 
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-
-use super::start_apps;
-use super::start_search::{scan_apps, scan_files, Entry};
+use super::start_home::Slot;
+use super::start_recent::{self, Recent};
+use super::start_search::{scan_apps, scan_files};
 use super::start_user_pic;
-use super::WM_START_FILES;
+use super::*;
 
 pub(super) type Results = Arc<Mutex<Vec<Batch>>>;
 
 #[derive(Default)]
 pub(super) struct Batch {
     pub entries: Vec<Entry>,
+    /// The recent files, in the first batch only.
+    pub recent: Option<Vec<Recent>>,
     pub done: bool,
     /// The account picture file's bytes, in a batch of its own, decoded on the UI thread.
     pub picture: Option<Vec<u8>>,
@@ -29,25 +27,81 @@ pub(super) fn spawn(bar: HWND, paths: Vec<String>, avatar: Option<i32>, results:
     let bar = bar.0 as isize;
     std::thread::spawn(move || {
         let cancelled = || cancel.load(Ordering::Relaxed);
-        let Some(mut entries) = scan_apps(&cancel) else { return };
+        // A few dozen shortcuts, shown before the index walks are done.
+        let recent = start_recent::read(&cancel);
+        if !post(bar, &results, &cancel, Batch { recent: Some(recent), ..Batch::default() }) {
+            return;
+        }
+        let Some(entries) = scan_apps(&cancel) else { return };
         let shortcuts = entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect();
+        // The shortcuts fill the All list before a large folder walk is done.
+        if !post(bar, &results, &cancel, Batch { entries, ..Batch::default() }) {
+            return;
+        }
         let Some(files) = scan_files(paths, &cancel) else { return };
-        entries.extend(files);
-        post(bar, &results, &cancel, Batch { entries, ..Batch::default() });
-        if cancelled() {
+        if !files.is_empty() && !post(bar, &results, &cancel, Batch { entries: files, ..Batch::default() }) {
             return;
         }
         let entries = start_apps::scan(shortcuts, cancelled);
-        post(bar, &results, &cancel, Batch { entries, done: true, picture: None });
-        // The picture read could block on a remote path, so it comes last and never holds
-        // back the index.
-        if cancelled() {
+        if !post(bar, &results, &cancel, Batch { entries, done: true, ..Batch::default() }) {
             return;
         }
+        // The picture read could block on a remote path, so it comes last and never holds
+        // back the index.
         if let Some(picture) = avatar.and_then(|px| start_user_pic::read(px, cancelled)) {
             post(bar, &results, &cancel, Batch { picture: Some(picture), ..Batch::default() });
         }
     });
+}
+
+/// Take the scan batches the worker posted: index entries, recent files, and the All list
+/// rebuilt over the grown index. A home selection on an app follows it into the new list.
+/// Returns whether the index or recent files changed, and the account picture bytes if the
+/// worker posted them (decoded by the caller outside these borrows).
+pub(super) unsafe fn take(hwnd: HWND) -> (bool, Option<Vec<u8>>) {
+    let c = client_rect(hwnd);
+    STATE.with(|s| {
+        let s = s.borrow();
+        let m = metrics(&s);
+        let pins = s.start_tiles.len();
+        START.with(|st| {
+            let mut st = st.borrow_mut();
+            let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return (false, None) };
+            let (mut index, mut picture) = (Vec::new(), None);
+            for batch in drain(&st.scan) {
+                match batch.picture {
+                    Some(bytes) => picture = Some(bytes),
+                    None => index.push(batch),
+                }
+            }
+            if index.is_empty() {
+                return (false, picture);
+            }
+            let before = start_home::of(st, pins, &c, &m);
+            let app = st.sel.and_then(|i| match before.slot(i) {
+                Some(Slot::Line(j)) => st.all.get(j).copied(),
+                _ => None,
+            });
+            for batch in index {
+                st.index.extend(batch.entries);
+                if let Some(recent) = batch.recent {
+                    st.recent = recent;
+                    st.recent_ready = true;
+                }
+                st.scanning = !batch.done;
+            }
+            st.all = start_all::lines(&st.index);
+            let after = start_home::of(st, pins, &c, &m);
+            if let Some(app) = app {
+                st.sel = st.all.iter().position(|&l| l == app).map(|j| after.index(Slot::Line(j)));
+            } else if st.sel.is_some_and(|i| i >= after.len()) {
+                st.sel = None;
+            }
+            st.hover = None;
+            st.scroll = st.scroll.clamp(0, after.max_scroll());
+            (true, picture)
+        })
+    })
 }
 
 pub(super) fn cancel(results: &Results, cancel: &AtomicBool) {
@@ -104,7 +158,7 @@ mod tests {
     #[test]
     fn a_picture_after_the_last_index_batch_still_arrives() {
         let (results, flag) = slot();
-        assert!(push(&results, &flag, Batch { entries: Vec::new(), done: true, picture: None }));
+        assert!(push(&results, &flag, Batch { done: true, ..Batch::default() }));
         assert!(push(&results, &flag, Batch { picture: Some(vec![4]), ..Batch::default() }));
         let got = drain(&results);
         assert_eq!(got.len(), 2);

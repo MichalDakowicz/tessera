@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use super::start_home::{Home, Line};
 use super::start_search::APPS_FOLDER;
 use super::*;
 
@@ -140,6 +141,25 @@ pub(super) fn row_icon<'a>(st: &'a Start, path: &str, px: i32) -> Option<&'a Ico
     st.icons[Size::Row as usize].get(path).map(Rc::as_ref).filter(|i| i.fits(px))
 }
 
+/// Whether something on the home view's screen has no icon loaded yet: a tile's shell image,
+/// a recent file's or an app's row icon.
+pub(super) fn home_missing(st: &Start, s: &State, h: &Home) -> bool {
+    let scroll = st.scroll.clamp(0, h.max_scroll());
+    let tiles = s.start_tiles.get(h.shown_in(scroll, 1)).unwrap_or_default();
+    tiles_missing(st, tiles, h.m.tile_icon) || home_rows(st, h, scroll).any(|(p, px)| row_icon(st, p, px).is_none())
+}
+
+/// The row icons on the home view's screen, as paths with their sizes: recent files, then apps.
+fn home_rows<'a>(st: &'a Start, h: &Home, scroll: i32) -> impl Iterator<Item = (&'a str, i32)> + 'a {
+    let (rec_px, list_px) = (h.m.row_icon, h.m.list_icon);
+    let recent = h.shown_in(scroll, 2).filter_map(move |i| st.recent.get(i)).map(move |f| (f.path.as_str(), rec_px));
+    let apps = h.shown_in(scroll, 3).filter_map(move |j| match st.all.get(j) {
+        Some(&Line::App(a)) => Some((st.index[a].path.as_str(), list_px)),
+        _ => None,
+    });
+    recent.chain(apps)
+}
+
 pub(super) fn rows_missing(st: &Start, shown: usize, px: i32) -> bool {
     missing_rows(&st.results, shown, |i| row_icon(st, &st.index[i].path, px).is_none()).next().is_some()
 }
@@ -160,7 +180,8 @@ pub(super) fn request_tiles(hwnd: HWND, st: &mut Start) {
     }
 }
 
-/// Load the shell images of the tiles on screen that the cache lacks, then repaint. Runs from
+/// Load the icons on screen that the cache lacks (tiles, recent files, apps or results), then
+/// repaint. Runs from
 /// a posted message, never from `WM_PAINT`, so a slow shell lookup does not stall a frame.
 /// The request stays pending for the whole pass: a paint the shell dispatches meanwhile posts
 /// no duplicate, and the repaint after it asks again for anything still missing.
@@ -180,32 +201,43 @@ unsafe fn load_missing(hwnd: HWND) {
         return;
     }
     let c = client_rect(hwnd);
-    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
-    // Only the misses are copied out, and only here.
-    let (missing, px) = STATE.with(|s| {
+    // Only the misses are copied out, and only here, a bounded batch of rows at a time.
+    let (tiles, rows, px) = STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        let px = m.tile_icon;
-        let top = tile_top(raw_top, s.start_tiles.len(), &c, &m);
-        let shown = s.start_tiles.get(view(false, s.start_tiles.len(), top, &c, &m)).unwrap_or_default();
-        let missing: Vec<String> = START.with(|st| {
+        START.with(|st| {
             let st = st.borrow();
-            let Some(st) = st.as_ref() else { return vec![] };
-            shown.iter().filter(|t| tile_icon(st, t, px).is_none()).filter_map(|t| t.target.clone()).collect()
-        });
-        (missing, px)
+            let Some(st) = st.as_ref().filter(|st| st.win == hwnd && !st.closing) else { return Default::default() };
+            let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            let scroll = st.scroll.clamp(0, h.max_scroll());
+            let shown = s.start_tiles.get(h.shown_in(scroll, 1)).unwrap_or_default();
+            let tiles: Vec<String> = shown
+                .iter()
+                .filter(|t| tile_icon(st, t, m.tile_icon).is_none())
+                .filter_map(|t| t.target.clone())
+                .collect();
+            let rows: Vec<(String, i32)> = home_rows(st, &h, scroll)
+                .filter(|&(p, px)| row_icon(st, p, px).is_none())
+                .take(16)
+                .map(|(p, px)| (p.to_owned(), px))
+                .collect();
+            (tiles, rows, m.tile_icon)
+        })
     });
-    if missing.is_empty() {
+    if tiles.is_empty() && rows.is_empty() {
         return;
     }
     START.with(|st| {
         if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd && !st.closing) {
-            trim(st, missing.len());
+            trim(st, tiles.len() + rows.len());
         }
     });
     // Shell image extraction may dispatch messages. No menu or bar state is borrowed.
-    for t in &missing {
+    for t in &tiles {
         let _ = tile(hwnd, t, px);
+    }
+    for (path, px) in &rows {
+        let _ = get(hwnd, path, *px);
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
 }
