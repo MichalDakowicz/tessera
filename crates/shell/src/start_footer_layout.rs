@@ -23,6 +23,16 @@ pub(super) fn feet(acct: i32) -> &'static [Foot] {
     }
 }
 
+/// `foot` when it is among the buttons shown (`order`), else the next shown one after it, as
+/// the gear takes the selection of an account a config reload hid. `None` stays `None`.
+pub(super) fn shown(foot: Option<Foot>, order: &[Foot]) -> Option<Foot> {
+    let f = foot?;
+    if order.contains(&f) {
+        return Some(f);
+    }
+    order.iter().copied().find(|&o| o as u8 > f as u8).or(order.last().copied())
+}
+
 /// The account button's width for a name `name_w` px wide: inset, avatar, gap, name, inset.
 /// 0 (no button) when the account is hidden.
 pub(super) fn account_w(name_w: Option<i32>, m: &Metrics) -> i32 {
@@ -156,6 +166,16 @@ mod tests {
         assert_eq!(feet(ACCT), &[Foot::Account, Foot::Settings, Foot::Power]);
         assert_eq!(foot_at(POINT { x: 60, y: 690 }, &c, &m, 0), None);
         assert_eq!(foot_at(POINT { x: 60, y: 690 }, &c, &m, ACCT), Some(Foot::Account));
+    }
+
+    #[test]
+    fn a_hidden_account_hands_its_selection_to_the_gear() {
+        use Foot::*;
+        let (with, without) = (feet(ACCT), feet(0));
+        assert_eq!(shown(Some(Account), without), Some(Settings));
+        assert_eq!(shown(Some(Account), with), Some(Account));
+        assert_eq!(shown(Some(Power), without), Some(Power));
+        assert_eq!(shown(None, without), None);
     }
 
     #[test]

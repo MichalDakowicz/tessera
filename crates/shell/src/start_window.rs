@@ -176,10 +176,12 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             match VIRTUAL_KEY(wparam.0 as u16) {
                 VK_ESCAPE => dismiss(hwnd, focus::Close::Cancel),
                 VK_RETURN => {
-                    let sel = START.with(|st| st.borrow().as_ref().map(|s| (s.foot_sel, s.sel)));
-                    match sel {
-                        Some((Some(f), _)) => start_footer::activate(hwnd, f),
-                        Some((None, Some(i))) => activate(hwnd, i),
+                    // The footer selection as shown: the gear when a reload hid a selected account.
+                    let foot = start_keys::foot_sel();
+                    let sel = START.with(|st| st.borrow().as_ref().and_then(|s| s.sel));
+                    match (foot, sel) {
+                        (Some(f), _) => start_footer::activate(hwnd, f),
+                        (None, Some(i)) => activate(hwnd, i),
                         _ => {}
                     }
                 }

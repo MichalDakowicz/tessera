@@ -52,8 +52,10 @@ fn on_last_row(sel: Option<usize>, len: usize, cols: usize) -> bool {
 }
 
 /// The footer button holding the keyboard selection in the open menu, if any.
+/// A selection on a button the config has since hidden counts as the next shown one.
 pub(super) fn foot_sel() -> Option<Foot> {
-    START.with(|st| st.borrow().as_ref().and_then(|st| st.foot_sel))
+    let show = STATE.with(|s| s.borrow().cfg.start.show_account);
+    START.with(|st| st.borrow().as_ref().and_then(|st| shown(st.foot_sel, start_footer::order(show, st))))
 }
 
 fn navigate(sel: Option<usize>, len: usize, cols: usize, key: VIRTUAL_KEY) -> Option<usize> {
@@ -91,8 +93,9 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
             (if rows == 0 { 0 } else { tiles }, tile_cols(&c, &m), rows)
         };
         let keyed = !std::mem::replace(&mut st.keyed, true);
-        let order = feet(if show_account && st.account.is_some() { 1 } else { 0 });
-        if let Some(foot) = foot_step(st.foot_sel, key, shift, on_last_row(st.sel, n, cols), order) {
+        let order = start_footer::order(show_account, st);
+        let from = shown(st.foot_sel, order);
+        if let Some(foot) = foot_step(from, key, shift, on_last_row(st.sel, n, cols), order) {
             return std::mem::replace(&mut st.foot_sel, foot) != foot || keyed;
         }
         let old = (st.sel, st.top);
@@ -157,6 +160,16 @@ mod tests {
         assert_eq!(foot_step(Some(Settings), VK_LEFT, false, false, WITHOUT), Some(Some(Settings)));
         // An account selection left over from a config change leaves the footer on Tab.
         assert_eq!(tab(Some(Account), false), Some(None));
+    }
+
+    #[test]
+    fn keys_on_a_hidden_account_start_from_the_gear() {
+        use Foot::*;
+        let from = shown(Some(Account), WITHOUT);
+        assert_eq!(from, Some(Settings));
+        assert_eq!(foot_step(from, VK_RIGHT, false, false, WITHOUT), Some(Some(Power)));
+        assert_eq!(foot_step(from, VK_LEFT, false, false, WITHOUT), Some(Some(Settings)));
+        assert_eq!(foot_step(from, VK_TAB, false, false, WITHOUT), Some(Some(Power)));
     }
 
     #[test]

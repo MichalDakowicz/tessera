@@ -14,6 +14,31 @@ pub(super) fn acct(s: &State, st: &Start, m: &Metrics) -> i32 {
     account_w(shown.map(|a| a.name_w), m)
 }
 
+/// The footer buttons shown in the open menu `st`, in keyboard order, with `show_account` the
+/// current `start.show_account`.
+pub(super) fn order(show_account: bool, st: &Start) -> &'static [Foot] {
+    feet(i32::from(show_account && st.account.is_some()))
+}
+
+/// After a config reload, which may hide the account: a keyboard selection on it moves to the
+/// next shown button (the gear), and a hover or press on it is dropped. The caller repaints.
+/// Holds no borrow past its own reads.
+pub(crate) fn sync() {
+    let show = STATE.with(|s| s.borrow().cfg.start.show_account);
+    START.with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut() else { return };
+        let order = order(show, st);
+        st.foot_sel = shown(st.foot_sel, order);
+        st.foot_hover = st.foot_hover.filter(|f| order.contains(f));
+        if let Some(Press::Foot(Some(f))) = st.press {
+            if !order.contains(&f) {
+                st.press = Some(Press::Foot(None));
+            }
+        }
+    });
+}
+
 /// The footer buttons' fills: pressed, or hover under the mouse and on the keyboard selection,
 /// which also gets the focus ring. All over the footer band. Then the initials circle when the
 /// account has no picture.
@@ -122,6 +147,8 @@ pub(super) unsafe fn activate(hwnd: HWND, f: Foot) {
     let (m, acct) = geometry();
     let r = foot_rect(f, &c, &m, acct);
     match f {
+        // A hidden account has no menu; `sync` and the key handlers keep the selection off it.
+        Foot::Account if acct == 0 => {}
         Foot::Account => start_power::menu(hwnd, r, &start_power::ACCOUNT, false),
         Foot::Settings => {
             // Launch while Start is still foreground, so the new window may take the

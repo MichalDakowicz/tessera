@@ -49,6 +49,7 @@ mod start_user;
 #[path = "start_window.rs"]
 mod start_window;
 
+pub(crate) use start_footer::sync as sync_footer;
 use start_footer_layout::*;
 use start_layout::*;
 pub(crate) use start_look::{apply_material, field_colours, retheme};
