@@ -180,6 +180,17 @@ pub fn clear_cache() {
     CACHE.with(|c| *c.borrow_mut() = HashMap::new());
 }
 
+/// `icon` scaled to `px`, moved out of the draw cache when a paint already scaled it, so it is
+/// never scaled twice; scaled fresh otherwise. The caller owns the result.
+///
+/// # Safety
+///
+/// GDI+ must be started and `icon` a live `HICON` for the call.
+pub unsafe fn take_scaled(icon: HICON, px: i32) -> Option<Img> {
+    let cached = CACHE.with(|c| c.borrow_mut().remove(&(icon.0 as isize, px)));
+    cached.or_else(|| from_hicon(icon, px))
+}
+
 /// Draw `icon` at `px` by `px` with its top-left at `x`, `y`, scaling it once
 /// and reusing the result. Returns false if it could not be drawn.
 ///

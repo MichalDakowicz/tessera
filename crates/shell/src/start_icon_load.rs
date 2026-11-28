@@ -3,7 +3,7 @@
 //! shell and only draws cached, already scaled bitmaps.
 
 use super::start_home::{Home, Line};
-use super::start_icons::{get, row_icon, tile, tile_icon, tiles_missing, trim};
+use super::start_icons::{fill_tile_fallbacks, get, row_icon, tile, tile_icon, tiles_missing, trim};
 use super::*;
 
 /// Whether something on the home view's screen has no icon loaded yet: a tile's shell image,
@@ -94,7 +94,7 @@ unsafe fn load_missing(hwnd: HWND) {
     }
     START.with(|st| {
         if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd && !st.closing) {
-            trim(st, tiles.len() + rows.len());
+            trim(&mut st.icons, rows.len());
         }
     });
     // Shell image extraction may dispatch messages. No menu or bar state is borrowed.
@@ -104,7 +104,27 @@ unsafe fn load_missing(hwnd: HWND) {
     for (path, px) in &rows {
         let _ = get(hwnd, path, *px);
     }
+    if !tiles.is_empty() {
+        fallbacks(hwnd, &c);
+    }
     let _ = InvalidateRect(Some(hwnd), None, false);
+}
+
+/// Scale the pin icon of each tile on screen whose shell image came back empty, under fresh
+/// borrows of the live pins (the shell calls before may have dispatched a reload).
+unsafe fn fallbacks(hwnd: HWND, c: &RECT) {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let m = metrics(&s);
+        START.with(|st| {
+            let mut st = st.borrow_mut();
+            let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return };
+            let h = start_home::of(st, s.start_tiles.len(), c, &m);
+            let shown = s.start_tiles.get(h.shown_in(st.scroll.clamp(0, h.max_scroll()), 1)).unwrap_or_default();
+            // SAFETY: the pins are borrowed for the call, which dispatches nothing.
+            fill_tile_fallbacks(&mut st.icons, shown, m.tile_icon);
+        });
+    });
 }
 
 /// Copy only a bounded batch of missing paths before shell calls can dispatch messages.
@@ -129,7 +149,7 @@ unsafe fn load_rows(hwnd: HWND) {
     }
     START.with(|st| {
         if let Some(st) = st.borrow_mut().as_mut().filter(|st| st.win == hwnd && !st.closing) {
-            trim(st, missing.len());
+            trim(&mut st.icons, missing.len());
         }
     });
     for path in &missing {

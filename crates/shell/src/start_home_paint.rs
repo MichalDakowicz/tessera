@@ -144,7 +144,9 @@ unsafe fn tiles(mem: HDC, h: &Home, scroll: i32, s: &State, st: &Start) {
     for (i, t) in shown.clone().zip(s.start_tiles.get(shown).unwrap_or_default()) {
         let r = h.rect(Slot::Tile(i), scroll);
         let icon_r = tile_icon_rect(&r, m);
-        // Looked up from the live tile, so a reload since cannot mismatch them.
+        // Looked up from the live tile, so a reload since cannot mismatch them. The pin icon is
+        // drawn only before the loader has run; the tile cache is never trimmed while Start is
+        // open, and the loader moves a shell-less tile's scaled pin icon into it.
         match start_icons::tile_icon(st, t, px).filter(|i| i.is_drawable()) {
             Some(icon) => icon.draw(mem, &icon_r, px, 0),
             None => draw_icon(mem, t.icon, &icon_r, px, None),

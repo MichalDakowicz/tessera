@@ -42,10 +42,31 @@ impl Icon {
     }
 }
 
-pub(super) fn trim(st: &mut Start, extra: usize) {
-    if st.icons.iter().map(HashMap::len).sum::<usize>() + extra > 96 {
-        st.icons.iter_mut().for_each(HashMap::clear);
-        logo::clear_cache();
+/// Make room for `extra` row icons. Only search and list rows are evicted: the pinned tiles are
+/// few, bounded by the config, and kept for as long as Start is open, so each tile image is
+/// made at most once per open.
+pub(super) fn trim(icons: &mut Cache, extra: usize) {
+    if icons[Size::Row as usize].len() + extra > 96 {
+        icons[Size::Row as usize] = HashMap::new();
+    }
+}
+
+/// Whether a tile's cached shell lookup came back empty, so its pin icon is scaled in instead.
+pub(super) fn needs_fallback(icon: Option<&Rc<Icon>>) -> bool {
+    icon.is_some_and(|i| !i.is_drawable())
+}
+
+/// Give every tile in `tiles` whose shell image was empty its pin `HICON`, scaled once (or
+/// taken from the draw cache the first paint filled) and kept in the tile cache. Nothing here
+/// dispatches messages, so the pins borrowed from the bar state stay live.
+pub(super) unsafe fn fill_tile_fallbacks(icons: &mut Cache, tiles: &[Pin], px: i32) {
+    for t in tiles {
+        let Some(key) = t.target.as_deref() else { continue };
+        let cache = &mut icons[Size::Tile as usize];
+        if needs_fallback(cache.get(key)) && !t.icon.is_invalid() {
+            // SAFETY: the pin owns its live HICON for as long as the caller's borrow holds.
+            cache.insert(key.to_owned(), Rc::new(Icon(logo::take_scaled(t.icon, px))));
+        }
     }
 }
 
@@ -111,7 +132,7 @@ unsafe fn get_with(hwnd: HWND, size: Size, path: &str, px: i32, load: impl FnOnc
     START.with(|st| {
         let mut st = st.borrow_mut();
         let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
-        trim(st, 1);
+        trim(&mut st.icons, 1);
         st.icons[size as usize].insert(path.to_owned(), Rc::clone(&icon));
         Some(icon)
     })
@@ -146,6 +167,33 @@ mod tests {
         assert!(!unsafe { Icon::from_hicon(HICON::default(), 32) }.is_drawable());
         assert!(!Icon(None).is_drawable());
         assert!(Icon(None).fits(32), "nothing to resize");
+    }
+
+    #[test]
+    fn trimming_evicts_rows_but_never_tiles() {
+        let mut cache: Cache = Default::default();
+        cache[Size::Tile as usize].insert("app".into(), Rc::new(Icon(None)));
+        for i in 0..96 {
+            cache[Size::Row as usize].insert(format!("row{i}"), Rc::new(Icon(None)));
+        }
+        trim(&mut cache, 1);
+        assert!(cache[Size::Row as usize].is_empty());
+        assert!(cache[Size::Tile as usize].contains_key("app"), "tiles stay while Start is open");
+        cache[Size::Row as usize].insert("a".into(), Rc::new(Icon(None)));
+        trim(&mut cache, 1);
+        assert_eq!(cache[Size::Row as usize].len(), 1, "under the cap nothing goes");
+    }
+
+    /// Only a looked-up tile with no shell image takes the pin icon; one not looked up yet
+    /// waits for the loader, and a drawable one is left alone.
+    #[test]
+    fn only_empty_shell_images_take_the_pin_icon() {
+        assert!(needs_fallback(Some(&Rc::new(Icon(None)))));
+        assert!(!needs_fallback(None));
+        let mut cache: Cache = Default::default();
+        // SAFETY: no pin icon is valid, so nothing is scaled.
+        unsafe { fill_tile_fallbacks(&mut cache, &[], 32) };
+        assert!(cache[Size::Tile as usize].is_empty());
     }
 
     #[test]
