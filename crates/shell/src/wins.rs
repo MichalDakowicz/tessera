@@ -169,14 +169,23 @@ pub(crate) unsafe fn rescan(own: HWND) {
     // SAFETY: `all` is a live unaliased `Vec<HWND>` for the duration of this synchronous `EnumWindows` call.
     let _ = EnumWindows(Some(enum_cb), LPARAM(&mut all as *mut Vec<HWND> as isize));
     let found: Vec<HWND> = all.into_iter().filter(|&h| eligible(h, own)).collect();
-    let old = STATE.with(|s| std::mem::take(&mut s.borrow_mut().wins));
+    let old = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.invalidate_layout();
+        std::mem::take(&mut s.wins)
+    });
     let mut new: Vec<Win> = old.into_iter().filter(|w| found.contains(&w.hwnd)).collect();
     for h in found {
         if !new.iter().any(|w| w.hwnd == h) {
             new.push(make_win(h));
         }
     }
-    STATE.with(|s| s.borrow_mut().wins = new);
+    // make_win can dispatch messages while the list is empty, including a paint.
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.wins = new;
+        s.invalidate_layout();
+    });
     let _ = InvalidateRect(Some(own), None, false);
 }
 
@@ -202,7 +211,11 @@ pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
             w.title_px = text_px(font, &title);
             w.title = title;
         }
-        (std::mem::replace(&mut w.icon, icon) != icon, title_new, labels, in_popup)
+        let icon_new = std::mem::replace(&mut w.icon, icon) != icon;
+        if title_new {
+            s.invalidate_layout();
+        }
+        (icon_new, title_new, labels, in_popup)
     });
     if icon_new {
         logo::clear_cache();

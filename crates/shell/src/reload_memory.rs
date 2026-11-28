@@ -73,7 +73,11 @@ unsafe fn heap_summary(heap: HANDLE) -> HEAP_SUMMARY {
 
 /// Apply the resource work of reload without a bar HWND, app-bar reservation, or config file.
 unsafe fn install(cfg: &Config) {
-    STATE.with(|s| s.borrow_mut().cfg = cfg.clone());
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.cfg = cfg.clone();
+        s.invalidate_layout();
+    });
     reload::rebuild_pin_resources(cfg);
     let (px, logo_px) = STATE.with(|s| {
         let s = s.borrow();
@@ -188,6 +192,7 @@ fn reload_memory() {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.wins = Vec::new();
+            s.invalidate_layout();
             s.start_logo = None;
         });
         logo::clear_cache();

@@ -30,6 +30,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 mod alpha;
 mod appbar;
 mod bar;
+mod bar_layout;
+#[cfg(test)]
+mod bar_paint_bench;
 mod cfg;
 mod clock;
 mod dpi;
@@ -69,6 +72,7 @@ mod winpins;
 mod wins;
 
 use bar::*;
+use bar_layout::{layout, with_bar_layout};
 use cfg::*;
 use groups::*;
 use input::*;
@@ -137,6 +141,7 @@ struct State {
     start_tiles: Vec<Pin>,
     wins: Vec<Win>,
     active: HWND,
+    layout_cache: RefCell<Option<bar_layout::BarLayout>>,
     /// The button under the pointer and the one held down.
     pointer: pointer::Pointer,
     /// Open group popup: (pin index, hovered row).
@@ -193,6 +198,7 @@ enum Kind {
     Clock,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Btn {
     r: RECT,
     kind: Kind,
@@ -209,6 +215,7 @@ thread_local! {
         start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
+        layout_cache: RefCell::new(None),
         pointer: pointer::Pointer { hover: None, pressed: None },
         popup: None,
         popup_hwnd: HWND::default(),
@@ -359,7 +366,11 @@ fn main() -> Result<()> {
         if let Some(h) = watch {
             let _ = FindCloseChangeNotification(h);
         }
-        let pins = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pins));
+        let pins = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.invalidate_layout();
+            std::mem::take(&mut s.pins)
+        });
         free_pins(pins);
         let tiles = STATE.with(|s| std::mem::take(&mut s.borrow_mut().start_tiles));
         free_pins(tiles);

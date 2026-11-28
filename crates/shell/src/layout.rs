@@ -130,11 +130,7 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     v
 }
 
-pub(crate) fn layout(c: &RECT, s: &State) -> Vec<Btn> {
-    layout_for(c, s, &Groups::of(s))
-}
-
-/// `layout` with the groups already worked out, so a paint computes them once.
+/// Compute rectangles using the window groups that will be stored alongside them.
 pub(crate) fn layout_for(c: &RECT, s: &State, g: &Groups) -> Vec<Btn> {
     let tb = &s.cfg.taskbar;
     let labels = tb.labels == Labels::Titles;

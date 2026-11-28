@@ -65,6 +65,7 @@ fn next_generation(generation: u64) -> u64 {
 }
 
 fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
+    s.invalidate_layout();
     s.pins_generation = next_generation(s.pins_generation);
     (std::mem::replace(&mut s.pins, pins), std::mem::replace(&mut s.start_tiles, tiles))
 }
@@ -96,6 +97,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         let mut s = s.borrow_mut();
         s.cfg = cfg.clone();
         s.pal = pal;
+        s.invalidate_layout();
         // Any applied change can move the buttons (Start alignment, edge, sizes), so the hover
         // is stale; the next mouse move sets it again.
         s.pointer = pointer::Pointer::default();
@@ -170,11 +172,13 @@ mod tests {
 
     #[test]
     fn replace_pins_bumps_generation() {
+        with_bar_layout(RECT::default(), |_, _| ());
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             let saved_gen = s.pins_generation;
             let (old_pins, old_tiles) = replace_pins(&mut s, vec![], vec![]);
             assert_eq!(s.pins_generation, next_generation(saved_gen));
+            assert!(s.layout_cache.get_mut().is_none());
             let _ = replace_pins(&mut s, old_pins, old_tiles);
             s.pins_generation = saved_gen;
         });

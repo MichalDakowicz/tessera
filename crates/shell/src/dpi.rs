@@ -49,6 +49,7 @@ pub(crate) unsafe fn set(dpi: u32) {
         for win in &mut s.wins {
             win.title_px = text_px(font, &win.title);
         }
+        s.invalidate_layout();
         s.img_px = 0; // Refresh both icon and logo images even if one size rounds to the old px.
     });
 }

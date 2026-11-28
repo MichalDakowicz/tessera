@@ -3,9 +3,9 @@
 use super::*;
 
 pub(crate) unsafe fn fill(hdc: HDC, r: &RECT, c: COLORREF) {
-    let b = CreateSolidBrush(c);
-    FillRect(hdc, r, b);
-    let _ = DeleteObject(b.into());
+    // FillRect uses the stock brush with this DC's color.
+    SetDCBrushColor(hdc, c);
+    FillRect(hdc, r, HBRUSH(GetStockObject(DC_BRUSH).0));
 }
 
 /// Draw `s` in `r`. Text up to 256 UTF-16 units (every window title) goes through a stack
@@ -65,18 +65,10 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
     // Per-frame values are taken once, so both passes show the same minute and text.
     let now = GetLocalTime();
     let mut clock_lines: Option<Vec<String>> = None;
-    // Groups and button rects are worked out once and shared by both passes.
-    let (g, btns) = STATE.with(|s| {
-        let s = s.borrow();
-        let g = Groups::of(&s);
-        let btns = layout_for(&client, &s, &g);
-        (g, btns)
-    });
-
-    for pass in 0..frame.passes() {
-        frame.select(pass);
-        STATE.with(|s| {
-            let s = s.borrow();
+    with_bar_layout(client, |s, layout| {
+        let g = &layout.groups;
+        for pass in 0..frame.passes() {
+            frame.select(pass);
             let p = s.pal;
             let (bg, fg) = (frame.bg(pass, rgb(p.bar_bg)), rgb(p.text));
             fill(mem, &client, bg);
@@ -96,12 +88,12 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                 fill(mem, &line, rgb(p.bar_edge));
             }
 
-            let px = icon_px(&s);
+            let px = icon_px(s);
             let horiz = is_horizontal(edge);
-            let radius = sc(&s, s.cfg.theme.corner_radius as i32);
-            let inset = sc(&s, 4);
-            let pill = sc(&s, 4);
-            for b in &btns {
+            let radius = sc(s, s.cfg.theme.corner_radius as i32);
+            let inset = sc(s, 4);
+            let pill = sc(s, 4);
+            for b in &layout.buttons {
                 let mut r = b.r;
                 // Full bar height is the hit area; the visible face is inset.
                 let face = if horiz {
@@ -122,7 +114,7 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                 if stacked {
                     // A titled button keeps the peek of an icon button, not one scaled to its width.
                     let fh = face.bottom - face.top;
-                    let fw = (face.right - face.left).min(sc(&s, s.cfg.taskbar.icon_size as i32 + 20));
+                    let fw = (face.right - face.left).min(sc(s, s.cfg.taskbar.icon_size as i32 + 20));
                     front.right = face.right - (fw - fw * 89 / 100);
                     let back = RECT {
                         left: face.right - fw * 30 / 100,
@@ -140,7 +132,7 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     // A 1 px gap in the bar colour splits the two cards.
                     let gap = RECT {
                         left: front.right,
-                        right: front.right + sc(&s, 1).max(1),
+                        right: front.right + sc(s, 1).max(1),
                         top: back.top - 1,
                         bottom: back.bottom + 1,
                     };
@@ -160,26 +152,26 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     logo::fill_round(mem, &front, rgb(c).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
                 }
                 // Running indicator: short dim pill, long accent pill when active, under the icon.
-                let ir = labels::icon_rect(&s, &Btn { r, ..*b }, horiz);
+                let ir = labels::icon_rect(s, &Btn { r, ..*b }, horiz);
                 let rr = ir;
                 let indicator = |running: bool, active: bool| {
                     if !running {
                         return;
                     }
-                    let len = if active { sc(&s, 24) } else { sc(&s, 8) };
+                    let len = if active { sc(s, 24) } else { sc(s, 8) };
                     let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
                     let ir = if horiz {
                         RECT {
                             left: cx - len / 2,
-                            top: rr.bottom - pill - sc(&s, 6),
+                            top: rr.bottom - pill - sc(s, 6),
                             right: cx + len / 2,
-                            bottom: rr.bottom - sc(&s, 6),
+                            bottom: rr.bottom - sc(s, 6),
                         }
                     } else {
                         RECT {
-                            left: rr.left + sc(&s, 6),
+                            left: rr.left + sc(s, 6),
                             top: cy - len / 2,
-                            right: rr.left + sc(&s, 6) + pill,
+                            right: rr.left + sc(s, 6) + pill,
                             bottom: cy + len / 2,
                         }
                     };
@@ -227,16 +219,16 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     }
                     Kind::Overflow => labels::draw_overflow(mem, &face),
                     Kind::Clock => {
-                        clock::draw(mem, &r, &now, &s.cfg, horiz, sc(&s, if horiz { 10 } else { 3 }), &mut clock_lines);
+                        clock::draw(mem, &r, &now, &s.cfg, horiz, sc(s, if horiz { 10 } else { 3 }), &mut clock_lines);
                     }
                 }
-                if let Some(j) = labels::title_win(&s.wins, s.active, b.kind, &g).filter(|_| b.label) {
-                    labels::draw_title(mem, &s, &r, &front, horiz, &s.wins[j].title, frame.alpha());
+                if let Some(j) = labels::title_win(&s.wins, s.active, b.kind, g).filter(|_| b.label) {
+                    labels::draw_title(mem, s, &r, &front, horiz, &s.wins[j].title, frame.alpha());
                 }
             }
             SelectObject(mem, old_font);
-        });
-    }
+        }
+    });
 
     surface::end(frame, hdc);
 }
