@@ -19,30 +19,26 @@ pub(super) enum Size {
 /// One map per `Size`, so a lookup by `&str` needs no allocation.
 pub(super) type Cache = [HashMap<String, Rc<Icon>>; 2];
 
-pub(super) enum Icon {
-    File(HICON),
-    App(Option<logo::Img>),
-}
-
-impl Drop for Icon {
-    fn drop(&mut self) {
-        if let Self::File(icon) = self {
-            if !icon.is_invalid() {
-                // SAFETY: file_icon returned an owned HICON, and the last Rc is dropping.
-                let _ = unsafe { DestroyIcon(*icon) };
-            }
-        }
-    }
-}
+/// An icon scaled once, by the posted loader, to the size it is drawn at, so painting only
+/// blends a cached bitmap. `None` when the shell gave nothing.
+pub(super) struct Icon(Option<logo::Img>);
 
 impl Icon {
     pub(super) unsafe fn draw(&self, dc: HDC, row: &RECT, px: i32, left_pad: i32) {
-        // SAFETY: the caller owns the paint DC and holds the icon alive for the frame.
-        match self {
-            Self::File(icon) => draw_icon(dc, *icon, row, px, Some(left_pad)),
-            Self::App(Some(img)) => logo::draw(dc, img, row.left + left_pad, row.top + (row.bottom - row.top - px) / 2),
-            Self::App(None) => {}
+        if let Some(img) = &self.0 {
+            // SAFETY: the caller owns the paint DC and holds the icon alive for the frame.
+            logo::draw(dc, img, row.left + left_pad, row.top + (row.bottom - row.top - px) / 2);
         }
+    }
+
+    /// An owned `icon` scaled to `px`; the handle is freed.
+    unsafe fn from_hicon(icon: HICON, px: i32) -> Icon {
+        let img = logo::from_hicon(icon, px);
+        if !icon.is_invalid() {
+            // SAFETY: the caller handed over an owned HICON, used no more after this.
+            let _ = DestroyIcon(icon);
+        }
+        Icon(img)
     }
 }
 
@@ -56,15 +52,12 @@ pub(super) fn trim(st: &mut Start, extra: usize) {
 impl Icon {
     /// Whether `draw` draws anything.
     pub(super) fn is_drawable(&self) -> bool {
-        match self {
-            Self::File(icon) => !icon.is_invalid(),
-            Self::App(img) => img.is_some(),
-        }
+        self.0.is_some()
     }
 
-    /// Whether this is still right for drawing at `px`: a shell image is made at one size.
+    /// Whether this is still right for drawing at `px`: every image is made at one size.
     pub(super) fn fits(&self, px: i32) -> bool {
-        !matches!(self, Self::App(Some(img)) if img.px != px)
+        self.0.as_ref().is_none_or(|img| img.px == px)
     }
 }
 
@@ -79,25 +72,26 @@ unsafe fn row_file_icon(path: &str) -> HICON {
     stock_icon(if p.is_dir() { SIID_FOLDER } else { SIID_DOCNOASSOC })
 }
 
-/// A result row's icon: the shell image for apps, the file's icon for files and folders.
+/// A result row's icon: the shell image for apps, the file's icon for files and folders, scaled
+/// to `px` here, outside painting.
 pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
     get_with(hwnd, Size::Row, path, px, || match path.strip_prefix(APPS_FOLDER) {
         Some(id) => match shellimg::from_aumid(id, px) {
-            Some(img) => Icon::App(Some(img)),
-            None => Icon::File(stock_icon(SIID_APPLICATION)),
+            Some(img) => Icon(Some(img)),
+            None => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         },
-        None => Icon::File(row_file_icon(path)),
+        None => Icon::from_hicon(row_file_icon(path), px),
     })
 }
 
 /// A pinned tile's icon: the shell image at the tile size for its target, the same image the
-/// rows and the bar use. `App(None)` when the shell has none; the tile then draws its HICON.
+/// rows and the bar use. `Icon(None)` when the shell has none; the tile then draws its HICON.
 pub(super) unsafe fn tile(hwnd: HWND, target: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
     get_with(hwnd, Size::Tile, target, px, || match target.strip_prefix(APPS_FOLDER) {
-        Some(id) => Icon::App(shellimg::from_aumid(id, px)),
-        None => Icon::App(shellimg::from_path(&resolve(target), px)),
+        Some(id) => Icon(shellimg::from_aumid(id, px)),
+        None => Icon(shellimg::from_path(&resolve(target), px)),
     })
 }
 
@@ -280,9 +274,10 @@ mod tests {
     /// A failed extraction must not count as an icon, or it hides the tile's stock fallback.
     #[test]
     fn failed_icons_do_not_draw() {
-        assert!(!Icon::File(HICON::default()).is_drawable());
-        assert!(!Icon::App(None).is_drawable());
-        assert!(Icon::App(None).fits(32), "nothing to resize");
+        // SAFETY: an invalid handle is neither scaled nor freed.
+        assert!(!unsafe { Icon::from_hicon(HICON::default(), 32) }.is_drawable());
+        assert!(!Icon(None).is_drawable());
+        assert!(Icon(None).fits(32), "nothing to resize");
     }
 
     #[test]
@@ -295,7 +290,7 @@ mod tests {
     #[test]
     fn rows_and_tiles_use_separate_caches() {
         let mut cache: Cache = Default::default();
-        cache[Size::Row as usize].insert("apps/a.txt".into(), Rc::new(Icon::App(None)));
+        cache[Size::Row as usize].insert("apps/a.txt".into(), Rc::new(Icon(None)));
         assert!(!cache[Size::Tile as usize].contains_key("apps/a.txt"));
     }
 }

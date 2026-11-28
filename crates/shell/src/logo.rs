@@ -156,7 +156,7 @@ pub unsafe fn render(px: i32) -> Option<Logo> {
 /// # Safety
 ///
 /// GDI+ must be started and `icon` must be a live `HICON` (or invalid, which returns `None`).
-unsafe fn from_hicon(icon: HICON, px: i32) -> Option<Img> {
+pub unsafe fn from_hicon(icon: HICON, px: i32) -> Option<Img> {
     if !started() || icon.is_invalid() {
         return None;
     }
