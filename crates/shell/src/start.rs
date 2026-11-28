@@ -44,9 +44,16 @@ mod start_scroll;
 mod start_search;
 #[path = "start_tiles.rs"]
 mod start_tiles;
+#[path = "start_tip.rs"]
+mod start_tip;
+#[path = "start_user.rs"]
+mod start_user;
+#[path = "start_user_pic.rs"]
+mod start_user_pic;
 #[path = "start_window.rs"]
 mod start_window;
 
+pub(crate) use start_footer::sync as sync_footer;
 use start_footer_layout::*;
 use start_layout::*;
 pub(crate) use start_look::{apply_material, field_colours, retheme};
@@ -82,6 +89,9 @@ struct Start {
     foot_hover: Option<Foot>,
     press: Option<Press>,
     foot_sel: Option<Foot>,
+    /// The signed-in account for the footer (name and picture), `None` when
+    /// `start.show_account` was off at open. Freed on close.
+    account: Option<start_user::Account>,
     /// The resolved popover style, its fonts and the edit brush, freed on close.
     look: StartLook,
     icons: start_icons::Cache,

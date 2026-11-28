@@ -173,13 +173,16 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(brush.0 as isize)
         }
         WM_START_KEY => {
+            tooltip::hide();
             match VIRTUAL_KEY(wparam.0 as u16) {
                 VK_ESCAPE => dismiss(hwnd, focus::Close::Cancel),
                 VK_RETURN => {
-                    let sel = START.with(|st| st.borrow().as_ref().map(|s| (s.foot_sel, s.sel)));
-                    match sel {
-                        Some((Some(f), _)) => start_footer::activate(hwnd, f),
-                        Some((None, Some(i))) => activate(hwnd, i),
+                    // The footer selection as shown: the gear when a reload hid a selected account.
+                    let foot = start_keys::foot_sel();
+                    let sel = START.with(|st| st.borrow().as_ref().and_then(|s| s.sel));
+                    match (foot, sel) {
+                        (Some(f), _) => start_footer::activate(hwnd, f),
+                        (None, Some(i)) => activate(hwnd, i),
                         _ => {}
                     }
                 }
@@ -194,17 +197,24 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_FILES => {
             // The worker may have posted both batches before this notice is dispatched.
-            let got = START.with(|st| {
+            let (got, picture) = START.with(|st| {
                 let mut st = st.borrow_mut();
-                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return false };
-                let batches = st.scan.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
-                let got = !batches.is_empty();
-                for batch in batches {
+                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return (false, None) };
+                let (mut got, mut picture) = (false, None);
+                for batch in start_scan::drain(&st.scan) {
+                    if batch.picture.is_some() {
+                        picture = batch.picture;
+                        continue;
+                    }
+                    got = true;
                     st.index.extend(batch.entries);
                     st.scanning = !batch.done;
                 }
-                got
+                (got, picture)
             });
+            if let Some(bytes) = picture {
+                start_user::set_picture(hwnd, &bytes);
+            }
             if got {
                 recompute(hwnd, false);
             }
@@ -226,11 +236,20 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             LRESULT(0)
         }
+        WM_MOUSEHOVER => {
+            start_tip::hovered(hwnd);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            start_tip::left(hwnd);
+            LRESULT(0)
+        }
         WM_MOUSEWHEEL => {
             scroll(hwnd, wparam, lparam);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            tooltip::hide();
             focus_field(hwnd, lparam);
             start_footer::on_down(hwnd, lparam);
             LRESULT(0)
@@ -259,6 +278,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            tooltip::hide();
             let closed = START.with(|st| st.borrow_mut().take_if(|st| st.win == hwnd));
             if let Some(st) = closed {
                 start_scan::cancel(&st.scan, &st.cancel);

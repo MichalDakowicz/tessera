@@ -151,7 +151,7 @@ impl eframe::App for App {
                     let changed = match self.page {
                         Page::Grids => grids::grids(ui, &mut self.grids, &mut c.grids),
                         Page::Appearance => pages::appearance(ui, &mut c.theme, self.system_dark),
-                        Page::Taskbar => pages::taskbar(ui, &mut c.taskbar),
+                        Page::Taskbar => pages::taskbar(ui, &mut c.taskbar, &mut c.start),
                         Page::Search => pages::search(ui, &mut c.search),
                         Page::General => self.general.ui(ui, c),
                     };

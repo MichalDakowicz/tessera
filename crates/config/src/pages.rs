@@ -40,7 +40,7 @@ pub fn appearance(ui: &mut egui::Ui, t: &mut Theme, system_dark: bool) -> bool {
     c
 }
 
-pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar) -> bool {
+pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar, s: &mut Start) -> bool {
     let mut c = false;
     c |= section(ui, "Position", |ui| {
         let mut c = row(ui, "Position", |ui| combo(ui, "position", &mut t.position, EDGES));
@@ -79,6 +79,9 @@ pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar) -> bool {
             ui.add_enabled(clock, egui::Checkbox::new(&mut t.clock.show_date, "Show date")).changed()
         });
         c
+    });
+    c |= section(ui, "Start menu", |ui| {
+        row(ui, "Account", |ui| ui.checkbox(&mut s.show_account, "Show account picture and name").changed())
     });
     c
 }

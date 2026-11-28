@@ -45,11 +45,15 @@ pub(super) struct Metrics {
     /// The accent pill of the selected result row.
     pub(super) pill_w: i32,
     pub(super) pill_h: i32,
-    /// Footer strip height incl. its divider, button size, side padding and settings width.
+    /// Footer strip height incl. its divider, button size, side padding and the gap between
+    /// the gear and power buttons.
     pub(super) foot: i32,
     pub(super) foot_btn: i32,
     pub(super) foot_pad: i32,
-    pub(super) settings_w: i32,
+    pub(super) foot_gap: i32,
+    /// The account button: avatar size, and the inset and gap around avatar and name.
+    pub(super) avatar: i32,
+    pub(super) user_pad: i32,
 }
 
 impl Metrics {
@@ -87,7 +91,9 @@ impl Metrics {
             foot: p.footer_h,
             foot_btn: p.foot_btn,
             foot_pad: p.foot_pad,
-            settings_w: p.foot_btn * 3,
+            foot_gap: p.foot_gap,
+            avatar: p.avatar,
+            user_pad: p.gap,
         }
     }
 }

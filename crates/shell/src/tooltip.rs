@@ -1,5 +1,6 @@
 //! The bar's one tooltip: tessera's own small window, shown after the system hover delay with
 //! the window title (or pin name) of the button under the pointer, placed just off the bar.
+//! The Start footer's buttons reuse it through `show_text`.
 //! Drawn by tessera rather than the common controls tooltip, which crashes in ComCtl32 5.82.
 
 use std::cell::{Cell, RefCell};
@@ -87,7 +88,7 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
     }
     // START and STATE are separate cells; neither borrow outlives its closure.
     let start_open = start::is_open();
-    let Some((kind, edge, look, max_w, gap)) = STATE.with(|s| {
+    let Some((kind, edge, look)) = STATE.with(|s| {
         let s = s.borrow();
         let ok = may_show(Busy {
             button_down: wparam.0 as u32 & pointer::MK_LBUTTON != 0,
@@ -97,29 +98,58 @@ pub(crate) unsafe fn show(bar: HWND, wparam: WPARAM) -> bool {
             popup_open: !s.popup_hwnd.is_invalid(),
         });
         let k = s.pointer.hover.filter(|_| ok)?;
-        let p = s.pal;
-        let look = Look {
-            bg: rgb(p.menu_bg),
-            text: rgb(p.menu_text),
-            edge: rgb(p.face_edge),
-            font: s.font,
-            pad: (sc(&s, 8), sc(&s, 4)),
-        };
-        Some((k, s.cfg.taskbar.position, look, sc(&s, 360), sc(&s, 6)))
+        Some((k, s.cfg.taskbar.position, look(&s)))
     }) else {
         hide();
         return false;
     };
     let mut buf = BUF.take();
     fill_text(&mut buf, kind, client_rect(bar));
-    // Measured before the buffer goes back: GetDC and the text extent send no messages.
-    let ext = (buf.len() > 1).then(|| text_extent(tip, look.font, &buf[..buf.len() - 1])).flatten();
     BUF.set(buf);
-    let Some((ext, btn)) = ext.zip(button_screen_rect(bar, kind)) else {
+    let Some(btn) = button_screen_rect(bar, kind) else { return false };
+    present(tip, bar, edge, btn, look)
+}
+
+/// Show `text` just above `btn` (screen px), a button in the open Start menu `owner`, on that
+/// menu's monitor: the footer's gear, power and account. No STATE borrow may be held.
+pub(crate) unsafe fn show_text(owner: HWND, btn: RECT, text: &str) -> bool {
+    let tip = HWND_TIP.get();
+    if tip.is_invalid() {
         return false;
+    }
+    let look = STATE.with(|s| look(&s.borrow()));
+    BUF.with(|b| {
+        if let Ok(mut b) = b.try_borrow_mut() {
+            write(&mut b, Tip::Text(text));
+        }
+    });
+    present(tip, owner, Edge::Bottom, btn, look)
+}
+
+/// The tip's colours, font and padding from the bar palette, with its width cap and its gap.
+fn look(s: &State) -> (Look, i32, i32) {
+    let p = s.pal;
+    let look = Look {
+        bg: rgb(p.menu_bg),
+        text: rgb(p.menu_text),
+        edge: rgb(p.face_edge),
+        font: s.font,
+        pad: (sc(s, 8), sc(s, 4)),
     };
+    (look, sc(s, 360), sc(s, 6))
+}
+
+/// Size the tip to the text in `BUF`, place it `gap` off the `edge` side of `btn` inside the
+/// work area of `owner`'s monitor and show it. No STATE borrow may be held.
+unsafe fn present(tip: HWND, owner: HWND, edge: Edge, btn: RECT, (look, max_w, gap): (Look, i32, i32)) -> bool {
+    // GetDC and the text extent send no messages.
+    let ext = BUF.with(|b| {
+        let b = b.try_borrow().ok()?;
+        (b.len() > 1).then(|| text_extent(tip, look.font, &b[..b.len() - 1])).flatten()
+    });
+    let Some(ext) = ext else { return false };
     let (w, h) = size(ext, look.pad, max_w);
-    let (x, y) = place(edge, btn, (w, h), work_area(bar), gap);
+    let (x, y) = place(edge, btn, (w, h), work_area(owner), gap);
     LOOK.set(look);
     // No borrow is held: SetWindowPos sends the tip its position and show messages.
     let shown = SetWindowPos(tip, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW).is_ok();
@@ -218,9 +248,9 @@ unsafe fn clock_date(out: &mut Vec<u16>) {
     }
 }
 
-/// Work area of the bar's monitor.
-unsafe fn work_area(bar: HWND) -> RECT {
+/// Work area of the monitor `hwnd` is on.
+unsafe fn work_area(hwnd: HWND) -> RECT {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let _ = GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut mi);
+    let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
     mi.rcWork
 }

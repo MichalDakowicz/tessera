@@ -17,6 +17,14 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     // Before the menu exists, so the remembered window is the app the user was in.
     let prev = focus::remember();
     let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
+    // The account for the footer, unless hidden: a name lookup, no messages pumped. The scan
+    // thread reads its picture for an avatar `px` wide.
+    let (account, avatar) = STATE.with(|s| {
+        let s = s.borrow();
+        let shown = s.cfg.start.show_account;
+        let account = shown.then(|| start_user::load(pick(look.fonts.caption, s.font)));
+        (account, shown.then(|| metrics(&s).avatar))
+    });
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
     START.with(|st| {
@@ -33,6 +41,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             foot_hover: None,
             press: None,
             foot_sel: None,
+            account,
             look,
             icons: Default::default(),
             row_subtitle: String::new(),
@@ -45,7 +54,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             prev,
         });
     });
-    start_scan::spawn(bar, paths, scan, cancel);
+    start_scan::spawn(bar, paths, avatar, scan, cancel);
     let _ = ShowWindow(win, SW_SHOW);
     let _ = SetForegroundWindow(win);
     let _ = SetFocus(Some(edit));

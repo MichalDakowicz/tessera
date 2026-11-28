@@ -1,6 +1,7 @@
-//! The power menu behind the Start footer's power button: lock, sign out, sleep, restart and
-//! shut down. What each action needs (a confirmation, which call) is a pure table with tests;
-//! the Win32 calls sit in small functions below it and are never reached from tests.
+//! The power menu behind the Start footer's power button (sleep, restart, shut down) and the
+//! account menu behind its account button (lock, sign out). What each action needs (a
+//! confirmation, which call) is a pure table with tests; the Win32 calls sit in small functions
+//! below it and are never reached from tests.
 
 use super::*;
 use windows::core::s;
@@ -85,12 +86,26 @@ impl Power {
     }
 }
 
-/// Show the power menu for the open Start menu `hwnd`, anchored to `button` (client coordinates).
-/// On a choice, Start closes first, then the question (if any) is asked, then the action runs.
-/// No borrow is held across TrackPopupMenuEx, MessageBoxW or the action.
-pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
+/// The account button's menu, as on Windows: lock and sign out.
+pub(super) const ACCOUNT: [Power; 2] = [Power::Lock, Power::SignOut];
+
+/// The power button's menu: sleep, restart, shut down while the account button offers lock and
+/// sign out, every action when the account is hidden so none becomes unreachable.
+pub(super) fn power_items(account_shown: bool) -> &'static [Power] {
+    if account_shown {
+        &Power::ALL[ACCOUNT.len()..]
+    } else {
+        &Power::ALL
+    }
+}
+
+/// Show a menu of `items` for the open Start menu `hwnd`, above `button` (client coordinates),
+/// right-aligned to it when `right`, else left-aligned. On a choice, Start closes first, then
+/// the question (if any) is asked, then the action runs. No borrow is held across
+/// TrackPopupMenuEx, MessageBoxW or the action.
+pub(super) unsafe fn menu(hwnd: HWND, button: RECT, items: &[Power], right: bool) {
     let Ok(menu) = CreatePopupMenu() else { return };
-    for p in Power::ALL {
+    for &p in items {
         let t = wide(p.label());
         let _ = AppendMenuW(menu, MF_STRING, p.cmd(), PCWSTR(t.as_ptr()));
     }
@@ -98,8 +113,9 @@ pub(super) unsafe fn menu(hwnd: HWND, button: RECT) {
     MapWindowPoints(Some(hwnd), None, &mut pts);
     let ex = RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y };
     let tpm = TPMPARAMS { cbSize: std::mem::size_of::<TPMPARAMS>() as u32, rcExclude: ex };
-    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_VERTICAL;
-    let cmd = TrackPopupMenuEx(menu, flags.0, ex.right, ex.top, hwnd, Some(&tpm)).0 as usize;
+    let (align, x) = if right { (TPM_RIGHTALIGN, ex.right) } else { (TPM_LEFTALIGN, ex.left) };
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | align | TPM_BOTTOMALIGN | TPM_VERTICAL;
+    let cmd = TrackPopupMenuEx(menu, flags.0, x, ex.top, hwnd, Some(&tpm)).0 as usize;
     let _ = DestroyMenu(menu);
     let Some(action) = Power::from_cmd(cmd) else { return };
     let owner = GetWindow(hwnd, GW_OWNER).ok();
@@ -188,6 +204,16 @@ mod tests {
         assert_eq!(Power::from_cmd(6), None);
         assert_eq!(Power::Lock.cmd(), 1);
         assert_eq!(Power::ShutDown.cmd(), 5);
+    }
+
+    #[test]
+    fn account_menu_takes_lock_and_sign_out_from_the_power_menu() {
+        use Power::*;
+        assert_eq!(ACCOUNT, [Lock, SignOut]);
+        assert_eq!(power_items(true), &[Sleep, Restart, ShutDown]);
+        assert_eq!(power_items(false), &Power::ALL);
+        // Sign out keeps its question from the account menu, lock acts at once.
+        assert!(Lock.confirm().is_none() && SignOut.confirm().is_some());
     }
 
     #[test]
