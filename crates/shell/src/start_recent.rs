@@ -12,8 +12,8 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTME
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 use super::start_ago::Clock;
-pub(super) use super::start_recent_link::local_file;
 use super::start_recent_link::targets;
+pub(super) use super::start_recent_path::local_file;
 
 /// Rows in the Recommended list: three rows of two, as Windows shows.
 pub(super) const MAX: usize = 6;

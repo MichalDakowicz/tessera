@@ -62,6 +62,7 @@ crates/shell   tessera.exe, the resident process.
   start_all.rs     All list: installed apps A to Z under letter headers
   start_recent.rs  recent files from the Windows Recent folder, read on the scan thread
   start_recent_link.rs  recent shortcut resolving, kept only for existing files on local fixed drives
+  start_recent_path.rs  recent file path checks: fixed drive, no reparse point on any component
   start_ago.rs     relative time text for recent files ("2h ago", weekday, locale date)
   start_scroll.rs  Start home view pixel scrolling: wheel, follow selection, scroll thumb
   start_look.rs    Start menu resolved popover style, fonts and edit brush; restyle on theme change
