@@ -1,5 +1,5 @@
 pub use crate::popover_windows::WINDOWS;
-use crate::{mix, palette, Theme};
+use crate::{contrast, mix, palette, Theme};
 use serde::{Deserialize, Deserializer, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -131,12 +131,31 @@ pub struct PopoverPalette {
     pub flyout_hover: u32,
     pub flyout_pressed: u32, // over `flyout`
     pub band_hover: u32,     // footer buttons, over `band`
+    pub band_pressed: u32,
     pub field: u32,
     pub field_edge: u32,
     pub field_text_tertiary: u32,
     pub scroll_thumb: u32,
     pub accent: u32,
+    /// The accent shade for marks on a `hover` fill (the selected row's pill): the accent, or
+    /// darker (lighter on a dark fill) until it reaches `MARK_CONTRAST` against that fill.
+    pub accent_mark: u32,
     pub focus_outer: u32,
+    /// 0xAARRGGBB: the band dividers on the alpha path, text at `GLASS_DIVIDER_A`, so they
+    /// read over whatever shows through the glass.
+    pub divider_glass: u32,
+}
+
+/// WCAG minimum for graphical objects (1.4.11).
+pub const MARK_CONTRAST: f64 = 3.0;
+/// Alpha of the text colour the dividers take on the alpha path.
+pub const GLASS_DIVIDER_A: u32 = 0x33;
+
+/// `accent`, mixed towards black on a light `fill` (white on a dark one) in 5 % steps until it
+/// has `min` contrast against `fill`. Windows picks its accent shades by contrast the same way.
+pub fn accent_on(accent: u32, fill: u32, min: f64) -> u32 {
+    let toward = if contrast(fill, 0) > contrast(fill, 0xFFFFFF) { 0 } else { 0xFFFFFF };
+    (0..=20u8).map(|i| mix(accent, toward, i * 5)).find(|&c| contrast(c, fill) >= min).unwrap_or(toward)
 }
 
 pub fn over(token: Token, bg: u32) -> u32 {
@@ -169,12 +188,15 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
         flyout_hover: over(t.hover, flyout),
         flyout_pressed: over(t.pressed, flyout),
         band_hover: over(t.hover, band),
+        band_pressed: over(t.pressed, band),
         field,
         field_edge: over(t.field_edge, field),
         field_text_tertiary: over(t.text_tertiary, field),
         scroll_thumb: over(t.scroll_thumb, surface),
         accent: accent & 0xffffff,
+        accent_mark: 0,
         focus_outer: over(t.text, surface),
+        divider_glass: 0,
     };
     if theme.background.is_some() || theme.foreground.is_some() {
         let old = palette(theme, dark, Some(accent));
@@ -190,6 +212,7 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
         p.flyout_hover = p.hover;
         p.flyout_pressed = p.pressed;
         p.band_hover = p.hover;
+        p.band_pressed = p.pressed;
         p.field = p.surface;
         p.field_edge = old.face_edge;
         p.field_text_tertiary = p.text_tertiary;
@@ -200,6 +223,8 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
         p.scroll_thumb = p.text_secondary;
         p.focus_outer = p.text;
     }
+    p.accent_mark = accent_on(p.accent, p.hover, MARK_CONTRAST);
+    p.divider_glass = (GLASS_DIVIDER_A << 24) | p.text;
     p
 }
 
@@ -241,5 +266,37 @@ mod tests {
         assert_eq!(popover_palette(&t, false, 1).surface, 0xF3F3F3);
         let t = Theme { background: Some("#102030".into()), foreground: Some("#F0E0D0".into()), ..t };
         assert_eq!(popover_palette(&t, true, 1).surface, mix(0x102030, 0xF0E0D0, 3));
+    }
+    #[test]
+    fn accent_mark_keeps_contrast_on_the_hover_fill() {
+        // Enough contrast already: unchanged, in either mode.
+        assert_eq!(accent_on(0x22D3EE, 0x313131, MARK_CONTRAST), 0x22D3EE);
+        assert_eq!(accent_on(0x005FB8, 0xEAEAEA, MARK_CONTRAST), 0x005FB8);
+        // Cyan on the light hover fill darkens, only as far as needed.
+        let c = accent_on(0x22D3EE, 0xEAEAEA, MARK_CONTRAST);
+        assert!(contrast(c, 0xEAEAEA) >= MARK_CONTRAST);
+        let step = (1..=20u8).find(|&i| mix(0x22D3EE, 0, i * 5) == c).unwrap();
+        assert!(contrast(mix(0x22D3EE, 0, (step - 1) * 5), 0xEAEAEA) < MARK_CONTRAST);
+        // A dark accent on a dark fill lightens.
+        let c = accent_on(0x101860, 0x313131, MARK_CONTRAST);
+        assert!(contrast(c, 0x313131) >= MARK_CONTRAST);
+        assert!(luminance_order(c, 0x101860));
+        // Unreachable minimum: the end of the ramp.
+        assert_eq!(accent_on(0x808080, 0x808080, 30.0), 0x000000);
+        let t = Theme { mode: crate::ThemeMode::Light, ..Theme::default() };
+        let p = popover_palette(&t, false, 0x22D3EE);
+        assert_eq!(p.hover, 0xEAEAEA);
+        assert!(contrast(p.accent_mark, p.hover) >= MARK_CONTRAST);
+        assert_eq!(popover_palette(&t, true, 0x22D3EE).accent_mark, 0x22D3EE);
+    }
+    fn luminance_order(lighter: u32, darker: u32) -> bool {
+        contrast(lighter, 0) > contrast(darker, 0)
+    }
+    #[test]
+    fn glass_divider_is_text_at_low_alpha() {
+        let t = Theme::default();
+        assert_eq!(popover_palette(&t, true, 1).divider_glass, 0x33FFFFFF);
+        let light = popover_palette(&t, false, 1);
+        assert_eq!(light.divider_glass, 0x3300_0000 | light.text);
     }
 }

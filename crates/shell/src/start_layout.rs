@@ -1,84 +1,136 @@
-//! Start menu geometry: metrics, the search field and edit control boxes, tile and row
-//! rectangles. Pure maths over `RECT`, apart from reading a font's line height.
+//! Start menu geometry from the popover style: the search band and pill, the "Pinned" header,
+//! tile and result row rectangles. Pure maths over `RECT`, apart from reading a font's line
+//! height.
 
 use std::ops::Range;
 
 use super::*;
+use crate::popover::Px;
 
-pub(super) fn work_area(bar: HWND) -> Option<RECT> {
-    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    // SAFETY: the Start button belongs to the live bar, and info is sized for GetMonitorInfoW.
-    unsafe {
-        let monitor = MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info.rcWork)
-    }
-}
-
-pub(super) fn menu_rect(work: RECT, button: RECT, width: i32, height: i32, edge: Edge, anchor: Anchor) -> RECT {
-    let w = width.min(work.right - work.left);
-    let h = height.min(work.bottom - work.top);
-    let align = |start, end, size| match anchor {
-        Anchor::Left => start,
-        Anchor::Center => start + (end - start - size) / 2,
-    };
-    let (x, y) = match edge {
-        Edge::Top => (align(button.left, button.right, w), button.bottom),
-        Edge::Bottom => (align(button.left, button.right, w), button.top - h),
-        Edge::Left => (button.right, align(button.top, button.bottom, h)),
-        Edge::Right => (button.left - w, align(button.top, button.bottom, h)),
-    };
-    let left = x.clamp(work.left, work.right - w);
-    let top = y.clamp(work.top, work.bottom - h);
-    RECT { left, top, right: left + w, bottom: top + h }
-}
-
+/// The Start menu's pixel metrics, derived once from the resolved style metrics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Metrics {
-    pub(super) pad: i32,
-    pub(super) edit_h: i32,
-    pub(super) top: i32,
-    pub(super) row: i32,
+    /// Search band height, its 1 px divider included.
+    pub(super) band: i32,
+    pub(super) field_h: i32,
+    pub(super) field_x: i32,
+    /// Search glyph box: its left inset in the pill and its size.
+    pub(super) field_glyph: i32,
+    pub(super) glyph: i32,
+    /// Where the edit text starts, from the pill's left.
+    pub(super) field_text_x: i32,
+    /// Left and right inset of the tile grid and the result rows.
+    pub(super) x: i32,
+    /// "Pinned" header text box: left edge, top and height.
+    pub(super) header_x: i32,
+    pub(super) header_y: i32,
+    pub(super) header_h: i32,
+    /// Top of the first tile row and of the first result row.
+    pub(super) grid_top: i32,
+    pub(super) rows_top: i32,
     pub(super) tile_w: i32,
     pub(super) tile_h: i32,
-    /// Height of the "Pinned" heading between the field and the first tile row.
-    pub(super) label: i32,
-    /// Footer strip height, and the height and settings-entry width of its buttons.
+    pub(super) tile_icon: i32,
+    pub(super) tile_icon_top: i32,
+    pub(super) tile_label_gap: i32,
+    pub(super) row: i32,
+    pub(super) row_icon: i32,
+    /// Icon inset in a row, and the gap between icon and text.
+    pub(super) row_pad: i32,
+    /// Corner radius of hover, pressed and focus fills.
+    pub(super) radius: i32,
+    /// Focus ring: outer width, and the inner ring of the surface colour.
+    pub(super) ring: i32,
+    pub(super) ring_gap: i32,
+    /// The accent pill of the selected result row.
+    pub(super) pill_w: i32,
+    pub(super) pill_h: i32,
+    /// Footer strip height incl. its divider, button size, side padding and settings width.
     pub(super) foot: i32,
     pub(super) foot_btn: i32,
+    pub(super) foot_pad: i32,
     pub(super) settings_w: i32,
 }
 
-pub(super) fn metrics(s: &State) -> Metrics {
-    let pad = sc(s, 16);
-    let edit_h = sc(s, 36);
-    Metrics {
-        pad,
-        edit_h,
-        top: pad * 2 + edit_h,
-        row: sc(s, 52),
-        tile_w: sc(s, 104),
-        tile_h: sc(s, 92),
-        label: sc(s, 20),
-        foot: sc(s, 64),
-        foot_btn: sc(s, 40),
-        settings_w: sc(s, 120),
+impl Metrics {
+    pub(super) fn new(p: &Px) -> Metrics {
+        // The header sits by its ink: cap top `header_top` below the band. A Segoe UI line is
+        // about 10/7 of the em with the cap top 5/14 down and the cap 5/7 tall.
+        let header_y = p.band_h + p.header_top - p.header_text * 5 / 14;
+        let grid_top = p.band_h + p.header_top + p.header_text * 5 / 7 + p.header_gap;
+        Metrics {
+            band: p.band_h,
+            field_h: p.field_h,
+            field_x: p.field_x,
+            field_glyph: p.field_glyph,
+            glyph: p.glyph,
+            field_text_x: p.field_text_x,
+            x: p.content_x,
+            header_x: p.header_x,
+            header_y,
+            header_h: p.header_text * 10 / 7,
+            grid_top,
+            rows_top: p.band_h + p.header_gap,
+            tile_w: p.tile_w,
+            tile_h: p.tile_h,
+            tile_icon: p.tile_icon,
+            tile_icon_top: p.tile_icon_top,
+            tile_label_gap: p.tile_label_gap,
+            row: p.row_h,
+            row_icon: p.row_icon,
+            row_pad: (p.list_text_x - p.list_icon) / 2,
+            radius: p.item_radius,
+            ring: p.focus_outer,
+            ring_gap: p.focus_inner,
+            pill_w: p.sel_pill_w,
+            pill_h: p.sel_pill_h,
+            foot: p.footer_h,
+            foot_btn: p.foot_btn,
+            foot_pad: p.foot_pad,
+            settings_w: p.foot_btn * 3,
+        }
     }
 }
 
-/// The search field: the full `edit_h` box, painted by the parent (fill plus 1 px outline). The
-/// edit control sits inside it at its own line height, see `edit_pos`.
+/// The metrics of the style the bar's theme names, at the bar's DPI.
+pub(super) fn metrics(s: &State) -> Metrics {
+    Metrics::new(&Px::new(&tessera_core::def(s.cfg.theme.popover_style).metrics, s.dpi))
+}
+
+/// The search band across the top, without its divider line.
+pub(super) fn band_rect(c: &RECT, m: &Metrics) -> RECT {
+    RECT { left: 0, top: 0, right: c.right, bottom: m.band - 1 }
+}
+
+/// The search pill, painted by the parent, centred in the band. The edit control sits inside
+/// it at its own line height, see `edit_pos`.
 pub(super) fn field_rect(c: &RECT, m: &Metrics) -> RECT {
-    RECT { left: m.pad, top: m.pad, right: c.right - m.pad, bottom: m.pad + m.edit_h }
+    let top = (m.band - m.field_h) / 2;
+    RECT { left: m.field_x, top, right: c.right - m.field_x, bottom: top + m.field_h }
+}
+
+/// The search glyph's box in the pill.
+pub(super) fn glyph_rect(field: &RECT, m: &Metrics) -> RECT {
+    let left = field.left + m.field_glyph;
+    RECT { left, right: left + m.glyph, ..*field }
+}
+
+/// Where the edit control goes inside `field`: from the text inset to the pill's round end,
+/// `line_h` tall, centred.
+pub(super) fn edit_pos(field: &RECT, line_h: i32, m: &Metrics) -> RECT {
+    let top = field.top + ((field.bottom - field.top - line_h) / 2).max(0);
+    let right = (field.right - m.field_h / 2).max(field.left + m.field_text_x);
+    RECT { left: field.left + m.field_text_x, top, right, bottom: top + line_h }
+}
+
+/// The "Pinned" header's text box.
+pub(super) fn header_rect(c: &RECT, m: &Metrics) -> RECT {
+    RECT { left: m.header_x, top: m.header_y, right: c.right - m.x, bottom: m.header_y + m.header_h }
 }
 
 /// Whether `p` is inside `r` (right and bottom edges excluded, as for GDI rectangles).
 pub(super) fn contains(r: &RECT, p: POINT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
-}
-
-/// Where the edit control goes inside `field`: horizontal padding, `line_h` tall, centred.
-pub(super) fn edit_pos(field: &RECT, line_h: i32, pad_x: i32) -> RECT {
-    let top = field.top + ((field.bottom - field.top - line_h) / 2).max(0);
-    RECT { left: field.left + pad_x, top, right: field.right - pad_x, bottom: top + line_h }
 }
 
 /// Line height of `font` in pixels.
@@ -94,25 +146,38 @@ pub(super) unsafe fn line_height(font: HFONT) -> i32 {
 
 /// Result rows that fit wholly above the footer; none on a menu too short for one.
 pub(super) fn max_rows(c: &RECT, m: &Metrics) -> usize {
-    ((c.bottom - m.foot - m.top - m.pad).max(0) / m.row.max(1)) as usize
+    ((footer_rect(c, m).top - m.rows_top).max(0) / m.row.max(1)) as usize
 }
 
 pub(super) fn tile_cols(c: &RECT, m: &Metrics) -> usize {
-    ((c.right - m.pad * 2) / m.tile_w).max(1) as usize
+    ((c.right - m.x * 2) / m.tile_w.max(1)).max(1) as usize
 }
 
 /// Tile `i` with tile row `top` scrolled to the top of the grid.
 pub(super) fn tile_rect(i: usize, top: usize, c: &RECT, m: &Metrics) -> RECT {
     let cols = tile_cols(c, m);
     let (col, row) = ((i % cols) as i32, (i / cols) as i32 - top as i32);
-    let x = m.pad + col * m.tile_w;
-    let y = m.top + m.label + row * m.tile_h;
+    let x = m.x + col * m.tile_w;
+    let y = m.grid_top + row * m.tile_h;
     RECT { left: x, top: y, right: x + m.tile_w, bottom: y + m.tile_h }
+}
+
+/// A tile's icon box, centred along the top of the tile `r`.
+pub(super) fn tile_icon_rect(r: &RECT, m: &Metrics) -> RECT {
+    let left = r.left + (r.right - r.left - m.tile_icon) / 2;
+    let top = r.top + m.tile_icon_top;
+    RECT { left, top, right: left + m.tile_icon, bottom: top + m.tile_icon }
+}
+
+/// A tile's label box under its icon: two caption lines, inset by the corner radius.
+pub(super) fn tile_label_rect(r: &RECT, m: &Metrics) -> RECT {
+    let top = r.top + m.tile_icon_top + m.tile_icon + m.tile_label_gap;
+    RECT { left: r.left + m.radius, top, right: r.right - m.radius, bottom: r.bottom }
 }
 
 /// Tile rows that fit wholly above the footer, so none is drawn under it.
 pub(super) fn tile_rows(c: &RECT, m: &Metrics) -> usize {
-    let room = footer_rect(c, m).top - (m.top + m.label);
+    let room = footer_rect(c, m).top - m.grid_top;
     (room.max(0) / m.tile_h.max(1)) as usize
 }
 
@@ -133,9 +198,16 @@ pub(super) fn view(searching: bool, len: usize, top: usize, c: &RECT, m: &Metric
     }
 }
 
+/// Result row `i`, across the content columns.
 pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
-    let y = m.top + i as i32 * m.row;
-    RECT { left: m.pad / 2, top: y, right: c.right - m.pad / 2, bottom: y + m.row }
+    let y = m.rows_top + i as i32 * m.row;
+    RECT { left: m.x, top: y, right: c.right - m.x, bottom: y + m.row }
+}
+
+/// The selected row's accent pill, at the row's left edge and centred on it.
+pub(super) fn pill_rect(r: &RECT, m: &Metrics) -> RECT {
+    let top = r.top + (r.bottom - r.top - m.pill_h) / 2;
+    RECT { left: r.left, top, right: r.left + m.pill_w, bottom: top + m.pill_h }
 }
 
 pub(super) fn item_rect(i: usize, searching: bool, top: usize, c: &RECT, m: &Metrics) -> RECT {
@@ -155,117 +227,5 @@ pub(super) fn item_count(st: &Start, s: &State, searching: bool) -> usize {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-
-    #[test]
-    fn anchors_to_button_on_every_edge() {
-        let work = RECT { left: -1000, top: -300, right: 0, bottom: 700 };
-        let cases = [
-            (Edge::Top, (-600, -340), (-600, -300), (-680, -300)),
-            (Edge::Bottom, (-600, 700), (-600, 400), (-680, 400)),
-            (Edge::Left, (-1040, 100), (-1000, 100), (-1000, -30)),
-            (Edge::Right, (0, 100), (-200, 100), (-200, -30)),
-        ];
-        for (edge, (x, y), at_start, at_center) in cases {
-            let button = RECT { left: x, top: y, right: x + 40, bottom: y + 40 };
-            for (anchor, (left, top)) in [(Anchor::Left, at_start), (Anchor::Center, at_center)] {
-                let r = menu_rect(work, button, 200, 300, edge, anchor);
-                assert_eq!(r, RECT { left, top, right: left + 200, bottom: top + 300 });
-            }
-        }
-    }
-
-    #[test]
-    fn clamps_to_monitor_work_area() {
-        let work = RECT { left: 1000, top: 50, right: 1800, bottom: 550 };
-        let button = RECT { left: 1760, top: 0, right: 1800, bottom: 40 };
-        assert_eq!(
-            menu_rect(work, button, 200, 300, Edge::Top, Anchor::Left),
-            RECT { left: 1600, top: 50, right: 1800, bottom: 350 }
-        );
-        assert_eq!(menu_rect(work, button, 2000, 1000, Edge::Top, Anchor::Center), work);
-    }
-
-    pub(in super::super) fn sample() -> Metrics {
-        Metrics {
-            pad: 16,
-            edit_h: 36,
-            top: 68,
-            row: 52,
-            tile_w: 104,
-            tile_h: 92,
-            label: 20,
-            foot: 64,
-            foot_btn: 40,
-            settings_w: 120,
-        }
-    }
-
-    #[test]
-    fn only_tiles_above_the_footer_are_shown() {
-        let m = sample();
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
-        // (596 - 88) / 92 = 5 rows of (560 - 32) / 104 = 5 columns.
-        assert_eq!((tile_rows(&c, &m), tile_cols(&c, &m)), (5, 5));
-        assert_eq!(view(false, 40, 0, &c, &m), 0..25);
-        assert_eq!(view(false, 7, 0, &c, &m), 0..7);
-        assert_eq!(view(true, 40, 0, &c, &m), 0..9);
-        let foot = footer_rect(&c, &m).top;
-        assert!(tile_rect(24, 0, &c, &m).bottom <= foot);
-        assert!(tile_rect(25, 0, &c, &m).bottom > foot);
-        let tiny = RECT { bottom: 200, ..c };
-        assert_eq!(view(false, 40, 0, &tiny, &m), 0..0);
-    }
-
-    #[test]
-    fn scrolled_tiles_stay_between_heading_and_footer() {
-        let m = sample();
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
-        // 30 pins: the sixth row comes into view one row down.
-        assert_eq!(view(false, 30, 1, &c, &m), 5..30);
-        assert_eq!(tile_rect(5, 1, &c, &m), tile_rect(0, 0, &c, &m));
-        assert!(tile_rect(29, 1, &c, &m).bottom <= footer_rect(&c, &m).top);
-        // A stale offset past the end is pulled back.
-        assert_eq!(view(false, 30, 9, &c, &m), 5..30);
-        assert_eq!(view(true, 30, 9, &c, &m), 0..9);
-    }
-
-    #[test]
-    fn shrinking_pins_clamps_the_offset() {
-        let m = sample();
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 660 };
-        // Scrolled three rows down over 50 pins (10 rows), then the pins shrink to 27 (6 rows).
-        assert_eq!(tile_top(3, 50, &c, &m), 3);
-        let top = tile_top(3, 27, &c, &m);
-        assert_eq!(top, 1);
-        let shown = view(false, 27, top, &c, &m);
-        assert_eq!(shown, 5..27);
-        // The first visible tile sits in the first grid slot, not above the heading.
-        assert_eq!(tile_rect(shown.start, top, &c, &m), tile_rect(0, 0, &c, &m));
-        // Fewer pins than one screen: back to the top.
-        assert_eq!(tile_top(3, 12, &c, &m), 0);
-        assert_eq!(view(false, 12, tile_top(3, 12, &c, &m), &c, &m), 0..12);
-    }
-
-    #[test]
-    fn no_result_row_when_none_fits_above_the_footer() {
-        let m = sample();
-        // 64 footer + 68 top + 16 pad leave 51 px: less than one 52 px row.
-        let c = RECT { left: 0, top: 0, right: 560, bottom: 199 };
-        assert_eq!(max_rows(&c, &m), 0);
-        assert_eq!(view(true, 5, 0, &c, &m), 0..0);
-        assert_eq!(max_rows(&RECT { bottom: 200, ..c }, &m), 1);
-        assert_eq!(max_rows(&RECT { bottom: 50, ..c }, &m), 0);
-    }
-
-    #[test]
-    fn contains_excludes_right_and_bottom_edges() {
-        let r = RECT { left: 10, top: 20, right: 30, bottom: 40 };
-        assert!(contains(&r, POINT { x: 10, y: 20 }));
-        assert!(contains(&r, POINT { x: 29, y: 39 }));
-        assert!(!contains(&r, POINT { x: 30, y: 25 }));
-        assert!(!contains(&r, POINT { x: 15, y: 40 }));
-        assert!(!contains(&r, POINT { x: 9, y: 25 }));
-    }
-}
+#[path = "start_layout_tests.rs"]
+pub(super) mod tests;

@@ -151,7 +151,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     STATE.with(|s| s.borrow_mut().popup_hwnd = p);
     let style = STATE.with(|s| s.borrow().popup_look.as_ref().map(|l| l.st));
     if let Some(st) = style {
-        let framed = material::apply_popover(p, &st);
+        let framed = material::apply_popover(p, &st, st.c.flyout);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             // Only if this popup is still the open one (the frame change sends messages).
@@ -184,7 +184,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
 }
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.
-unsafe fn work_area(bar: HWND) -> (RECT, RECT) {
+pub(crate) unsafe fn work_area(bar: HWND) -> (RECT, RECT) {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let mon = MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY);
     if GetMonitorInfoW(mon, &mut mi).as_bool() {
@@ -195,7 +195,7 @@ unsafe fn work_area(bar: HWND) -> (RECT, RECT) {
 }
 
 /// Outer size of `hwnd` for a client area of `w` x `h`, with its current styles at its DPI.
-unsafe fn outer_size(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
+pub(crate) unsafe fn outer_size(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
     let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
     let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
     let mut r = RECT { left: 0, top: 0, right: w, bottom: h };

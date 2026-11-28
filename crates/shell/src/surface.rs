@@ -160,6 +160,12 @@ impl Frame {
         }
     }
 
+    /// The colour to paint in `pass` for `argb` (0xAARRGGBB) to land at its own alpha. Alpha
+    /// path only: the opaque path has one pass, over black.
+    pub(crate) fn ink(&self, pass: usize, argb: u32) -> COLORREF {
+        rgb(super::alpha::ink(argb, pass))
+    }
+
     /// The colour to paint "background" with in `pass`: `real` on the opaque path, else the
     /// pass colour (`end` lays the real background under the recovered result itself).
     pub(crate) fn bg(&self, pass: usize, real: COLORREF) -> COLORREF {

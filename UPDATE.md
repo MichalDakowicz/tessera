@@ -22,6 +22,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Opens a group slot as a popup, so one slot can hold a whole set of apps
 - Group and overflow popups use the Windows 11 look: rounded corners, shadow, larger rows
 - Group and overflow popups widen to fit long names, and sit 12 px from a floating bar
+- Start menu uses the Windows 11 look: rounded frame, search pill, larger tiles and rows
+- Start centres on the screen when the taskbar is centred, 12 px clear of the bar
 - Adds a Start menu with pinned tiles and search over apps and folders you choose
 - Sorts search results by relevance, name, date modified or size
 - Adds a settings app for theme, taskbar position and size, grids and search folders

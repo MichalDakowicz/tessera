@@ -57,7 +57,7 @@ pub(crate) fn wanted() -> bool {
 /// Paint the edit control `hwnd` fully opaque. The control is asked to render into the buffer
 /// with `WM_PRINTCLIENT`; no STATE borrow is held across that message.
 pub(crate) unsafe fn paint(hwnd: HWND) {
-    let bg = STATE.with(|s| rgb(super::start::field_bg(&s.borrow().pal)));
+    let bg = rgb(super::start::field_colours().0);
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let rc = client_rect(hwnd);
@@ -77,13 +77,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let _ = EndPaint(hwnd, &ps);
 }
 
-/// Draw the search hint into `hdc` (the edit's client area) when the box is empty, in the dim menu
-/// colour. The system cue banner is not used: its colour cannot be set and it vanishes on focus.
+/// Draw the search hint into `hdc` (the edit's client area) when the box is empty, in the style's
+/// placeholder colour. The system cue banner is not used: its colour cannot be set and it vanishes on focus.
 pub(crate) unsafe fn hint(hdc: HDC, hwnd: HWND) {
     if !hint_visible(GetWindowTextLengthW(hwnd), COMPOSING.with(Cell::get)) {
         return;
     }
-    let dim = STATE.with(|s| rgb(s.borrow().pal.menu_text_dim));
+    let dim = rgb(super::start::field_colours().1);
     let mut r = RECT::default();
     // SAFETY: EM_GETRECT fills the RECT the LPARAM points at; `r` outlives the call.
     SendMessageW(hwnd, 0x00B2, None, Some(LPARAM(&mut r as *mut RECT as isize)));

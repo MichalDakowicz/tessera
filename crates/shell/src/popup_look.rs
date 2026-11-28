@@ -90,7 +90,7 @@ pub(crate) unsafe fn reapply() {
     }) else {
         return;
     };
-    look.framed = material::apply_popover(h, &look.st);
+    look.framed = material::apply_popover(h, &look.st, look.st.c.flyout);
     // The frame change sends messages; a popup closed meanwhile drops the new look here.
     let old = STATE.with(|s| {
         let mut s = s.borrow_mut();

@@ -24,7 +24,7 @@ pub(crate) struct Style {
 
 /// All style metrics rounded to whole pixels at the popover's DPI.
 #[derive(Clone, Copy)]
-#[expect(dead_code, reason = "wired in unit 3")]
+#[expect(dead_code, reason = "avatar, card and tray metrics are for later units")]
 pub(crate) struct Px {
     pub radius: i32,
     pub item_radius: i32,

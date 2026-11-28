@@ -1,6 +1,12 @@
 //! Create the Start window and its edit control.
 use super::*;
+use crate::popover::placement::{place, Kind};
+use tessera_core::Centre;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+
+const EM_SETMARGINS: u32 = 0x00D3;
+const EC_LEFTMARGIN: usize = 0x0001;
+const EC_RIGHTMARGIN: usize = 0x0002;
 
 pub(super) unsafe fn show(bar: HWND, button: RECT) {
     if is_open() {
@@ -10,7 +16,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     crate::pointer::hide_tip();
     // Before the menu exists, so the remembered window is the app the user was in.
     let prev = focus::remember();
-    let Some((win, edit, sort, paths, bg)) = create(bar, button) else { return };
+    let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
     START.with(|st| {
@@ -20,17 +26,17 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             index: Vec::new(),
             results: Vec::new(),
             sel: None,
+            keyed: false,
             hover: None,
             top: 0,
             wheel: 0,
             foot_hover: None,
             press: None,
             foot_sel: None,
-            glyph: STATE.with(|s| start_footer::glyph_font(sc(&s.borrow(), 16))),
+            look,
             icons: Default::default(),
             row_subtitle: String::new(),
             icons_pending: false,
-            brush: CreateSolidBrush(bg),
             sort,
             scanning: true,
             closing: false,
@@ -40,37 +46,50 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
         });
     });
     start_scan::spawn(bar, paths, scan, cancel);
-    material::apply(win, false);
     let _ = ShowWindow(win, SW_SHOW);
     let _ = SetForegroundWindow(win);
     let _ = SetFocus(Some(edit));
 }
 
-/// The bar is a live owner on the UI thread.
-unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, COLORREF)> {
-    let (w, h, edge, anchor, sort, paths, font, bg, border) = STATE.with(|s| {
+/// Where Start goes: the work area with its bar-side edge at the visible bar, and the placement
+/// rule the style gives for the bar's alignment.
+unsafe fn placement(bar: HWND, s: &State, st: &popover::Style) -> (Kind, Edge, RECT) {
+    let edge = s.cfg.taskbar.position;
+    let (work, mon) = work_area(bar);
+    let mut bar_rect = RECT::default();
+    let work = match GetWindowRect(bar, &mut bar_rect) {
+        Ok(()) => popover::placement::to_visible_bar(edge, work, mon, bar_rect),
+        Err(_) => work,
+    };
+    (start_kind(s.cfg.taskbar.start_button, st.f.start_centre), edge, work)
+}
+
+/// A centred bar centres Start on the work area, or on its button when the style says so.
+fn start_kind(anchor: Anchor, centre: Centre) -> Kind {
+    match (anchor, centre) {
+        (Anchor::Center, Centre::Anchor) => Kind::Flyout,
+        _ => Kind::Start(anchor),
+    }
+}
+
+/// The bar is a live owner on the UI thread. The window is made hidden, framed by the style
+/// (DWM rounding, border colour, material), then the edit goes into the search pill.
+unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, StartLook)> {
+    let (mut look, sort, paths, (kind, edge, work)) = STATE.with(|s| {
         let s = s.borrow();
-        (
-            sc(&s, 560),
-            sc(&s, 660),
-            s.cfg.taskbar.position,
-            s.cfg.taskbar.start_button,
-            s.cfg.search.sort,
-            if s.cfg.search.enabled { s.cfg.search.index_paths.clone() } else { vec![] },
-            s.font,
-            rgb(field_bg(&s.pal)),
-            // Under glass the border is drawn into the frame instead (see `material::spec`).
-            if material::alpha_on(&s, false) { WINDOW_STYLE(0) } else { WS_BORDER },
-        )
+        let look = StartLook::new(&s);
+        let paths = if s.cfg.search.enabled { s.cfg.search.index_paths.clone() } else { vec![] };
+        let at = placement(bar, &s, &look.st);
+        (look, s.cfg.search.sort, paths, at)
     });
-    let work = work_area(bar)?;
-    let at = menu_rect(work, button, w, h, edge, anchor);
+    let (w, h, gap) = (look.st.m.start_w, look.st.m.start_h, look.st.m.gap);
+    let at = place(kind, edge, work, button, w, h, gap);
     let Ok(hinst) = GetModuleHandleW(None) else { return None };
     let Ok(win) = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         START_CLASS,
         w!(""),
-        WS_POPUP | WS_CLIPCHILDREN | border,
+        WS_POPUP | WS_CLIPCHILDREN,
         at.left,
         at.top,
         at.right - at.left,
@@ -82,12 +101,22 @@ unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec
     ) else {
         return None;
     };
+    // No borrow is held: the frame change sends messages to the (stateless) menu window.
+    look.framed = material::apply_popover(win, &look.st, look.st.c.surface);
+    // `WS_BORDER` on the opaque path takes its width from the client area: grow the window so
+    // the client keeps the style's size, and place it again at that size.
+    let (ow, oh) = outer_size(win, at.right - at.left, at.bottom - at.top);
+    if (ow, oh) != (at.right - at.left, at.bottom - at.top) {
+        let at = place(kind, edge, work, button, ow, oh, gap);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(win, None, at.left, at.top, at.right - at.left, at.bottom - at.top, flags);
+    }
 
-    let (m, pad_x) = STATE.with(|s| {
+    let (m, font) = STATE.with(|s| {
         let s = s.borrow();
-        (metrics(&s), sc(&s, 10))
+        (metrics(&s), pick(look.fonts.body, s.font))
     });
-    let at = edit_pos(&field_rect(&client_rect(win), &m), line_height(font), pad_x);
+    let at = edit_pos(&field_rect(&client_rect(win), &m), line_height(font), &m);
     let Ok(edit) = CreateWindowExW(
         WINDOW_EX_STYLE(0),
         w!("EDIT"),
@@ -106,12 +135,14 @@ unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec
         return None;
     };
     SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+    // No inner margins: the text starts where the style puts it in the pill.
+    SendMessageW(edit, EM_SETMARGINS, Some(WPARAM(EC_LEFTMARGIN | EC_RIGHTMARGIN)), Some(LPARAM(0)));
     // Always open on an empty box, before the subclass can react to it.
     let _ = SetWindowTextW(edit, w!(""));
     let _ = SetWindowSubclass(edit, Some(edit_proc), 1, win.0 as usize);
     start_edit::init();
 
-    Some((win, edit, sort, paths, bg))
+    Some((win, edit, sort, paths, look))
 }
 
 unsafe extern "system" fn edit_proc(
@@ -163,4 +194,17 @@ unsafe fn redraw_edit(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> L
         let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_centred_bar_centres_start_on_the_work_area() {
+        let centre = tessera_core::WINDOWS.flags.start_centre;
+        assert!(matches!(start_kind(Anchor::Center, centre), Kind::Start(Anchor::Center)));
+        assert!(matches!(start_kind(Anchor::Left, centre), Kind::Start(Anchor::Left)));
+        assert!(matches!(start_kind(Anchor::Center, Centre::Anchor), Kind::Flyout));
+    }
 }

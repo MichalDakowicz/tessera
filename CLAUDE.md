@@ -53,10 +53,12 @@ crates/shell   tessera.exe, the resident process.
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
   start_click.rs   Start button click toggle decision from press-start state
-  start_layout.rs  Start menu geometry: metrics, search field, tile and row rects
+  start_layout.rs  Start menu geometry from the popover style: band, pill, header, tile and row rects
   start_scroll.rs  Start pinned tile grid row scrolling and wheel helpers
+  start_look.rs    Start menu resolved popover style, fonts and edit brush; restyle on theme change
   start_window.rs  Start menu wndproc and search box subclass, launch, hit testing
-  start_paint.rs   Start menu painting: search box, tiles, result rows
+  start_paint.rs   Start menu painting: bands, search pill and glyph, then content and footer
+  start_tiles.rs   Start menu content: rounded item fills and focus ring, tiles, result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)
   start_keys.rs    Start menu keyboard movement over tiles, rows and the footer

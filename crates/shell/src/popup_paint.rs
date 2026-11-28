@@ -10,7 +10,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let spec = STATE.with(|s| {
         let s = s.borrow();
         match s.popup_look.as_ref() {
-            Some(l) => material::popover_spec(&s, &l.st, l.framed),
+            Some(l) => material::popover_spec(&s, &l.st, l.framed, l.st.c.flyout),
             None => material::spec(&s, false),
         }
     });
