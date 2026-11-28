@@ -70,6 +70,8 @@ crates/shell   tessera.exe, the resident process.
   start_scan.rs    scan thread result slot and cancellation
   start_icons.rs   Start menu icon cache for result rows
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
+  winpins/blob.rs  Taskband Favorites blob parsing
+  winpins/watch.rs  Windows pin folder and registry change notifications
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
   hicon.rs       reads 32-bit and masked HICON pixels with alpha intact
   logo.rs        GDI+ drawing: bundled Start logo, scaled icons, rounded rects
