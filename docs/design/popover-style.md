@@ -506,6 +506,13 @@ installed apps A to Z under letter headers (tessera has no app category data, so
 cards and no "View" switch). The three sections scroll together with a 2 px thumb. Newly installed
 apps ("Recently added") are not recommended yet.
 
+Recent files are listed only when the shortcut's stored target and its resolved target are both
+existing files on a local fixed drive with no reparse point (symbolic link, junction, mount point
+or cloud placeholder) on the file or any folder above it; launching checks the same attributes
+again without opening the file. Shortcuts are resolved with `SLR_NOSEARCH | SLR_NOTRACK`, so a
+file that was moved or renamed since it was opened is dropped, not recovered: finding it would
+mean searching drives or asking the link tracking service, which could reach a share.
+
 Windows shows "Recommended" (recent files and new apps) and "All" (category cards or a list).
 tessera has no recent-file source today; "All" could reuse the app index the search scan already
 builds. Each is its own unit with its own perf budget (the index is built on open already; recent
