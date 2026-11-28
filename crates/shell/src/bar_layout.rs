@@ -16,13 +16,24 @@ impl BarLayout {
         Self { client, groups, buttons }
     }
 
-    fn get(client: RECT, s: &State) -> Ref<'_, Self> {
+    /// The callback may share the cached layout and must not pump window messages.
+    pub(crate) fn with<T>(client: RECT, s: &State, f: impl FnOnce(&Self) -> T) -> T {
         let cache = &s.layout_cache;
         // Check the size here as well as in WM_SIZE, in case input or paint arrives during a move.
-        if cache.borrow().as_ref().is_none_or(|layout| layout.client != client) {
-            *cache.borrow_mut() = Some(Self::compute(client, s));
+        if let Some(layout) = cache.try_borrow().ok().and_then(|cached| {
+            Ref::filter_map(cached, |entry| entry.as_ref().filter(|layout| layout.client == client)).ok()
+        }) {
+            return f(&layout);
         }
-        Ref::map(cache.borrow(), |layout| layout.as_ref().unwrap())
+
+        let fresh = Self::compute(client, s);
+        let Ok(mut cached) = cache.try_borrow_mut() else {
+            // A re-entrant lookup can see a new client rect while the old layout is in use.
+            return f(&fresh);
+        };
+        *cached = Some(fresh);
+        drop(cached);
+        f(cache.borrow().as_ref().unwrap())
     }
 }
 
@@ -46,17 +57,11 @@ impl State {
     }
 }
 
-/// The activation handler already has a shared state borrow when testing the Start button.
-pub(crate) fn layout<'a>(client: &RECT, s: &'a State) -> Ref<'a, [Btn]> {
-    Ref::map(BarLayout::get(*client, s), |layout| layout.buttons.as_slice())
-}
-
 /// Read state and its current layout together. The callback must not pump window messages.
 pub(crate) fn with_bar_layout<T>(client: RECT, f: impl FnOnce(&State, &BarLayout) -> T) -> T {
     STATE.with(|state| {
         let s = state.borrow();
-        let layout = BarLayout::get(client, &s);
-        f(&s, &layout)
+        BarLayout::with(client, &s, |layout| f(&s, layout))
     })
 }
 
@@ -78,11 +83,27 @@ mod tests {
 
             s.set_active_window(HWND(std::ptr::dangling_mut()));
             assert!(s.layout_cache.get_mut().is_none());
-            drop(BarLayout::get(CLIENT, &s));
+            BarLayout::with(CLIENT, &s, |_| ());
             assert!(s.layout_cache.get_mut().is_some());
 
             s.invalidate_layout_if_resized(RECT { bottom: CLIENT.bottom - 1, ..CLIENT });
             assert!(s.layout_cache.get_mut().is_none());
+        });
+    }
+
+    #[test]
+    fn reentrant_resize_uses_fresh_layout_without_replacing_borrowed_cache() {
+        let resized = RECT { right: 600, bottom: 48, ..CLIENT };
+        with_bar_layout(CLIENT, |s, cached| {
+            BarLayout::with(resized, s, |fresh| {
+                assert_eq!(fresh.client, resized);
+                assert_eq!(fresh.buttons, layout_for(&resized, s, &fresh.groups));
+            });
+            BarLayout::with(CLIENT, s, |layout| assert!(std::ptr::eq(layout, cached)));
+        });
+        with_bar_layout(resized, |s, cached| {
+            assert_eq!(cached.client, resized);
+            assert_eq!(s.layout_cache.borrow().as_ref().unwrap().client, resized);
         });
     }
 

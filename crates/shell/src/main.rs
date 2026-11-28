@@ -72,7 +72,7 @@ mod winpins;
 mod wins;
 
 use bar::*;
-use bar_layout::{layout, with_bar_layout};
+use bar_layout::{with_bar_layout, BarLayout};
 use cfg::*;
 use groups::*;
 use input::*;
