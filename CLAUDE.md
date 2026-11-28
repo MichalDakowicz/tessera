@@ -66,6 +66,7 @@ crates/shell   tessera.exe, the resident process.
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down
   start_user.rs    footer account: display name, initials, account picture (loaded on open)
+  start_tip.rs     footer button tooltips (Settings, Power, account name) in the bar's tip window
   start_privilege.rs  enables the shutdown privilege, aborting the action when it fails
   start_apps.rs    AppsFolder enumeration on the scan thread
   start_shortcut_names.rs  resolves sibling shortcuts' localized names via one Shell folder
