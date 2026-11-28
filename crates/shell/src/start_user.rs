@@ -2,15 +2,17 @@
 //! Loaded when Start opens (one name lookup, one registry read, one small JPEG decode, all well
 //! under a millisecond once warm) and dropped with the menu. The picture comes from the paths
 //! Windows keeps under `HKLM\...\AccountPicture\Users\<SID>`, the files Settings writes to
-//! `%PUBLIC%\AccountPictures\<SID>`. With no picture the footer draws the initials instead.
+//! `%PUBLIC%\AccountPictures\<SID>`. Only files on a local fixed drive are opened, so a path
+//! to a network share cannot stall the menu. With no picture the footer draws the initials.
 
 use super::*;
 use windows::core::{s, PWSTR};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-use windows::Win32::System::WindowsProgramming::GetUserNameW;
+use windows::Win32::System::WindowsProgramming::{GetUserNameW, DRIVE_FIXED};
 
 /// The signed-in account, for the open menu only.
 pub(super) struct Account {
@@ -19,17 +21,33 @@ pub(super) struct Account {
     /// Width of `name` in the caption font, px.
     pub(super) name_w: i32,
     /// The account picture at the avatar size, clipped to a circle.
-    pub(super) pic: Option<logo::Img>,
+    pub(super) pic: Option<logo::Ready>,
 }
 
 /// The sizes Windows saves the account picture in, as `Image<n>` values.
 const SIZES: [i32; 11] = [32, 40, 48, 64, 96, 192, 208, 240, 424, 448, 1080];
 
-/// The saved sizes to try for an avatar `px` wide: the smallest at least that big first (the
-/// least decoding with no upscaling), then the larger ones in case a file is missing.
-fn sizes_for(px: i32) -> &'static [i32] {
-    let first = SIZES.iter().position(|&n| n >= px).unwrap_or(SIZES.len() - 1);
-    &SIZES[first..]
+/// The saved sizes to try for an avatar `px` wide, best first: the smallest at least that big
+/// (the least decoding with no upscaling), the larger ones next in case a file is missing, then
+/// the smaller ones from the largest down, scaled up.
+fn sizes_for(px: i32) -> impl Iterator<Item = i32> {
+    let first = SIZES.iter().position(|&n| n >= px).unwrap_or(SIZES.len());
+    SIZES[first..].iter().chain(SIZES[..first].iter().rev()).copied()
+}
+
+/// The terminated drive root ("C:\") of `path` when it is a plain drive-letter path, the only
+/// kind opened: UNC, `\\?\` and device paths can reach a network share and stall the UI thread.
+fn drive_root(path: &[u16]) -> Option<[u16; 4]> {
+    let ch = |i: usize| path.get(i).and_then(|&c| u8::try_from(c).ok());
+    let d = ch(0).filter(u8::is_ascii_alphabetic)?;
+    (ch(1) == Some(b':') && matches!(ch(2), Some(b'\\' | b'/'))).then_some([d.into(), 58, 92, 0])
+}
+
+/// Whether the picture at `path` lies on a local fixed drive, checked before it is opened.
+unsafe fn is_local(path: &[u16]) -> bool {
+    let Some(root) = drive_root(path) else { return false };
+    // SAFETY: `root` is a terminated "X:\" string that outlives the call; no file is opened.
+    GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED
 }
 
 /// Up to two initials, as Windows shows them: the first letter of the first and the last word.
@@ -55,11 +73,12 @@ pub(super) unsafe fn load(px: i32, font: HFONT) -> Account {
     Account { initials: initials(&name), name_w: wins::text_px(font, &name), name, pic }
 }
 
-/// The first saved picture that loads, scaled to `px` and clipped to a circle.
-unsafe fn picture(sid: &str, px: i32) -> Option<logo::Img> {
+/// The best saved picture on a local fixed drive that loads, scaled to `px`, clipped to a
+/// circle and ready to blit.
+unsafe fn picture(sid: &str, px: i32) -> Option<logo::Ready> {
     let key = wide(&format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}"));
-    sizes_for(px).iter().find_map(|n| {
-        let path = reg_sz(&key, &wide(&format!("Image{n}")))?;
+    sizes_for(px).find_map(|n| {
+        let path = reg_sz(&key, &wide(&format!("Image{n}"))).filter(|p| is_local(p))?;
         logo::circle_from_file(PCWSTR(path.as_ptr()), px)
     })
 }
@@ -144,14 +163,40 @@ mod tests {
         assert_eq!(initials("- -"), "");
     }
 
+    fn order(px: i32) -> Vec<i32> {
+        sizes_for(px).collect()
+    }
+
     #[test]
     fn picture_sizes_start_at_the_smallest_big_enough() {
-        assert_eq!(sizes_for(32)[0], 32);
-        assert_eq!(sizes_for(40)[0], 40);
-        assert_eq!(sizes_for(41)[0], 48);
-        assert_eq!(sizes_for(1)[0], 32);
-        assert_eq!(sizes_for(32).len(), SIZES.len());
-        // Larger than any saved size: only the largest, scaled up.
-        assert_eq!(sizes_for(2000), &[1080]);
+        assert_eq!(order(32)[0], 32);
+        assert_eq!(order(41)[0], 48);
+        assert_eq!(order(1), SIZES);
+        assert_eq!(order(100).len(), SIZES.len());
+    }
+
+    #[test]
+    fn picture_sizes_fall_back_to_the_largest_smaller_one() {
+        // 125 %: a 40 px avatar. Larger files next, then the 32 px one rather than initials.
+        assert_eq!(order(40), [40, 48, 64, 96, 192, 208, 240, 424, 448, 1080, 32]);
+        assert_eq!(order(50), [64, 96, 192, 208, 240, 424, 448, 1080, 48, 40, 32]);
+        // Larger than any saved size: the largest first, scaled up.
+        assert_eq!(order(2000), [1080, 448, 424, 240, 208, 192, 96, 64, 48, 40, 32]);
+    }
+
+    #[test]
+    fn only_drive_letter_paths_are_opened() {
+        let root = |p: &str| drive_root(&wide(p));
+        assert_eq!(root(r"C:\Users\Public\AccountPictures\a.jpg"), Some([67, 58, 92, 0]));
+        assert_eq!(root("d:/pics/a.png"), Some([100, 58, 92, 0]));
+        assert_eq!(root(r"\\server\share\a.jpg"), None);
+        assert_eq!(root(r"\\?\UNC\server\share\a.jpg"), None);
+        assert_eq!(root(r"\\?\C:\a.jpg"), None);
+        assert_eq!(root(r"\\.\PhysicalDrive0"), None);
+        assert_eq!(root(r"\??\C:\a.jpg"), None);
+        assert_eq!(root("C:a.jpg"), None);
+        assert_eq!(root(r"1:\a.jpg"), None);
+        assert_eq!(root("Ą:\\a.jpg"), None);
+        assert_eq!(root(""), None);
     }
 }

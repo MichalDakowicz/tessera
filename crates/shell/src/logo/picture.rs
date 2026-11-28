@@ -1,21 +1,77 @@
 //! A picture file scaled into a premultiplied DIB and clipped to an anti-aliased circle: the
-//! account picture in the Start footer. Loaded once per Start open, dropped on close.
+//! account picture in the Start footer. Loaded once per Start open, kept selected into its own
+//! memory DC so each paint is one `AlphaBlend`, and dropped on close.
 
 use std::ffi::c_void;
 
 use windows::core::PCWSTR;
-use windows::Win32::Graphics::Gdi::{GetObjectW, BITMAP};
+use windows::Win32::Graphics::Gdi::{
+    AlphaBlend, CreateCompatibleDC, DeleteDC, GetObjectW, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP,
+    BLENDFUNCTION, HDC, HGDIOBJ,
+};
 use windows::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromFile, GpBitmap, Status};
 
 use super::{scale, started, Img};
 
-/// The image file at `path` (any format GDI+ reads: JPEG, PNG, BMP) scaled to `px` square and
-/// clipped to a circle. `None` when GDI+ is not started or the file cannot be read.
+/// An image ready to blit: its DIB stays selected into a memory DC of its own from load to
+/// drop, so painting creates no GDI objects.
+pub struct Ready {
+    dc: HDC,
+    old: HGDIOBJ,
+    img: Img,
+}
+
+impl Ready {
+    /// Select `img` into a new memory DC. `None` (and `img` freed) when no DC can be made.
+    ///
+    /// # Safety
+    ///
+    /// `img.bmp` must be a live DIB that is not selected into any other DC.
+    unsafe fn new(img: Img) -> Option<Ready> {
+        let dc = CreateCompatibleDC(None);
+        if dc.is_invalid() {
+            return None;
+        }
+        let old = SelectObject(dc, img.bmp.into());
+        Some(Ready { dc, old, img })
+    }
+
+    /// Blend the image onto `hdc` with its top-left corner at `x`, `y`.
+    ///
+    /// # Safety
+    ///
+    /// `hdc` must be a live GDI device context.
+    pub unsafe fn draw(&self, hdc: HDC, x: i32, y: i32) {
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let px = self.img.px;
+        let _ = AlphaBlend(hdc, x, y, px, px, self.dc, 0, 0, px, px, blend);
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        // SAFETY: `dc` is owned by this `Ready` and deleted once, after the DIB is deselected so
+        // `img` can delete it when it drops next.
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+/// The image file at `path` (any format GDI+ reads: JPEG, PNG, BMP) scaled to `px` square,
+/// clipped to a circle and made ready to blit. `None` when GDI+ is not started or the file
+/// cannot be read.
 ///
 /// # Safety
 ///
 /// GDI+ must be started on this thread and `path` must be a NUL-terminated wide string.
-pub unsafe fn circle_from_file(path: PCWSTR, px: i32) -> Option<Img> {
+pub unsafe fn circle_from_file(path: PCWSTR, px: i32) -> Option<Ready> {
     if !started() || px <= 0 {
         return None;
     }
@@ -34,7 +90,7 @@ pub unsafe fn circle_from_file(path: PCWSTR, px: i32) -> Option<Img> {
     // are `px * px * 4` bytes, owned by `img` and not used by GDI while this runs.
     let bits = std::slice::from_raw_parts_mut(bm.bmBits as *mut u8, (px * px * 4) as usize);
     clip_circle(bits, px);
-    Some(img)
+    Ready::new(img)
 }
 
 /// How much of pixel (`x`, `y`) lies inside the circle inscribed in a `px` square, 0 to 255:

@@ -52,7 +52,7 @@ pub(super) unsafe fn paint(mem: HDC, c: &RECT, m: &Metrics, s: &State, st: &Star
     let mut av = avatar_rect(&r, m);
     SelectObject(mem, pick(look.fonts.caption, fallback).into());
     match &a.pic {
-        Some(pic) => logo::draw(mem, pic, av.left, av.top),
+        Some(pic) => pic.draw(mem, av.left, av.top),
         None => text(mem, &a.initials, &mut av, centred),
     }
     text(mem, &a.name, &mut name_rect(&r, m), DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
