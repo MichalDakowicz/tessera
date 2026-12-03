@@ -50,17 +50,27 @@ pub(super) unsafe fn targets<'a>(
 unsafe fn target(link: &IShellLinkW, lnk: &Path) -> Option<String> {
     let file: IPersistFile = link.cast().ok()?;
     let path = wide(&lnk.to_string_lossy());
-    file.Load(PCWSTR(path.as_ptr()), STGM_READ).ok()?;
+    {
+        #[cfg(test)]
+        let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentLoad);
+        file.Load(PCWSTR(path.as_ptr()), STGM_READ).ok()?;
+    }
     if !path_of(link).is_some_and(|p| local_file(&p)) {
         return None;
     }
     // A failed resolve leaves the stored path, which was just checked and is checked again.
-    let _ = link.Resolve(HWND::default(), RESOLVE);
+    {
+        #[cfg(test)]
+        let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentResolve);
+        let _ = link.Resolve(HWND::default(), RESOLVE);
+    }
     path_of(link).filter(|p| local_file(p))
 }
 
 /// The path the shortcut holds, environment strings expanded; no resolving.
 unsafe fn path_of(link: &IShellLinkW) -> Option<String> {
+    #[cfg(test)]
+    let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentGetPath);
     let mut buf = [0u16; MAX_PATH as usize];
     link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());

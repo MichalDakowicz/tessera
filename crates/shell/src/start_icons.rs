@@ -97,23 +97,33 @@ unsafe fn row_file_icon(path: &str) -> HICON {
 /// to `px` here, outside painting.
 pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
-    get_with(hwnd, Size::Row, path, px, || match path.strip_prefix(APPS_FOLDER) {
+    get_with(hwnd, Size::Row, path, px, || load_row(path, px))
+}
+
+/// Load a row icon with COM and GDI+ initialized.
+pub(super) unsafe fn load_row(path: &str, px: i32) -> Icon {
+    match path.strip_prefix(APPS_FOLDER) {
         Some(id) => match shellimg::from_aumid(id, px) {
             Some(img) => Icon(Some(img)),
             None => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         },
         None => Icon::from_hicon(row_file_icon(path), px),
-    })
+    }
 }
 
 /// A pinned tile's icon: the shell image at the tile size for its target, the same image the
 /// rows and the bar use. `Icon(None)` when the shell has none; the tile then draws its HICON.
 pub(super) unsafe fn tile(hwnd: HWND, target: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
-    get_with(hwnd, Size::Tile, target, px, || match target.strip_prefix(APPS_FOLDER) {
+    get_with(hwnd, Size::Tile, target, px, || load_tile(target, px))
+}
+
+/// Load a tile icon with COM and GDI+ initialized.
+pub(super) unsafe fn load_tile(target: &str, px: i32) -> Icon {
+    match target.strip_prefix(APPS_FOLDER) {
         Some(id) => Icon(shellimg::from_aumid(id, px)),
         None => Icon(shellimg::from_path(&resolve(target), px)),
-    })
+    }
 }
 
 /// The cached `size` icon for `path`, or a fresh one from `load`.

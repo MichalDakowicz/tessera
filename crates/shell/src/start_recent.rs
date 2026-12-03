@@ -60,7 +60,11 @@ pub(super) fn read(cancel: &AtomicBool, px: i32) -> Vec<Recent> {
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_err() {
             return vec![];
         }
-        let found = dedupe(targets(&links, cancel), MAX, cancelled);
+        let found = {
+            #[cfg(test)]
+            let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentTargets);
+            dedupe(targets(&links, cancel), MAX, cancelled)
+        };
         let paths: Vec<&str> = found.iter().map(|(_, p)| p.as_str()).collect();
         let icons = icons(&paths, px, cancel);
         CoUninitialize();

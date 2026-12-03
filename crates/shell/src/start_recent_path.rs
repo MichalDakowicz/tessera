@@ -39,6 +39,8 @@ pub(super) fn local_file(path: &str) -> bool {
 
 /// What `local_file` checks, and whether a cloud reparse point was on the way.
 pub(super) fn local(path: &str) -> Option<Local> {
+    #[cfg(test)]
+    let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentPath);
     let root = local_root(path)?;
     // SAFETY: `root` is a terminated "X:\" string that outlives the call; nothing is opened.
     if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
