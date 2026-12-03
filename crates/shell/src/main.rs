@@ -56,6 +56,7 @@ mod popup;
 mod popup_look;
 mod popup_open;
 mod popup_paint;
+mod popup_prepare;
 mod popup_rows;
 mod reload;
 #[cfg(test)]
@@ -148,6 +149,8 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
     popup_hwnd: HWND,
+    /// The button that anchored the current popup, in screen coordinates.
+    popup_anchor: RECT,
     /// The application window that was active when the popup opened; row clicks toggle against it.
     popup_prev: HWND,
     /// The foreground window and its owner, for Escape to hand focus back safely.
@@ -219,6 +222,7 @@ thread_local! {
         pointer: pointer::Pointer { hover: None, pressed: None },
         popup: None,
         popup_hwnd: HWND::default(),
+        popup_anchor: RECT::default(),
         popup_prev: HWND::default(),
         popup_focus: focus::Saved::NONE,
         popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },

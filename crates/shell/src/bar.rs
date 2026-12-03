@@ -177,7 +177,11 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         // losing activation to it must not hand the focus back first (see `focus::Taker`).
         WM_MOUSEACTIVATE => {
             focus::bar_menu_press((lparam.0 as u32 >> 16) == WM_RBUTTONDOWN);
-            start::start_mouse_activate((lparam.0 as u32 >> 16) == WM_LBUTTONDOWN);
+            let left = (lparam.0 as u32 >> 16) == WM_LBUTTONDOWN;
+            start::start_mouse_activate(left);
+            if left && input::keep_popup_active(hwnd) {
+                return LRESULT(MA_NOACTIVATE as isize);
+            }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_RBUTTONDOWN => {

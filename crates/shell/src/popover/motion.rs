@@ -94,6 +94,11 @@ fn with_run<R>(hwnd: HWND, f: impl FnOnce(&mut Option<Run>) -> R) -> Option<R> {
     })
 }
 
+/// Whether `hwnd` has an open or close animation in flight.
+pub(crate) fn running(hwnd: HWND) -> bool {
+    with_run(hwnd, |_| ()).is_some()
+}
+
 /// Whether `hwnd` is fading out.
 pub(crate) fn closing(hwnd: HWND) -> bool {
     with_run(hwnd, |s| s.as_ref().is_some_and(|s| matches!(s.phase, Phase::Close { .. }))).unwrap_or(false)
