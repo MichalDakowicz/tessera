@@ -20,7 +20,7 @@ impl Home {
     pub(super) fn page_target(&self, sel: Option<usize>, key: VIRTUAL_KEY, lines: &[Line]) -> Option<usize> {
         let valid = || (0..self.len()).filter(|&i| self.ok(i, lines));
         if key == VK_HOME {
-            return valid().next();
+            return (self.starts()[0]..self.len()).find(|&i| self.ok(i, lines)).or_else(|| valid().next());
         }
         if key == VK_END {
             return valid().next_back();

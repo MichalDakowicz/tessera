@@ -216,10 +216,11 @@ fn recommended_columns_fit_a_narrow_menu() {
     assert_eq!(narrow.hit(POINT { x: 300, y }, 0, &lines), None);
     assert_eq!(narrow.hit(POINT { x: -1, y }, 0, &lines), None);
 }
+
 #[test]
 fn page_keys_find_boundaries_and_nearest_row() {
     let (h, lines) = (home(20, false, 5, 10), lines10());
-    assert_eq!(h.page_target(Some(10), VK_HOME, &lines), Some(0));
+    assert_eq!(h.page_target(Some(10), VK_HOME, &lines), Some(1));
     assert_eq!(h.page_target(Some(0), VK_END, &lines), Some(27));
     assert_eq!(h.page_target(Some(27), VK_NEXT, &lines), Some(27));
     assert_eq!(h.page_target(Some(0), VK_PRIOR, &lines), Some(0));

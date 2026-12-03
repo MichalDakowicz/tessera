@@ -125,6 +125,7 @@ fn tab_from_the_footer_enters_the_first_section() {
         Target::Foot(Some(Foot::Settings))
     );
 }
+
 #[test]
 fn boundary_and_page_keys_clamp_results() {
     assert_eq!(navigate(None, 0, 1, VK_PRIOR), None);
