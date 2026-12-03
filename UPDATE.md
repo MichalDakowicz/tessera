@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Shows the Start scroll bar only when the list is taller than the menu
 - Shows Start list icons without the shortcut arrow
 - Uses less memory after changing taskbar settings
 - Avoids opening a stale group popup when pins change

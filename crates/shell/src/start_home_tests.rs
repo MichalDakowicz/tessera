@@ -35,6 +35,17 @@ fn sections_stack_like_the_mockup() {
 }
 
 #[test]
+fn content_that_fits_does_not_scroll() {
+    let h = home(2, false, 0, 1);
+    assert_eq!(h.max_scroll(), 0);
+    // Only the trailing gap past the viewport is not a reason to scroll.
+    let edge = Home { bottom: h.view_bottom + h.m.section_gap, ..h };
+    assert_eq!(edge.max_scroll(), 0);
+    let over = Home { bottom: edge.bottom + 1, ..h };
+    assert_eq!(over.max_scroll(), h.m.section_gap + 1);
+}
+
+#[test]
 fn show_all_expands_and_few_pins_hide_it() {
     let h = home(20, true, 5, 10);
     assert_eq!((h.tiles, h.rec_head), (20, 496));

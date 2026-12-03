@@ -150,9 +150,13 @@ impl Home {
         }
     }
 
-    /// The furthest the content scrolls.
+    /// The furthest the content scrolls: nothing when every row fits, the trailing gap aside.
     pub(super) fn max_scroll(&self) -> i32 {
-        (self.bottom - self.view_bottom).max(0)
+        if start_scroll::needs_thumb(self.bottom, self.m.section_gap, self.view_bottom) {
+            self.bottom - self.view_bottom
+        } else {
+            0
+        }
     }
 
     /// The client's right edge.

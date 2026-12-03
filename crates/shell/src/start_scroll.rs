@@ -20,6 +20,13 @@ pub(super) fn follow(scroll: i32, (top, bottom): (i32, i32), view_top: i32, view
     s.clamp(0, max.max(0))
 }
 
+/// Whether the content really overflows its viewport, so it scrolls and shows a thumb. The content
+/// ends at `bottom`, `pad` px of which is empty room after the last row: that alone is not
+/// something to scroll to, so a list that fits stays still and thumbless.
+pub(super) fn needs_thumb(bottom: i32, pad: i32, view_bottom: i32) -> bool {
+    bottom - pad > view_bottom
+}
+
 /// The thumb's top and bottom on a track `track_top..track_bottom`, for content scrolled by
 /// `scroll` of `max` with the view `view` of `content` px tall; `None` when nothing scrolls.
 pub(super) fn thumb(scroll: i32, max: i32, view: i32, content: i32, track: (i32, i32), min: i32) -> Option<(i32, i32)> {
@@ -63,6 +70,15 @@ mod tests {
         assert_eq!(follow(0, (2000, 2100), 64, 662, 900), 900);
         // Taller than the view: its top shows.
         assert_eq!(follow(0, (100, 1000), 64, 662, 900), 36);
+    }
+
+    #[test]
+    fn thumb_needs_real_overflow() {
+        // Rows end at 600 in a view ending at 640: the 40 px trailing gap overshoots it only.
+        assert!(!needs_thumb(640, 40, 640));
+        assert!(!needs_thumb(660, 40, 640));
+        assert!(needs_thumb(681, 40, 640));
+        assert!(!needs_thumb(0, 40, 640));
     }
 
     #[test]
