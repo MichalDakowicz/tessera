@@ -20,6 +20,7 @@ crates/shell   tessera.exe, the resident process.
   fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
   reload.rs      config diffing and partial reload (pins, palette, material, fonts)
+  reload_memory.rs  headless measurement of resources used by a bar reload and repaint
   theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
@@ -29,6 +30,8 @@ crates/shell   tessera.exe, the resident process.
   groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
   layout_tests.rs  bar geometry unit tests for `layout::compute`
+  bar_layout.rs  cached window groups and client-space geometry for bar paint and input
+  bar_paint_bench.rs  offscreen release benchmark for repeated bar paints
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
   overflow_tests.rs  whole-bar layout tests for titles, shrinking and overflow
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
@@ -59,6 +62,7 @@ crates/shell   tessera.exe, the resident process.
   start_open.rs    Start menu window and edit creation
   start_click.rs   Start button click toggle decision from press-start state
   start_layout.rs  Start menu geometry from the popover style: band, pill, tile parts and row rects
+  start_layout_tests.rs  Start menu geometry unit tests against the Windows popover style
   start_home.rs    Start home view layout: Pinned, Recommended and All sections, flat slot numbers
   start_home_view.rs  home view visible slots, hit testing and scroll-into-view targets
   start_home_keys.rs  home view keyboard movement across sections and into the footer
@@ -91,9 +95,11 @@ crates/shell   tessera.exe, the resident process.
   start_apps.rs    AppsFolder enumeration on the scan thread
   start_shortcut_names.rs  resolves sibling shortcuts' localized names via one Shell folder
   start_scan_profile.rs  ignored release benchmark for profiling Start scan and search
+  start_scan_home_profile.rs  offscreen icon work for Start's initial home view and app batches
   start_scan.rs    scan thread batches (recent files, shortcuts, folders, Store apps, account picture) and cancellation
   start_take.rs    applies scan batches to the open menu, keeping the selection per view
   start_icons.rs   Start menu icon cache for tiles, recent files, All apps and result rows
+  start_icons_tests.rs  unit tests for Start menu icon cache and path classification
   start_icon_load.rs  posted loader for icons missing on screen, scaled before painting
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   winpins/blob.rs  Taskband Favorites blob parsing
@@ -103,6 +109,7 @@ crates/shell   tessera.exe, the resident process.
   logo.rs        GDI+ drawing: scaled icons, rounded rects
   logo/start_mark.rs  bundled Start button pictures (Windows logo and tessera designs)
   logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
+  logo/picture.rs  account picture DIB clipped to an anti-aliased circle for the Start footer
   assets/        tracked images: windows-11.png and start-{hidden-t,cube,split}.png
                  (256 px) for the Start button; hidden-t.ico is the app icon of both
                  exes, embedded through app.rc by each crate's build.rs
@@ -120,38 +127,48 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
 
 ## 1. Current scope (0.1.0, unreleased)
 
-What works now, per `UPDATE.md` and the merged PRs (#1 to #23):
+What works now, per `UPDATE.md` and the merged PRs (#1 to #37):
 
 - App bar on any screen edge (docked or floating with rounded corners and margin) that
   reserves its space; hideable Start button (left or centred) with a selectable picture
-  (`taskbar.start_icon`: Windows, Hidden T, Cube, Split; default Hidden T); hideable clock on a 60 s
-  aligned timer (12/24 h, optional date, Windows region format). Recovers from Explorer
-  restarts, DPI/display changes, and steps aside for fullscreen apps.
+  (`taskbar.start_icon`: `windows` | `hidden_t` | `cube` | `split`, default `hidden_t`,
+  decoded only when shown); Hidden T app icon on both exes; hideable clock on a 60 s aligned
+  timer (12/24 h, optional date, Windows region format). Recovers from Explorer restarts,
+  DPI/display changes, and steps aside for fullscreen apps.
 - Running windows as icon-only or icon + title buttons (vertical on side bars), grouped
   per app and under pinned apps with an active highlight, hover and pressed states on every
-  button, and tessera's own tooltip window (`TesseraTip`) showing the window title, pin name
-  or clock date; overflowing buttons shrink then move into an overflow menu. Shell hook
-  events drive all of it.
+  button, cached bar layout between paints, and tessera's own tooltip window (`TesseraTip`)
+  showing the window title, pin name or clock date; overflowing buttons shrink then move into
+  an overflow menu. Shell hook events drive all of it.
 - Pins: `Pinned` grid in config plus read-only Windows taskbar pins (`sync_windows_pins`).
   Context menu: close, pin, unpin, move left/right, settings, exit. Group and overflow slots
   open a popup in the Windows 11 popover style (rounded corners, shadow, larger rows, widened
-  for long names, 12 DIP from the visible bar (15 px at 125 %)).
+  for long names, 12 DIP from the visible bar (15 px at 125 %)), with stale-pin/reentrancy
+  guards, clean popup swaps (new popup shown before old closes), and open slide/fade + close
+  fade animations (`WS_EX_LAYERED` and timer only while animating; instant when Windows
+  animations are off).
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity, and
   `theme.backdrop` Solid / Acrylic / Mica on bar, popups, and Start (Acrylic/Mica blur
   is unverified on a PC with Windows blur off).
-- Start menu: opens anchored to Start on every edge (with about half the scan CPU), toggles
-  on Start click, closes on Esc and focus loss (handing focus back to the previous app),
-  keyboard navigation (arrows, Tab, Enter); a scrolling home view with two rows of pinned
-  tiles from `StartMenu` grids (Show all expands them), Recommended recent files from the
-  Windows Recent folder (read on the scan thread, honouring `Start_TrackDocs`) and All apps
-  A to Z; search over installed apps, Store apps, and `search.index_paths`, sorted by relevance,
-  name, date or size (with search caret kept clear of the hint). Built on open, dropped on
-  close. Shift+click sends Win key. Windows 11-style footer with tessera settings entry and
-  power menu (lock, sign out, sleep, restart, shut down, with confirmation for sign out,
-  restart and shut down; power actions verified by code review).
-- Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with a
-  Start icon picker), Grids, Search; live reload, external-edit merge, and `config.json.bad` backup on parse error.
+- Start menu: drawn in the Windows 11 popover style, opens anchored to Start on every edge
+  with one foreground ask + one guarded retry (no `AttachThreadInput`) and an open slide/fade
+  + close fade (`WS_EX_LAYERED` and timer only while animating, scan results/uncached icons
+  deferred until slide settles), toggles on Start click, closes on Esc and focus loss
+  (handing focus back to the previous app). Keyboard navigation (arrows, Tab, Home, End,
+  PageUp, PageDown, Enter; focus ring shown after key moves). Scrolling home view with
+  Pinned (`StartMenu` grids, Show all/Show less), Recommended (up to 6 local recent files
+  honouring `Start_TrackDocs`, keeping OneDrive placeholders without downloading, rejecting
+  reparse points) and All apps A to Z; search over installed apps, Store apps, and
+  `search.index_paths`, sorted by relevance, name, date or size (caret kept clear of hint,
+  ellipsis on long paths). Built on open, dropped on close. Shift+click sends Win key.
+  Windows 11-style footer with account picture/name (`start.show_account`, local picture or
+  initials, Lock/Sign out menu), settings gear, and power menu (Sleep, Restart, Shut down,
+  or all five when account is hidden, with confirmation for sign out, restart and shut down;
+  power actions close Start immediately and are verified by code review).
+- Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with
+  Start icon picker), Start (`show_account` toggle), Grids, Search; live reload,
+  external-edit merge, and `config.json.bad` backup on parse error.
 
 In the schema but not honoured by the shell yet. Do not claim these work:
 
