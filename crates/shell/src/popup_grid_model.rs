@@ -1,0 +1,162 @@
+use tessera_core::{Grid, Slot};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FolderContents {
+    Loading,
+    Loaded { items: Vec<Slot>, limited: bool },
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PageKind {
+    Grid,
+    Group,
+    Folder { path: String, contents: FolderContents },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub label: String,
+    pub kind: PageKind,
+    pub columns: usize,
+    pub rows: usize,
+    pub slots: Vec<Slot>,
+    pub focus: Option<Focus>,
+    pub scroll: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Back,
+    Explorer,
+    Tile(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Activation {
+    None,
+    Launch(Slot),
+    OpenExplorer(String),
+    PageChanged,
+}
+
+#[derive(Debug, Default)]
+pub struct Model {
+    pages: Vec<Page>,
+}
+
+impl Page {
+    fn first_focus(&self, has_back: bool) -> Option<Focus> {
+        if has_back {
+            Some(Focus::Back)
+        } else if matches!(self.kind, PageKind::Folder { .. }) {
+            Some(Focus::Explorer)
+        } else {
+            self.slots.iter().position(|s| actionable(s, &self.kind)).map(Focus::Tile)
+        }
+    }
+}
+
+fn actionable(slot: &Slot, kind: &PageKind) -> bool {
+    !matches!(slot, Slot::Empty) && !(matches!(kind, PageKind::Group) && matches!(slot, Slot::Group { .. }))
+}
+
+impl Model {
+    pub fn open_grid(grid: &Grid) -> Self {
+        let mut page = Page {
+            label: grid.name.clone(),
+            kind: PageKind::Grid,
+            columns: usize::from(grid.columns.max(1)),
+            rows: usize::from(grid.rows.max(1)),
+            slots: grid.slots.clone(),
+            focus: None,
+            scroll: 0,
+        };
+        page.focus = page.first_focus(false);
+        Self { pages: vec![page] }
+    }
+
+    pub fn page(&self) -> Option<&Page> {
+        self.pages.last()
+    }
+    pub fn page_mut(&mut self) -> Option<&mut Page> {
+        self.pages.last_mut()
+    }
+    pub fn has_back(&self) -> bool {
+        self.pages.len() > 1
+    }
+    pub fn close(&mut self) {
+        self.pages.clear();
+    }
+    pub fn back(&mut self) -> bool {
+        if self.has_back() {
+            self.pages.pop();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Open a folder page either from the current page or as a new root.
+    pub fn open_folder(&mut self, label: String, path: String, with_back: bool) {
+        if !with_back {
+            self.close();
+        }
+        let mut page = Page {
+            label,
+            kind: PageKind::Folder { path, contents: FolderContents::Loading },
+            columns: 4,
+            rows: 1,
+            slots: Vec::new(),
+            focus: None,
+            scroll: 0,
+        };
+        page.focus = page.first_focus(self.page().is_some());
+        self.pages.push(page);
+    }
+
+    pub fn set_folder_contents(&mut self, contents: FolderContents) -> bool {
+        let Some(page) = self.page_mut() else { return false };
+        let PageKind::Folder { contents: current, .. } = &mut page.kind else { return false };
+        page.slots = match &contents {
+            FolderContents::Loaded { items, .. } => items.clone(),
+            _ => Vec::new(),
+        };
+        *current = contents;
+        if matches!(page.focus, Some(Focus::Tile(i)) if i >= page.slots.len() || !actionable(&page.slots[i], &page.kind))
+        {
+            page.focus = Some(Focus::Explorer);
+        }
+        true
+    }
+
+    pub fn activate(&mut self, focus: Focus) -> Activation {
+        if focus == Focus::Back {
+            return if self.back() { Activation::PageChanged } else { Activation::None };
+        }
+        let Some(page) = self.page() else { return Activation::None };
+        if focus == Focus::Explorer {
+            return match &page.kind {
+                PageKind::Folder { path, .. } => Activation::OpenExplorer(path.clone()),
+                _ => Activation::None,
+            };
+        }
+        let Focus::Tile(index) = focus else { return Activation::None };
+        let Some(slot) = page.slots.get(index).filter(|s| actionable(s, &page.kind)).cloned() else {
+            return Activation::None;
+        };
+        if let Slot::Group { label, items } = slot {
+            let mut child =
+                Page { label, kind: PageKind::Group, columns: 4, rows: 1, slots: items, focus: None, scroll: 0 };
+            child.focus = child.first_focus(true);
+            self.pages.push(child);
+            Activation::PageChanged
+        } else {
+            Activation::Launch(slot)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "popup_grid_model_tests.rs"]
+mod tests;

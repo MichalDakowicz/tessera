@@ -1,0 +1,60 @@
+use super::*;
+use tessera_core::Placement;
+
+fn grid(slots: Vec<Slot>) -> Grid {
+    Grid { name: "grid".into(), placement: Placement::NextToStart, columns: 0, rows: 0, slots }
+}
+fn app() -> Slot {
+    Slot::App { path: "app".into(), label: None }
+}
+fn folder() -> Slot {
+    Slot::Folder { path: "folder".into(), label: None }
+}
+
+#[test]
+fn grid_keeps_holes_and_normalizes_dimensions() {
+    let model = Model::open_grid(&grid(vec![Slot::Empty, app(), folder()]));
+    let page = model.page().unwrap();
+    assert_eq!((page.columns, page.rows, page.focus), (1, 1, Some(Focus::Tile(1))));
+    assert_eq!(page.slots.len(), 3);
+    let mut huge = grid(vec![app()]);
+    huge.columns = 255;
+    huge.rows = 255;
+    assert_eq!(Model::open_grid(&huge).page().unwrap().slots.len(), 1);
+}
+
+#[test]
+fn activation_and_back_preserve_parent() {
+    let group = Slot::Group {
+        label: "group".into(),
+        items: vec![Slot::Empty, app(), Slot::Group { label: "nested".into(), items: vec![] }],
+    };
+    let mut model = Model::open_grid(&grid(vec![group, folder()]));
+    model.page_mut().unwrap().focus = Some(Focus::Tile(0));
+    model.page_mut().unwrap().scroll = 42;
+    assert_eq!(model.activate(Focus::Tile(0)), Activation::PageChanged);
+    assert_eq!(model.activate(Focus::Tile(2)), Activation::None);
+    assert_eq!(model.activate(Focus::Tile(1)), Activation::Launch(app()));
+    assert!(model.back());
+    assert_eq!((model.page().unwrap().focus, model.page().unwrap().scroll), (Some(Focus::Tile(0)), 42));
+    assert_eq!(model.activate(Focus::Tile(1)), Activation::Launch(folder()));
+    assert!(!model.back());
+}
+
+#[test]
+fn folder_states_and_removed_selection() {
+    let mut model = Model::open_grid(&grid(vec![]));
+    model.open_folder("folder".into(), "path".into(), true);
+    assert_eq!(model.page().unwrap().focus, Some(Focus::Back));
+    assert_eq!(model.activate(Focus::Explorer), Activation::OpenExplorer("path".into()));
+    model.set_folder_contents(FolderContents::Loaded { items: vec![app()], limited: true });
+    model.page_mut().unwrap().focus = Some(Focus::Tile(0));
+    model.set_folder_contents(FolderContents::Unavailable);
+    assert_eq!(model.page().unwrap().focus, Some(Focus::Explorer));
+    assert_eq!(model.activate(Focus::Tile(0)), Activation::None);
+    assert!(model.back());
+    assert_eq!(model.page().unwrap().focus, None);
+    model.close();
+    assert!(model.page().is_none());
+    assert!(!model.back());
+}

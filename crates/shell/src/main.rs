@@ -53,6 +53,8 @@ mod pins;
 mod pointer;
 mod popover;
 mod popup;
+#[allow(dead_code)]
+mod popup_grid_model;
 mod popup_look;
 mod popup_open;
 mod popup_paint;

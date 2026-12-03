@@ -52,6 +52,7 @@ crates/shell   tessera.exe, the resident process.
   popup_open_tests.rs  popup open mode, swap order, repeat-click and focus unit tests
   popup_prepare.rs  prepares popup style, geometry and row icons before replacing the window
   popup_swap.rs  shows and paints a popup, destroying the one it replaces only afterwards
+  popup_grid_model.rs  pure grid popup pages and navigation
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
   popup_paint.rs popup painting: group items, window and overflow rows
