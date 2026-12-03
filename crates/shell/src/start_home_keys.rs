@@ -16,6 +16,28 @@ pub(super) enum Move {
 }
 
 impl Home {
+    /// Select the boundary or the item nearest one viewport away in the requested direction.
+    pub(super) fn page_target(&self, sel: Option<usize>, key: VIRTUAL_KEY, lines: &[Line]) -> Option<usize> {
+        let valid = || (0..self.len()).filter(|&i| self.ok(i, lines));
+        if key == VK_HOME {
+            return valid().next();
+        }
+        if key == VK_END {
+            return valid().next_back();
+        }
+        let Some(current) = sel.filter(|&i| self.ok(i, lines)) else { return valid().next() };
+        let r = self.rect(self.slot(current)?, 0);
+        let direction = if key == VK_PRIOR { -1 } else { 1 };
+        let target = r.top + direction * (self.view_bottom - self.view_top).max(1);
+        valid()
+            .filter(|&i| if direction < 0 { i < current } else { i > current })
+            .min_by_key(|&i| {
+                let other = self.rect(self.slot(i).unwrap(), 0);
+                ((other.top - target).abs(), (other.left - r.left).abs())
+            })
+            .or(Some(current))
+    }
+
     fn ok(&self, i: usize, lines: &[Line]) -> bool {
         selectable(self.slot(i), lines)
     }

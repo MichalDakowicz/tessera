@@ -125,3 +125,18 @@ fn tab_from_the_footer_enters_the_first_section() {
         Target::Foot(Some(Foot::Settings))
     );
 }
+#[test]
+fn boundary_and_page_keys_clamp_results() {
+    assert_eq!(navigate(None, 0, 1, VK_PRIOR), None);
+    assert_eq!(navigate(None, 0, 1, VK_NEXT), None);
+    assert_eq!(navigate(Some(2), 5, 1, VK_PRIOR), Some(0));
+    assert_eq!(navigate(Some(2), 5, 1, VK_NEXT), Some(4));
+    assert_eq!(navigate(Some(0), 5, 1, VK_PRIOR), Some(0));
+    assert_eq!(navigate(Some(4), 5, 1, VK_NEXT), Some(4));
+}
+
+#[test]
+fn search_keeps_home_and_end_in_edit() {
+    assert!(!home_end_to_menu(true));
+    assert!(home_end_to_menu(false));
+}

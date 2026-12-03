@@ -60,10 +60,16 @@ pub(super) fn foot_sel() -> Option<Foot> {
     START.with(|st| st.borrow().as_ref().and_then(|st| shown(st.foot_sel, start_footer::order(show, st))))
 }
 
+pub(super) fn home_end_to_menu(searching: bool) -> bool {
+    !searching
+}
+
 fn navigate(sel: Option<usize>, len: usize, cols: usize, key: VIRTUAL_KEY) -> Option<usize> {
     let last = len.checked_sub(1)?;
     let Some(i) = sel else { return Some(0) };
     let next = match key {
+        VK_PRIOR => i.saturating_sub(len.max(1)),
+        VK_NEXT => i.saturating_add(len.max(1)),
         VK_LEFT => i.saturating_sub(1),
         VK_RIGHT => i.saturating_add(1),
         VK_UP => i.saturating_sub(cols),
@@ -113,6 +119,11 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
 /// goes back to the content's selection. Whatever the content selection ends on is scrolled
 /// into view.
 fn home_key(st: &mut Start, h: &Home, key: VIRTUAL_KEY, shift: bool, order: &[Foot]) {
+    if st.foot_sel.is_none() && matches!(key, VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
+        st.sel = h.page_target(st.sel, key, &st.all);
+        st.scroll = if key == VK_HOME { 0 } else { reveal_scroll(h, st.scroll, st.sel, &st.all) };
+        return;
+    }
     match home_target(shown(st.foot_sel, order), st.sel, h, key, shift, order, &st.all) {
         Target::Foot(foot) => st.foot_sel = foot,
         Target::Content(sel) => {
