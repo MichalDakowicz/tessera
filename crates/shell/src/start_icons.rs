@@ -6,6 +6,8 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use windows::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+
 use super::start_search::APPS_FOLDER;
 use super::*;
 
@@ -82,6 +84,39 @@ impl Icon {
     }
 }
 
+/// Whether `path` points to a network location: a UNC path (`\\server\share`, `//server/share`,
+/// `\\?\UNC\...`, `\\.\UNC\...`) or a drive letter whose `drive_type` reports `DRIVE_REMOTE`.
+fn is_network_with(path: &str, drive_type: impl FnOnce([u16; 4]) -> u32) -> bool {
+    let b = path.as_bytes();
+    let sep = |c: u8| c == b'\\' || c == b'/';
+    if b.len() >= 2 && sep(b[0]) && sep(b[1]) {
+        if b.len() >= 4 && matches!(b[2], b'?' | b'.') && sep(b[3]) {
+            let rest = &b[4..];
+            if rest.len() >= 4 && rest[..3].eq_ignore_ascii_case(b"UNC") && sep(rest[3]) {
+                return true;
+            }
+            return drive_letter_root(rest).is_some_and(|root| drive_type(root) == DRIVE_REMOTE);
+        }
+        return true;
+    }
+    drive_letter_root(b).is_some_and(|root| drive_type(root) == DRIVE_REMOTE)
+}
+
+/// Terminated drive root (`"X:\"`) when `b` starts with an ASCII drive letter and `:`.
+fn drive_letter_root(b: &[u8]) -> Option<[u16; 4]> {
+    let d = b.first().copied().filter(u8::is_ascii_alphabetic)?;
+    (b.get(1) == Some(&b':')).then_some([u16::from(d.to_ascii_uppercase()), u16::from(b':'), u16::from(b'\\'), 0])
+}
+
+/// Whether `path` is on a network share or mapped network drive, where shell icon extraction on
+/// the UI thread could block on an unreachable server.
+fn is_network_path(path: &str) -> bool {
+    is_network_with(path, |root| {
+        // SAFETY: `root` is a NUL-terminated "X:\" string that outlives the call.
+        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) }
+    })
+}
+
 /// A row's file icon, or the stock folder, file or app icon when the shell gives none, so a
 /// row never draws without one.
 unsafe fn row_file_icon(path: &str) -> HICON {
@@ -94,7 +129,8 @@ unsafe fn row_file_icon(path: &str) -> HICON {
 }
 
 /// A result row's icon: the shell image for apps, the file's icon for files and folders, scaled
-/// to `px` here, outside painting.
+/// to `px` here, outside painting. Network paths skip shell extraction so an unreachable share
+/// cannot stall the UI thread.
 pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
     get_with(hwnd, Size::Row, path, px, || match path.strip_prefix(APPS_FOLDER) {
@@ -102,6 +138,7 @@ pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
             Some(img) => Icon(Some(img)),
             None => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         },
+        None if is_network_path(path) => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         // The shell item image has no shortcut-arrow overlay, which `SHGetFileInfo` adds to a
         // `.lnk`; the HICON route stays as the fallback for items it cannot image.
         None => match shellimg::from_path(Path::new(path), px) {
@@ -112,12 +149,21 @@ pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
 }
 
 /// A pinned tile's icon: the shell image at the tile size for its target, the same image the
-/// rows and the bar use. `Icon(None)` when the shell has none; the tile then draws its HICON.
+/// rows and the bar use. `Icon(None)` when the shell has none or on a network path; the tile
+/// then draws its HICON.
 pub(super) unsafe fn tile(hwnd: HWND, target: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
     get_with(hwnd, Size::Tile, target, px, || match target.strip_prefix(APPS_FOLDER) {
         Some(id) => Icon(shellimg::from_aumid(id, px)),
-        None => Icon(shellimg::from_path(&resolve(target), px)),
+        None if is_network_path(target) => Icon(None),
+        None => {
+            let p = resolve(target);
+            if is_network_path(&p.to_string_lossy()) {
+                Icon(None)
+            } else {
+                Icon(shellimg::from_path(&p, px))
+            }
+        }
     })
 }
 
@@ -162,49 +208,5 @@ pub(super) fn row_icon<'a>(st: &'a Start, path: &str, px: i32) -> Option<&'a Ico
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A failed extraction must not count as an icon, or it hides the tile's stock fallback.
-    #[test]
-    fn failed_icons_do_not_draw() {
-        // SAFETY: an invalid handle is neither scaled nor freed.
-        assert!(!unsafe { Icon::from_hicon(HICON::default(), 32) }.is_drawable());
-        assert!(!Icon(None).is_drawable());
-        assert!(Icon(None).fits(32), "nothing to resize");
-    }
-
-    #[test]
-    fn trimming_evicts_rows_but_never_tiles() {
-        let mut cache: Cache = Default::default();
-        cache[Size::Tile as usize].insert("app".into(), Rc::new(Icon(None)));
-        for i in 0..96 {
-            cache[Size::Row as usize].insert(format!("row{i}"), Rc::new(Icon(None)));
-        }
-        trim(&mut cache, 1);
-        assert!(cache[Size::Row as usize].is_empty());
-        assert!(cache[Size::Tile as usize].contains_key("app"), "tiles stay while Start is open");
-        cache[Size::Row as usize].insert("a".into(), Rc::new(Icon(None)));
-        trim(&mut cache, 1);
-        assert_eq!(cache[Size::Row as usize].len(), 1, "under the cap nothing goes");
-    }
-
-    /// Only a looked-up tile with no shell image takes the pin icon; one not looked up yet
-    /// waits for the loader, and a drawable one is left alone.
-    #[test]
-    fn only_empty_shell_images_take_the_pin_icon() {
-        assert!(needs_fallback(Some(&Rc::new(Icon(None)))));
-        assert!(!needs_fallback(None));
-        let mut cache: Cache = Default::default();
-        // SAFETY: no pin icon is valid, so nothing is scaled.
-        unsafe { fill_tile_fallbacks(&mut cache, &[], 32) };
-        assert!(cache[Size::Tile as usize].is_empty());
-    }
-
-    #[test]
-    fn rows_and_tiles_use_separate_caches() {
-        let mut cache: Cache = Default::default();
-        cache[Size::Row as usize].insert("apps/a.txt".into(), Rc::new(Icon(None)));
-        assert!(!cache[Size::Tile as usize].contains_key("apps/a.txt"));
-    }
-}
+#[path = "start_icons_tests.rs"]
+mod tests;
