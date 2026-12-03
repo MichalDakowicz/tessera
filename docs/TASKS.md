@@ -46,6 +46,16 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] bar groups/layout rebuilt on every paint and hover (perf)
 - [ ] files over 200 lines (material 377, main 330, logo 294, config/main 279, start_window 276, core/lib 269, winpins 254)
 - [ ] memory stays ~18 MB after heavy config + Start use (fix/heap-retention investigating)
+- [ ] Start Recent: AppData redirected to a network share is not handled
+- [ ] Start Recent: paths with trailing spaces are not normalised
+- [ ] Start Recent: OneDrive folder listing may trigger a cloud fetch
+- [ ] Start Recent: selection does not retarget when the list is truncated
+- [ ] Start Recent: an extra entry can appear after a cancelled scan
+- [ ] Win32 context menus stay light in dark mode
+- [ ] Start open CPU rose to about 0.45 s after unit 6 (was about 0.29 s); being profiled
+- [ ] Start sometimes fails to take foreground on open; fix in progress on fix/start-foreground
+- [ ] start_window.rs and start_recent_path.rs are over the 200-line soft cap
+- [ ] Shell working set grows to about 12-18 MB after heavy config/Start use (fresh 5.5 MB); Windows heap retention
 
 ## 3. Start menu (`feat/start-menu`)
 - [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
