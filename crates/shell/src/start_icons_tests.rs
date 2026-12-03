@@ -80,3 +80,15 @@ fn network_paths_are_detected_without_touching_the_share() {
     assert!(!is_network_with("notepad.exe", no_drive));
     assert!(!is_network_with("", no_drive));
 }
+
+#[test]
+fn shortcuts_are_matched_by_extension_case_insensitively() {
+    assert!(is_shortcut(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\App.lnk"));
+    assert!(is_shortcut(r"C:\Users\me\Desktop\App.LNK"));
+    assert!(is_shortcut(r"C:\Users\me\Desktop\App.Lnk"));
+    assert!(!is_shortcut(r"C:\Windows\notepad.exe"));
+    assert!(!is_shortcut(r"C:\Users\me\notes.lnk.txt"));
+    assert!(!is_shortcut(r"C:\Users\me\lnk"));
+    assert!(!is_shortcut(r"C:\Users\me\.lnk"));
+    assert!(!is_shortcut(""));
+}

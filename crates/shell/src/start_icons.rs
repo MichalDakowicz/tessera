@@ -117,9 +117,19 @@ fn is_network_path(path: &str) -> bool {
     })
 }
 
-/// A row's file icon, or the stock folder, file or app icon when the shell gives none, so a
-/// row never draws without one.
-unsafe fn row_file_icon(path: &str) -> HICON {
+/// Whether `path` is a Windows shortcut (`.lnk`), whose `SHGetFileInfoW` icon carries the
+/// shortcut-arrow overlay.
+fn is_shortcut(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+}
+
+/// A row's fallback icon when the shell item image is unavailable: the stock application icon
+/// for `.lnk` shortcuts (avoiding the shortcut-arrow overlay from `SHGetFileInfoW`), or the
+/// file's icon / stock folder or document icon for other items.
+unsafe fn row_fallback_icon(path: &str) -> HICON {
+    if is_shortcut(path) {
+        return stock_icon(SIID_APPLICATION);
+    }
     let p = Path::new(path);
     let icon = file_icon(p);
     if !icon.is_invalid() {
@@ -140,10 +150,10 @@ pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
         },
         None if is_network_path(path) => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         // The shell item image has no shortcut-arrow overlay, which `SHGetFileInfo` adds to a
-        // `.lnk`; the HICON route stays as the fallback for items it cannot image.
+        // `.lnk`; on failure, `.lnk` uses the stock app icon while other files use `SHGetFileInfo`.
         None => match shellimg::from_path(Path::new(path), px) {
             Some(img) => Icon(Some(img)),
-            None => Icon::from_hicon(row_file_icon(path), px),
+            None => Icon::from_hicon(row_fallback_icon(path), px),
         },
     })
 }
