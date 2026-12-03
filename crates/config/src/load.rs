@@ -170,6 +170,20 @@ mod tests {
     }
 
     #[test]
+    fn unknown_start_icon_opens_clean_without_backup_or_dirty() {
+        let d = dir("unknown-start-icon");
+        let p = d.join("config.json");
+        std::fs::write(&p, r#"{"taskbar":{"start_icon":"star"}}"#).unwrap();
+        let o = open(&p);
+        assert!(o.warning.is_none());
+        assert_eq!(o.save, SaveState::Allowed);
+        assert!(!o.dirty);
+        assert!(!d.join("config.json.bad").exists());
+        assert_eq!(o.cfg.taskbar.start_icon, tessera_core::StartIcon::Other("star".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn failed_backup_blocks_with_retry_only() {
         let d = dir("nocopy");
         let p = d.join("config.json");

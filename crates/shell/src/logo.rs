@@ -1,4 +1,4 @@
-//! Image drawing for the taskbar: the Windows logo from the bundled PNG,
+//! Image drawing for the taskbar: the Start button picture from a bundled PNG,
 //! smoothly scaled icons, and anti-aliased rounded rectangles, all through GDI+.
 //!
 //! GDI+ stays loaded for the life of the process. Every image is scaled once
@@ -13,19 +13,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::*;
-use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 mod picture;
 mod round;
+mod start_mark;
 pub use picture::{circle_from_bytes, Ready};
 pub use round::Round;
+pub use start_mark::{mark_size, render};
 
 /// GDI+ PixelFormat32bppPARGB.
 const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
-
-/// The Windows 11 logo, 96 px square (7.6 KB), with its per-pane gradients.
-const LOGO_PNG: &[u8] = include_bytes!("../assets/windows-11.png");
 
 /// A premultiplied 32-bit bitmap, deleted when dropped.
 pub struct Img {
@@ -129,24 +127,6 @@ unsafe fn scale(src: *mut GpBitmap, px: i32) -> Option<Img> {
         let _ = DeleteObject(bmp.into());
         None
     }
-}
-
-/// The Windows logo scaled to `px`. `None` if GDI+ is unavailable.
-///
-/// # Safety
-///
-/// GDI+ must be started; `LOGO_PNG` is static for the stream lifetime until `scale` finishes.
-pub unsafe fn render(px: i32) -> Option<Logo> {
-    if !started() {
-        return None;
-    }
-    let stream = SHCreateMemStream(Some(LOGO_PNG))?;
-    let mut src: *mut GpBitmap = std::ptr::null_mut();
-    if GdipCreateBitmapFromStream(&stream, &mut src) != Status(0) || src.is_null() {
-        return None;
-    }
-    // GDI+ reads the stream lazily, so scale before the stream is released.
-    scale(src, px)
 }
 
 /// Scale an icon to `px` with bicubic filtering into a premultiplied bitmap. The pixels are

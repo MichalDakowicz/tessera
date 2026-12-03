@@ -276,6 +276,24 @@ mod tests {
     }
 
     #[test]
+    fn unknown_start_icon_survives_unrelated_save() {
+        let d = dir("unknown-icon-save");
+        let p = d.join("config.json");
+        std::fs::write(&p, r#"{"taskbar":{"start_icon":"star"}}"#).unwrap();
+        let o = open(&p);
+        assert!(!o.dirty && o.warning.is_none());
+        let mut cfg = o.cfg;
+        cfg.theme.opacity = 75;
+        let Saved::Done { outcome, .. } = save_to(&p, &mut cfg, o.save, o.disk.as_deref()) else { panic!() };
+        assert_eq!(outcome, Outcome::default());
+        assert!(!d.join("config.json.bad").exists());
+        let on_disk = disk_cfg(&p);
+        assert_eq!(on_disk.theme.opacity, 75);
+        assert_eq!(on_disk.taskbar.start_icon, tessera_core::StartIcon::Other("star".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn unclean_external_edit_is_backed_up_and_reported() {
         let d = dir("unclean");
         let p = d.join("config.json");

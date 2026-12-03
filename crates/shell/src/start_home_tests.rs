@@ -216,3 +216,21 @@ fn recommended_columns_fit_a_narrow_menu() {
     assert_eq!(narrow.hit(POINT { x: 300, y }, 0, &lines), None);
     assert_eq!(narrow.hit(POINT { x: -1, y }, 0, &lines), None);
 }
+
+#[test]
+fn page_keys_find_boundaries_and_nearest_row() {
+    let (h, lines) = (home(20, false, 5, 10), lines10());
+    assert_eq!(h.page_target(Some(10), VK_HOME, &lines), Some(1));
+    assert_eq!(h.page_target(Some(0), VK_END, &lines), Some(27));
+    assert_eq!(h.page_target(Some(27), VK_NEXT, &lines), Some(27));
+    // PageUp at or near the top selects the first tile, not Show all.
+    assert_eq!(h.page_target(Some(0), VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(Some(3), VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(Some(15), VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(None, VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(Some(1), VK_NEXT, &lines), Some(22));
+    let empty = home(0, false, 0, 0);
+    for key in [VK_HOME, VK_END, VK_PRIOR, VK_NEXT] {
+        assert_eq!(empty.page_target(None, key, &[]), None);
+    }
+}
