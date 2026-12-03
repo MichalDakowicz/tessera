@@ -2,16 +2,15 @@
 //!
 //! The bar is `WS_EX_NOACTIVATE`, so a Start click leaves another app in the foreground, and
 //! tessera may only take it under the `SetForegroundWindow` rules: in practice as the process
-//! that received the last input event. Some holders refuse that anyway (a zero-height
-//! ShellExperienceHost `CoreWindow` stuck in front was seen to), and the old order (show
-//! with activation, then ask) left the menu active in its own thread only, where the next
-//! activation change closed it as a focus loss.
+//! that received the last input event. The old order (show with activation, then ask) left the
+//! menu active in its own thread only, where the next activation change closed it as a focus
+//! loss.
 //!
-//! So the menu is shown without activation and asked for the foreground once; a refused call
-//! is retried while sharing the holder thread's input state (`AttachThreadInput`), which puts
-//! this thread on the foreground queue for that one call. Deactivations during that churn are
-//! ignored, and one that arrives shortly after opening with no user input since is taken back
-//! once instead of closing the menu.
+//! So the menu is shown without activation (`SW_SHOWNA`) and asked for the foreground once with
+//! `SetForegroundWindow` (never `AttachThreadInput`, which can deadlock this thread against a
+//! foreign input queue). Deactivations during the open handshake are ignored, and one that
+//! arrives shortly after opening with no user input since is taken back once instead of closing
+//! the menu.
 
 use super::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -22,12 +21,25 @@ const GUARD_MS: u32 = 500;
 /// The menu's opening state, as `WM_ACTIVATE` sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Guard {
-    /// The menu is being brought to the foreground: deactivation now is its own churn.
+    /// The menu is being shown or brought to the foreground: deactivation now is its own churn.
     pub opening: bool,
-    /// `GetTickCount` when the open began, just after the click that asked for it.
+    /// `GetTickCount` when the menu was shown.
     pub opened_at: u32,
     /// A stolen activation was taken back already; the next loss closes the menu.
     pub reclaimed: bool,
+}
+
+impl Guard {
+    /// Initial guard state before `ShowWindow(SW_SHOWNA)` and `bring`.
+    pub(super) const fn opening(opened_at: u32) -> Self {
+        Self { opening: true, opened_at, reclaimed: false }
+    }
+}
+
+/// Current 32-bit Windows tick count (`GetTickCount`), matching `LASTINPUTINFO::dwTime`.
+pub(super) fn now_tick() -> u32 {
+    // SAFETY: `GetTickCount` has no preconditions.
+    unsafe { GetTickCount() }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,63 +66,26 @@ pub(super) fn on_inactive(g: Guard, taker: focus::Taker, now: u32, last_input: u
     }
 }
 
-/// The window holding the foreground when the plain call left it there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Holder {
-    pub tid: u32,
-    pub own_thread: bool,
-    pub hung: bool,
-}
-
-/// The thread to share input state with for a second try. None without a holder (the plain
-/// call is allowed then), for this thread, or for a hung one: sharing its queue would stall
-/// this one.
-pub(super) fn attach_to(h: Option<Holder>) -> Option<u32> {
-    h.filter(|h| h.tid != 0 && !h.own_thread && !h.hung).map(|h| h.tid)
-}
-
 fn with_guard<R>(win: HWND, f: impl FnOnce(&mut Guard) -> R) -> Option<R> {
     START.with(|st| st.borrow_mut().as_mut().filter(|st| st.win == win && !st.closing).map(|st| f(&mut st.guard)))
 }
 
 /// Bring the shown menu `win` to the foreground with the focus in `edit`; whether it got
-/// there. Activation messages are sent to the menu, so no state borrow may be held.
+/// there. Calls `SetForegroundWindow` once and never attaches to another thread's input
+/// queue. Activation messages are sent synchronously, so no `STATE` or `START` borrow may be
+/// held.
 pub(super) unsafe fn bring(win: HWND, edit: HWND) -> bool {
-    with_guard(win, |g| g.opening = true);
-    // SAFETY: windows of this thread; the attach is undone before `join` returns.
-    let _ = SetForegroundWindow(win);
-    if GetForegroundWindow() != win {
-        if let Some(tid) = attach_to(holder()) {
-            join(tid, win);
-        }
+    if with_guard(win, |g| g.opening = true).is_none() {
+        return false;
     }
-    let fg = GetForegroundWindow() == win;
-    if fg {
+    // SAFETY: `win` and `edit` belong to this thread; no `STATE` or `START` borrow is held.
+    let _ = SetForegroundWindow(win);
+    if GetForegroundWindow() == win {
         let _ = SetFocus(Some(edit));
     }
+    let fg = GetForegroundWindow() == win;
     with_guard(win, |g| g.opening = false);
     fg
-}
-
-/// The foreground window's thread, read with plain queries.
-unsafe fn holder() -> Option<Holder> {
-    let h = GetForegroundWindow();
-    if h.0.is_null() {
-        return None;
-    }
-    let tid = GetWindowThreadProcessId(h, None);
-    Some(Holder { tid, own_thread: tid == GetCurrentThreadId(), hung: IsHungAppWindow(h).as_bool() })
-}
-
-/// Ask for the foreground while attached to `tid`'s input state, then detach at once. A call
-/// across an integrity boundary fails and changes nothing.
-unsafe fn join(tid: u32, win: HWND) {
-    let me = GetCurrentThreadId();
-    if AttachThreadInput(me, tid, true).as_bool() {
-        let _ = BringWindowToTop(win);
-        let _ = SetForegroundWindow(win);
-        let _ = AttachThreadInput(me, tid, false);
-    }
 }
 
 /// The menu `win` lost activation to `taker`: what to do about it. A reclaim is counted here
@@ -171,15 +146,5 @@ mod tests {
         let g = Guard { opened_at: u32::MAX - 10, ..OPEN };
         assert_eq!(on_inactive(g, Taker::Foreign, 20, u32::MAX - 20), Inactive::Reclaim);
         assert_eq!(on_inactive(g, Taker::Foreign, 20, 5), Inactive::Close);
-    }
-
-    #[test]
-    fn attaches_only_to_a_live_foreign_thread() {
-        let h = Holder { tid: 42, own_thread: false, hung: false };
-        assert_eq!(attach_to(Some(h)), Some(42));
-        assert_eq!(attach_to(None), None);
-        assert_eq!(attach_to(Some(Holder { own_thread: true, ..h })), None);
-        assert_eq!(attach_to(Some(Holder { hung: true, ..h })), None);
-        assert_eq!(attach_to(Some(Holder { tid: 0, ..h })), None);
     }
 }

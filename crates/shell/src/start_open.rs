@@ -16,7 +16,6 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     crate::pointer::hide_tip();
     // Before the menu exists, so the remembered window is the app the user was in.
     let prev = focus::remember();
-    let opened_at = windows::Win32::System::SystemInformation::GetTickCount();
     let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
     // The account for the footer, unless hidden: a name lookup, no messages pumped. The scan
     // thread reads its picture for an avatar `px` wide.
@@ -28,6 +27,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     });
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
+    let opened_at = start_fg::now_tick();
     START.with(|st| {
         *st.borrow_mut() = Some(Start {
             win,
@@ -53,7 +53,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             scan: Arc::clone(&scan),
             cancel: Arc::clone(&cancel),
             prev,
-            guard: start_fg::Guard { opened_at, ..Default::default() },
+            guard: start_fg::Guard::opening(opened_at),
         });
     });
     start_scan::spawn(bar, paths, avatar, scan, cancel);
