@@ -178,6 +178,9 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
             return false;
         }
     }
+    // Slide and fade in from the bar, unless Windows animations are off. No borrow is held.
+    let travel = STATE.with(|s| popover::animation::travel_px(s.borrow().dpi));
+    popover::motion::open(p, edge, travel);
     let _ = ShowWindow(p, SW_SHOW);
     let _ = SetForegroundWindow(p);
     STATE.with(|s| s.borrow().popup_hwnd == p)

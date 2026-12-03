@@ -16,9 +16,10 @@ fn claim_close(hwnd: HWND) -> bool {
     CLOSING.replace(hwnd) != hwnd
 }
 
-/// Close `hwnd` unless another path already does. Call with no STATE borrow held.
+/// Close `hwnd` unless another path already does: fade it out, or destroy it at once when
+/// animations are off. Call with no STATE borrow held.
 unsafe fn close_once(hwnd: HWND) {
-    if claim_close(hwnd) {
+    if claim_close(hwnd) && !popover::motion::close(hwnd) {
         let _ = DestroyWindow(hwnd);
     }
 }
@@ -31,11 +32,13 @@ pub(crate) unsafe fn repaint() {
     }
 }
 
-/// Close the open popup, if any. `DestroyWindow` pumps messages, so call it with no STATE borrow held.
+/// Close the open popup, if any, at once: a new popup, a reload or a geometry change replaces
+/// it, so it does not fade (one fading out goes now too). `DestroyWindow` pumps messages, so
+/// call it with no STATE borrow held.
 pub(crate) unsafe fn close() {
     let h = STATE.with(|s| s.borrow().popup_hwnd);
-    if !h.0.is_null() {
-        close_once(h);
+    if !h.0.is_null() && (claim_close(h) || popover::motion::closing(h)) {
+        let _ = DestroyWindow(h);
     }
 }
 
@@ -90,7 +93,18 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
 }
 
 pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Fading out: click-through, and no more keys or wheel.
+    let input = matches!(msg, WM_KEYDOWN | WM_MOUSEFIRST..=WM_MOUSELAST);
+    if input && popover::motion::closing(hwnd) {
+        return LRESULT(0);
+    }
     match msg {
+        WM_TIMER if wparam.0 == popover::motion::TIMER => {
+            if popover::motion::tick(hwnd) == popover::motion::Tick::Closed {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             paint_popup(hwnd);
             LRESULT(0)
@@ -180,7 +194,9 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             if claim_close(hwnd) {
                 let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
                 focus::hand_back(prev, focus::Close::Cancel);
-                let _ = DestroyWindow(hwnd);
+                if !popover::motion::close(hwnd) {
+                    let _ = DestroyWindow(hwnd);
+                }
             }
             LRESULT(0)
         }
@@ -190,6 +206,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            popover::motion::stop(hwnd);
             if CLOSING.get() == hwnd {
                 CLOSING.set(HWND::default());
             }
