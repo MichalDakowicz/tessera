@@ -16,6 +16,11 @@ fn claim_close(hwnd: HWND) -> bool {
     CLOSING.replace(hwnd) != hwnd
 }
 
+/// Whether `hwnd` has already started closing (including during its close fade).
+pub(crate) fn is_closing(hwnd: HWND) -> bool {
+    !hwnd.0.is_null() && (CLOSING.get() == hwnd || popover::motion::closing(hwnd))
+}
+
 /// Release only this popup's capture, with no STATE borrow held: this sends WM_CAPTURECHANGED.
 unsafe fn release_capture(hwnd: HWND) {
     if GetCapture() == hwnd {
@@ -272,6 +277,19 @@ mod tests {
         assert!(claim_close(a));
         assert!(!claim_close(a), "a reentrant path must not destroy it again");
         assert!(claim_close(b), "a newer popup is its own close");
+        CLOSING.set(HWND::default());
+    }
+
+    #[test]
+    fn is_closing_tracks_claimed_popup_only() {
+        let a = HWND(0x10 as *mut c_void);
+        let b = HWND(0x20 as *mut c_void);
+        CLOSING.set(HWND::default());
+        assert!(!is_closing(HWND::default()));
+        assert!(!is_closing(a));
+        assert!(claim_close(a));
+        assert!(is_closing(a));
+        assert!(!is_closing(b));
         CLOSING.set(HWND::default());
     }
 }

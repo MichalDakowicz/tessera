@@ -26,6 +26,35 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
     open(bar, 0, pins, wins, button, true);
 }
 
+/// How `open` proceeds once `prepare()` has finished.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenMode {
+    /// Fresh open (or the previous popup was already closing): run the open slide and fade.
+    Animate,
+    /// Replacing an open popup that stayed open through `prepare()`: show without animating.
+    ReplaceNow,
+    /// Started as a replacement, but the previous popup was dismissed or started closing meanwhile.
+    Abort,
+}
+
+/// Decide whether to animate, replace without animation, or abort from the previous popup's state
+/// before (`was_replacing`) and after (`still_open`) message-pumping setup calls.
+fn open_mode(was_replacing: bool, still_open: bool) -> OpenMode {
+    match (was_replacing, still_open) {
+        (false, _) => OpenMode::Animate,
+        (true, true) => OpenMode::ReplaceNow,
+        (true, false) => OpenMode::Abort,
+    }
+}
+
+/// Whether `hwnd` is still the current, visible, non-closing popup.
+unsafe fn is_popup_open(hwnd: HWND) -> bool {
+    !hwnd.0.is_null()
+        && STATE.with(|s| s.borrow().popup_hwnd == hwnd)
+        && IsWindowVisible(hwnd).as_bool()
+        && !popup::is_closing(hwnd)
+}
+
 /// Inherit the previous popup's remembered app and focus if `fg` is still that popup, so
 /// destroying it in `close()` does not lose the window Escape should return focus to.
 fn inherit_focus(fg: HWND) -> Option<(HWND, focus::Saved)> {
@@ -68,10 +97,10 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     }
     let _opening = Opening;
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
-    let replacing = !previous.0.is_null() && IsWindowVisible(previous).as_bool();
+    let was_replacing = is_popup_open(previous);
     // The tip sits above the topmost band; it would cover the popup.
     crate::pointer::hide_tip();
-    if replacing && !overflow && pins.is_empty() && wins.is_empty() && reset_group(previous, pin, button) {
+    if was_replacing && !overflow && pins.is_empty() && wins.is_empty() && reset_group(previous, pin, button) {
         let _ = InvalidateRect(Some(previous), None, false);
         return;
     }
@@ -85,6 +114,11 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     };
     // A replacement's icon lookups can take time. Prepare them with the old popup still visible.
     let content = prepare(pin, &pins, &wins, work.bottom - work.top);
+    // `prepare` can pump messages during shell icon calls. If the previous popup was dismissed
+    // meanwhile, abort and drop the prepared resources rather than taking focus with a new popup.
+    if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {
+        return;
+    }
     let (w, h, gap) = (content.width, content.height, content.look.st.m.gap);
     // Centred on its button along the bar, `gap` from the bar, inside the work area.
     let at = popover::placement::place(popover::placement::Kind::Flyout, edge, work, button, w, h, gap);
@@ -108,6 +142,11 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     ) else {
         return;
     };
+    let mode = open_mode(was_replacing, is_popup_open(previous));
+    if mode == OpenMode::Abort {
+        let _ = DestroyWindow(p);
+        return;
+    }
     // Copy the remembered app and focus while the old popup is still foreground; `close()`
     // destroys it and clears its state before we read the foreground below.
     let inherited = inherit_focus(GetForegroundWindow());
@@ -169,7 +208,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         }
     }
     // A replacement is shown at full opacity in its final position.
-    if !replacing {
+    if mode == OpenMode::Animate {
         let travel = STATE.with(|s| popover::animation::travel_px(s.borrow().dpi));
         popover::motion::open(p, edge, travel);
     }
@@ -254,6 +293,14 @@ mod tests {
             s.popup_focus = focus::Saved::NONE;
         });
         assert_eq!(inherit_focus(HWND::default()), None);
+    }
+
+    #[test]
+    fn open_mode_animates_fresh_replaces_live_and_aborts_dismissed() {
+        assert_eq!(open_mode(false, false), OpenMode::Animate);
+        assert_eq!(open_mode(false, true), OpenMode::Animate);
+        assert_eq!(open_mode(true, true), OpenMode::ReplaceNow);
+        assert_eq!(open_mode(true, false), OpenMode::Abort);
     }
 
     #[test]
