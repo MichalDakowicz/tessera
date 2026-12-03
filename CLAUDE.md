@@ -99,7 +99,8 @@ crates/shell   tessera.exe, the resident process.
   logo/start_mark.rs  bundled Start button pictures (Windows logo and tessera designs)
   logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
   assets/        tracked images: windows-11.png and start-{hidden-t,cube,split}.png
-                 (256 px) for the Start button
+                 (256 px) for the Start button; hidden-t.ico is the app icon of both
+                 exes, embedded through app.rc by each crate's build.rs
 crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Exits when closed.
 ```
 

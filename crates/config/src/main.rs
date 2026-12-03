@@ -23,10 +23,15 @@ mod app;
 use app::App;
 use eframe::egui;
 
+/// The tessera app icon (Hidden T), for the window and its taskbar button.
+const APP_ICON: &[u8] = include_bytes!("../../shell/assets/start-hidden-t.png");
+
 fn main() -> eframe::Result {
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([820.0, 600.0]).with_title("tessera settings"),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([820.0, 600.0]).with_title("tessera settings");
+    // Without this eframe puts its own icon on the window, over the one in the executable.
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(APP_ICON) {
+        viewport = viewport.with_icon(icon);
+    }
+    let opts = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("tessera settings", opts, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
 }
