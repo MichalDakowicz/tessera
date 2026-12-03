@@ -12,8 +12,13 @@ fn fits_outer_frame_at_common_scales() {
 }
 
 #[test]
-fn physical_coordinates_do_not_depend_on_another_monitor_scale() {
+fn centres_in_negative_coordinate_work_area() {
     let work = RectPx { left: -1920, top: 0, right: 0, bottom: 1080 };
     let (x, y, w, h) = fit_window(work, 1.5, [820.0, 600.0], [12, 47, 12, 12]);
     assert_eq!((x, y, w, h), (-1587, 60, 1254, 959));
+}
+
+#[test]
+fn converts_adjusted_rect_to_frame_insets() {
+    assert_eq!(frame_insets(RECT { left: -12, top: -47, right: 12, bottom: 12 }), [12, 47, 12, 12]);
 }
