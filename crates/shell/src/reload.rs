@@ -15,6 +15,8 @@ pub(crate) struct Diff {
     /// Backdrop, opacity, colours, light/dark or the floating shape changed: the window
     /// attributes (and the Acrylic tint, which is the whole visible background) must be set again.
     pub material: bool,
+    /// The Start button picture was switched: only it must be rendered again.
+    pub relogo: bool,
 }
 
 pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
@@ -32,6 +34,7 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
             || a.floating != b.floating
             || (b.floating && a.margin != b.margin),
         material: old.theme != new.theme || a.floating != b.floating,
+        relogo: a.start_icon != b.start_icon,
     }
 }
 
@@ -114,15 +117,15 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     if rebuild {
         rebuild_pin_resources(&cfg);
     }
-    if px != last_px {
-        // Icon size changed (or first run): the logo and window images are stale.
-        let new_logo = logo::render(logo_px);
-        let old_logo = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            s.img_px = px;
-            std::mem::replace(&mut s.start_logo, new_logo)
-        });
+    // Icon size changed (or first run): the logo and window images are stale.
+    let resized = px != last_px;
+    if resized || d.relogo {
+        let new_logo = logo::render(cfg.taskbar.start_icon, logo_px);
+        let old_logo = STATE.with(|s| std::mem::replace(&mut s.borrow_mut().start_logo, new_logo));
         drop(old_logo);
+    }
+    if resized {
+        STATE.with(|s| s.borrow_mut().img_px = px);
         reimage_wins(px);
     }
     if d.redock {
@@ -196,7 +199,10 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.theme.corner_radius = a.theme.corner_radius.wrapping_add(1);
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: false, material: true });
+        assert_eq!(
+            diff(&a, &b),
+            Diff { changed: true, rebuild_pins: false, redock: false, material: true, relogo: false }
+        );
     }
 
     #[test]
@@ -204,7 +210,10 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.taskbar.icon_size = a.taskbar.icon_size.wrapping_add(8);
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: true, material: false });
+        assert_eq!(
+            diff(&a, &b),
+            Diff { changed: true, rebuild_pins: true, redock: true, material: false, relogo: false }
+        );
     }
 
     #[test]
@@ -212,7 +221,19 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.taskbar.position = if a.taskbar.position == Edge::Top { Edge::Left } else { Edge::Top };
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: true, material: false });
+        assert_eq!(
+            diff(&a, &b),
+            Diff { changed: true, rebuild_pins: false, redock: true, material: false, relogo: false }
+        );
+    }
+
+    #[test]
+    fn start_icon_only_redraws_the_logo() {
+        let a = Config::default();
+        let mut b = a.clone();
+        b.taskbar.start_icon = tessera_core::StartIcon::Windows;
+        let d = diff(&a, &b);
+        assert_eq!(d, Diff { changed: true, rebuild_pins: false, redock: false, material: false, relogo: true });
     }
 
     #[test]
@@ -226,7 +247,10 @@ mod tests {
             rows: 1,
             slots: vec![Slot::Empty],
         });
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: true, redock: false, material: false });
+        assert_eq!(
+            diff(&a, &b),
+            Diff { changed: true, rebuild_pins: true, redock: false, material: false, relogo: false }
+        );
         let mut c = a.clone();
         c.taskbar.sync_windows_pins = !a.taskbar.sync_windows_pins;
         assert!(diff(&a, &c).rebuild_pins);
@@ -237,7 +261,10 @@ mod tests {
         let a = Config::default();
         let mut b = a.clone();
         b.theme.opacity = 60;
-        assert_eq!(diff(&a, &b), Diff { changed: true, rebuild_pins: false, redock: false, material: true });
+        assert_eq!(
+            diff(&a, &b),
+            Diff { changed: true, rebuild_pins: false, redock: false, material: true, relogo: false }
+        );
         let mut c = a.clone();
         c.theme.backdrop = tessera_core::Backdrop::Mica;
         assert!(diff(&a, &c).material && !diff(&a, &c).redock);
@@ -253,13 +280,19 @@ mod tests {
         assert!(diff(&a, &e).material);
         let mut f = a.clone();
         f.taskbar.floating = true;
-        assert_eq!(diff(&a, &f), Diff { changed: true, rebuild_pins: false, redock: true, material: true });
+        assert_eq!(
+            diff(&a, &f),
+            Diff { changed: true, rebuild_pins: false, redock: true, material: true, relogo: false }
+        );
         // Margin matters only while floating.
         let mut m = a.clone();
         m.taskbar.margin = a.taskbar.margin + 4;
         assert!(!diff(&a, &m).redock);
         let mut m2 = f.clone();
         m2.taskbar.margin = f.taskbar.margin + 4;
-        assert_eq!(diff(&f, &m2), Diff { changed: true, rebuild_pins: false, redock: true, material: false });
+        assert_eq!(
+            diff(&f, &m2),
+            Diff { changed: true, rebuild_pins: false, redock: true, material: false, relogo: false }
+        );
     }
 }

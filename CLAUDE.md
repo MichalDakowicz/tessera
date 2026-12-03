@@ -95,9 +95,11 @@ crates/shell   tessera.exe, the resident process.
   winpins/watch.rs  Windows pin folder and registry change notifications
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
   hicon.rs       reads 32-bit and masked HICON pixels with alpha intact
-  logo.rs        GDI+ drawing: bundled Start logo, scaled icons, rounded rects
+  logo.rs        GDI+ drawing: scaled icons, rounded rects
+  logo/start_mark.rs  bundled Start button pictures (Windows logo and tessera designs)
   logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
-  assets/        windows-11.png (the only tracked image)
+  assets/        tracked images: windows-11.png and start-{hidden-t,cube,split}.png
+                 (256 px) for the Start button
 crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Exits when closed.
 ```
 
@@ -115,7 +117,8 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
 What works now, per `UPDATE.md` and the merged PRs (#1 to #23):
 
 - App bar on any screen edge (docked or floating with rounded corners and margin) that
-  reserves its space; hideable Start button (left or centred); hideable clock on a 60 s
+  reserves its space; hideable Start button (left or centred) with a selectable picture
+  (`taskbar.start_icon`: Windows, Hidden T, Cube, Split; default Hidden T); hideable clock on a 60 s
   aligned timer (12/24 h, optional date, Windows region format). Recovers from Explorer
   restarts, DPI/display changes, and steps aside for fullscreen apps.
 - Running windows as icon-only or icon + title buttons (vertical on side bars), grouped

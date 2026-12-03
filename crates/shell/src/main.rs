@@ -182,9 +182,10 @@ struct State {
     /// The backdrop that actually took effect (None until the material was applied once); it
     /// differs from the configured one when the system could not apply it.
     effective_backdrop: Option<tessera_core::Backdrop>,
-    /// The Windows logo, rendered from the system SVG at the drawn size.
+    /// The configured Start button picture, scaled to the drawn size.
     start_logo: Option<logo::Logo>,
     /// Icon size in px that `start_logo` and the window images were made at.
+    /// `start_logo` is also remade when the configured picture changes.
     img_px: i32,
 }
 
