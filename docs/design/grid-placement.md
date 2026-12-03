@@ -2,8 +2,8 @@
 
 This proposal makes `next_to_start` and `next_to_tray` usable. An adjacent grid can
 take one taskbar cell, such as an **Agents** button with several app tiles inside.
-A filesystem folder can also be pinned and opened as a grid of its contents.
-Section 7 records the choices on grid presentation, app groups and folder activation.
+A pinned filesystem folder opens in File Explorer by default, with an optional
+contents tile popup. Section 7 records the owner decisions.
 
 ## 1. Current behavior
 
@@ -75,19 +75,11 @@ Omit grids with no non-empty slots. A grid name becomes the button name and tool
 
 ### 2.1 What appears on the bar
 
-- **One button per grid (recommended).** A regular icon-size cell with a stock
-  folder image and the grid name as its tooltip. Click opens the named grid of app,
-  folder or group tiles. An Agents grid always takes one cell, even when it grows.
-  Apps inside are launchers. Their windows continue to appear under the normal
-  taskbar pin or window group. A stock image can be shared across grid buttons.
-- **Inline slots.** A compact run of icon-size buttons in slot order, with empty
-  cells skipped. App slots are regular pins with normal single-window and window-list
-  activation. Folder and group slots each take one cell and can open a tile popup.
-  The adjacent regions use the same fitting rules, with a larger gap between grids.
-  In this option, existing middle pins keep first claim on app windows. If none
-  matches, the first matching adjacent app in visual order owns the windows.
-  Other matches act as launchers. This preserves existing pin behavior when the
-  same program is also in an adjacent grid or synced from Windows.
+Each grid is one regular icon-size button with a stock folder image and the grid
+name as its tooltip. Click opens the named grid of app, folder or group tiles.
+An Agents grid always takes one cell, even when it grows. Apps inside are
+launchers; their windows continue to appear under the normal taskbar pin or
+window group. A stock image can be shared across grid buttons.
 
 ### 2.2 Edges, anchors and visibility
 
@@ -128,8 +120,7 @@ is the existing bar overflow button. The tray region has zero length today.
   remains a separate control.
 
 Use the existing button gap after Start and between cells of the same region.
-Use `max(button_spacing, 8 DIP)` between nonempty adjacent and middle regions and,
-for the inline option, between grids. A gap alone separates regions. If a region
+Use `max(button_spacing, 8 DIP)` between nonempty adjacent and middle regions. A gap alone separates regions. If a region
 has no visible buttons, charge only one gap between its remaining neighbors.
 Keep the existing 12 DIP clearance before the clock or at the unoccupied trailing
 end. With a future tray, use that clearance before the tray-clock reservation.
@@ -207,9 +198,8 @@ closing changes the middle count, with both tray-side buttons still at the end.
 - A group in a new grid opens labeled tiles for its items, defaulting to a maximum
   of four columns limited by the viewport. In a grid popup, it replaces the
   content in the same anchored window and offers Back to restore the previous
-  focused tile and scroll position. A top-level group under the inline option
-  opens directly from its button. Existing `in_taskbar` groups retain their row
-  lists under the recommended rollout. Offer one level of group editing, as today.
+  focused tile and scroll position. Existing `in_taskbar` groups retain their row
+  lists. Offer one level of group editing, as today.
   If a hand-edited nested group is encountered on a group page, display its label
   as disabled. Apps in tiles use the normal launch path.
 - A folder with “Show contents” opens a tile page of immediate children, with
@@ -245,15 +235,14 @@ closing changes the middle count, with both tray-side buttons still at the end.
 ## 4. Config contract and editor
 
 - Keep all placement names, slot tags and dimensions. Adjacent grid buttons use
-  existing settings. If the owner chooses inline placement, use that projection
-  for both placements with the same schema. Start-menu tiles and `in_taskbar`
+  existing settings. Start-menu tiles and `in_taskbar`
   stay on their existing projections. Config reload invalidates button geometry
   and closes a popup whose grid reference may be stale. Give each visible or
   overflowed grid the same `Kind::Grid(index)` identity. Before showing prepared
   content, recheck the generation and invoking button rectangle and discard a stale
   open. Snapshot actions before releasing state borrows for Win32 calls that can
   dispatch messages.
-- For an opt-in folder preview, add `open` to `Slot::Folder` with
+- For the per-folder contents option, add `open` to `Slot::Folder` with
   `#[serde(default)]` and the values `explorer` (default) and `contents`. Omit the
   default on serialization. Update strict key handling and recover an invalid
   `open` value as `explorer` in lenient decoding without losing the folder.
@@ -306,23 +295,31 @@ tests alongside the code, following `layout_tests.rs` and `overflow_tests.rs`.
 Run the repo's Rust checks for each implementation unit. UI checks run separately
 on a test desktop with a fixture config. Record shell performance per integrated unit.
 
-| Unit | Route and files | Verification |
-| --- | --- | --- |
-| 1. Adjacent layout | Logic. `layout.rs`, new `layout_zones.rs`, `layout_tests.rs`. | Rects on four edges × two anchors × four visibility combinations. Empty regions match current rects. |
-| 2. Reserved overflow | Logic. `overflow.rs`, `layout_zones.rs`, `overflow_tests.rs`. | Exact-fit ±1 px, no overlap, stable side priority, correct hidden order, 96/120/144 DPI. |
-| 3. Grid projection | Logic. `bar_layout.rs`, `pins.rs`, `main.rs`, `reload.rs`. | Duplicate names, empty grids, generation invalidation, existing pin and window projection. |
-| 4. Grid cells | UI. `paint.rs`, `pointer.rs`, `input.rs`, `menu.rs`, `tip_text.rs`. | Hover, press and name on all four edges, floating and docked. Rolling window churn leaves trailing alignment intact. |
-| 5. Tile geometry | Logic. New `popup_grid_layout.rs` and tests, reuse `popup_rows.rs` scroll math. | Holes, retained slots, reflow, constrained bounds, scrolling and hit tests. |
-| 6. Grid frame and paint | UI. `popup_open.rs`, `popup_prepare.rs`, `popup_paint.rs`, new `popup_grid_paint.rs`. | Light/dark, Solid/Acrylic/Mica, long labels, edge gap, 100/125/150%, first-frame profile. |
-| 7. Grid activation and focus | UI. `popup.rs`, new `popup_grid_input.rs`, `popup_swap.rs`, `input.rs`. | Arrows through holes, matching press/release, Escape handback, repeat click, More replacement, reload during open. |
-| 8. Group pages | UI. Popup grid model and activation modules from units 5–7. | Group page, Back restores focus and scroll, empty groups, ordinary group and window rows still work. |
-| 9. Folder contract | Logic. `crates/core/src/lib.rs`, `strict.rs`, `crates/config/src/slots.rs`. | Old configs, explicit values, invalid-value recovery, round trip and folder selector. |
-| 10. Folder listing | Logic. New `folder_list.rs`, `start_recent_path.rs`. | Locality, filtering, sorting, cap, continuation cancellation and handle cleanup with fake enumeration. |
-| 11. Folder pages | UI. `pins.rs`, `input.rs`, popup grid content and input modules. | Small, empty, huge, missing and remote folders, Explorer fallback, old Start behavior and cancellation on close. |
-| 12. Grid editor | UI. `grids.rs`, `widgets.rs`, `merge.rs`, `UPDATE.md`. | Both choices save and reload, reordering survives a concurrent slot edit, reserved Pinned behavior. |
+Dependencies below include integration prerequisites and file overlap. Units with no
+dependency path between them can run in parallel without touching the same files;
+coordinate integration in dependency order. New popup modules belong to the unit
+that introduces them; later units modify them only after their dependencies land.
 
-## 7. Owner decisions
+| Unit | Route | Files | Depends on | Verification |
+| --- | --- | --- | --- | --- |
+| 1. Adjacent layout | Logic | `layout.rs`, new `layout_zones.rs`, `layout_tests.rs` | None | Rects on four edges, both anchors and all visibility combinations; empty regions match current rects. |
+| 2. Reserved overflow | Logic | `overflow.rs`, `layout_zones.rs`, `overflow_tests.rs` | 1 | Exact-fit ±1 px, no overlap, side priority, hidden order and 96/120/144 DPI. |
+| 3. Grid projection | Logic | `bar_layout.rs`, `pins.rs`, `main.rs`, `reload.rs` | 2 | Duplicate names, empty grids, generation invalidation and existing projection. |
+| 4. Grid cells | UI | `paint.rs`, `pointer.rs`, `input.rs`, `menu.rs`, `tip_text.rs` | 3 | Hover, press and name on all edges; trailing alignment during window churn. |
+| 5. Tile geometry | Logic | New `popup_grid_layout.rs` and tests; read `popup_rows.rs` scroll math | None | Holes, retained slots, reflow, constrained bounds, scrolling and hit tests. |
+| 6. Grid frame and paint | UI | `popup_open.rs`, `popup_prepare.rs`, `popup_paint.rs`, new `popup_grid_paint.rs` | 3, 5 | Themes, materials, long labels, edge gap, DPI and first-frame profile. |
+| 7. Grid activation and focus | UI | `popup.rs`, new `popup_grid_input.rs`, `popup_swap.rs`, `input.rs` | 4, 6 | Keyboard, press/release, Escape, repeat click, More replacement and reload. |
+| 8. Group pages | UI | `popup_grid_layout.rs`, `popup_grid_paint.rs`, `popup_grid_input.rs` | 7 | Back restores focus and scroll; empty groups and existing group and window rows work. |
+| 9. Folder contract | Logic | `crates/core/src/lib.rs`, `strict.rs`, `crates/config/src/slots.rs` | None | Old configs, explicit values, invalid-value recovery, round trip and selector. |
+| 10. Folder listing | Logic | New `folder_list.rs`, `start_recent_path.rs` | None | Locality, filtering, sorting, cap, cancellation and handle cleanup with fake enumeration. |
+| 11. Folder pages | UI | `pins.rs`, `input.rs`, `popup_grid_layout.rs`, `popup_grid_paint.rs`, `popup_grid_input.rs`, `folder_list.rs` | 8, 9, 10 | Small, empty, huge, missing and remote folders; Explorer default, Start behavior and cancellation. |
+| 12. Grid editor | UI | `grids.rs`, `widgets.rs`, `merge.rs`, `UPDATE.md` | 3 | Choices save and reload, reordering survives concurrent slot edits, reserved Pinned behavior. |
 
-1. What should each adjacent grid show on the bar? A. One button that opens its tile grid (recommended). B. Its slots inline.
-2. Where should app groups switch from rows to tiles? A. In the new adjacent grids only (recommended). B. In adjacent grids and existing taskbar groups.
-3. How should a pinned filesystem folder open? A. File Explorer by default, with a per-folder Show contents option (recommended). B. A contents popup by default, with an Open in File Explorer action.
+## 7. Decisions (2026-12-03, owner)
+
+1. Each `next_to_start` or `next_to_tray` grid is one bar button that opens a
+   popup tile grid.
+2. Tile popups are used for the new adjacent grids only. Existing taskbar group
+   popups keep their window rows.
+3. A pinned filesystem folder opens in File Explorer by default. Its per-folder
+   **Show contents** setting opens a tile popup of its contents instead.
