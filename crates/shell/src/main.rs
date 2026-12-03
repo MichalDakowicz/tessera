@@ -56,7 +56,9 @@ mod popup;
 mod popup_look;
 mod popup_open;
 mod popup_paint;
+mod popup_prepare;
 mod popup_rows;
+mod popup_swap;
 mod reload;
 #[cfg(test)]
 mod reload_memory;
@@ -148,6 +150,8 @@ struct State {
     popup: Option<(usize, Option<usize>)>,
     /// Window of the open popup; its WM_DESTROY clears the popup state only when it matches.
     popup_hwnd: HWND,
+    /// The button that anchored the current popup, in screen coordinates.
+    popup_anchor: RECT,
     /// The application window that was active when the popup opened; row clicks toggle against it.
     popup_prev: HWND,
     /// The foreground window and its owner, for Escape to hand focus back safely.
@@ -169,9 +173,9 @@ struct State {
     popup_imgs: Vec<Option<logo::Img>>,
     /// Resolved style, row metrics and fonts of the open popup.
     popup_look: Option<Look>,
-    /// The left button went down on the popup and has not been released: the hovered row
-    /// draws pressed.
-    popup_down: bool,
+    /// Row the left button went down on, until released: only that row draws pressed and
+    /// activates on release.
+    popup_down: Option<usize>,
     dpi: u32,
     font: HFONT,
     /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
@@ -220,6 +224,7 @@ thread_local! {
         pointer: pointer::Pointer { hover: None, pressed: None },
         popup: None,
         popup_hwnd: HWND::default(),
+        popup_anchor: RECT::default(),
         popup_prev: HWND::default(),
         popup_focus: focus::Saved::NONE,
         popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },
@@ -230,7 +235,7 @@ thread_local! {
         popup_overflow: false,
         popup_imgs: vec![],
         popup_look: None,
-        popup_down: false,
+        popup_down: None,
         dpi: 96,
         font: HFONT::default(),
         font_aa: HFONT::default(),

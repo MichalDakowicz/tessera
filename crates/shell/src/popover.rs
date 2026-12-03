@@ -12,6 +12,7 @@ use crate::{theme, State};
 
 pub(crate) mod animation;
 pub(crate) mod fonts;
+pub(crate) mod motion;
 pub(crate) mod placement;
 
 /// Pixel metrics and opaque 0xRRGGBB colours, resolved at open for allocation-free paint.

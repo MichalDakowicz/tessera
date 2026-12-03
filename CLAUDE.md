@@ -44,9 +44,14 @@ crates/shell   tessera.exe, the resident process.
   popover.rs     shared popover style resolver and DWM frame
   popover/fonts.rs      on-open GDI font handles owned by a popover
   popover/placement.rs  work-area placement for Start and flyout popovers
-  popover/animation.rs  normalised slide/fade sampling for popover open and close
+  popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
+  popover/motion.rs     runs the animation on a window: layered alpha + move per frame, timer only while running
+  popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window, scroll and input
   popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
+  popup_open_tests.rs  popup open mode, swap order, repeat-click and focus unit tests
+  popup_prepare.rs  prepares popup style, geometry and row icons before replacing the window
+  popup_swap.rs  shows and paints a popup, destroying the one it replaces only afterwards
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
   popup_paint.rs popup painting: group items, window and overflow rows

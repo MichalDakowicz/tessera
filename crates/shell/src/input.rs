@@ -12,6 +12,33 @@ pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
     with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind))
 }
 
+/// Whether clicking bar button `kind` opens a popup (overflow, group pin, or multi-window slot).
+pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
+    match kind {
+        Kind::Overflow => true,
+        Kind::Pin(_) => is_group_pin || win_count > 1,
+        Kind::Win(_) => win_count > 1,
+        Kind::Start | Kind::Clock => false,
+    }
+}
+
+/// Keep an active popup in front through a press on a bar button that opens another popup.
+pub(crate) unsafe fn keep_popup_active(bar: HWND) -> bool {
+    let popup = STATE.with(|s| s.borrow().popup_hwnd);
+    if popup.0.is_null() || GetForegroundWindow() != popup {
+        return false;
+    }
+    let mut p = POINT::default();
+    if GetCursorPos(&mut p).is_err() || !ScreenToClient(bar, &mut p).as_bool() {
+        return false;
+    }
+    with_bar_layout(client_rect(bar), |s, layout| {
+        let Some(k) = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind) else { return false };
+        let is_group_pin = matches!(k, Kind::Pin(i) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
+        button_opens_popup(k, is_group_pin, layout.groups.of_kind(k).len())
+    })
+}
+
 pub(crate) unsafe fn open_start() {
     let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -71,30 +98,27 @@ pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
     }) else {
         return;
     };
-    match target {
-        None => {
-            if let Some(r) = button_screen_rect(hwnd, at) {
-                show_popup(hwnd, i, vec![], r);
-            }
+    if button_opens_popup(Kind::Pin(i), target.is_none(), wins.len()) {
+        if let Some(r) = button_screen_rect(hwnd, at) {
+            let (pin, list) = if target.is_none() { (i, vec![]) } else { (0, wins) };
+            show_popup(hwnd, pin, list, r);
         }
-        Some(t) if wins.is_empty() => {
-            let t = wide(&t);
-            ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
-        }
-        Some(_) => click_windows(hwnd, at, wins, active),
+    } else if let Some(w) = wins.first().copied() {
+        toggle(w, active);
+    } else if let Some(t) = target {
+        let t = wide(&t);
+        ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
     }
 }
 
 /// One window: restore, focus or minimize it. Several: list them in a flyout.
 pub(crate) unsafe fn click_windows(bar: HWND, kind: Kind, wins: Vec<HWND>, active: HWND) {
-    match wins.len() {
-        0 => {}
-        1 => toggle(wins[0], active),
-        _ => {
-            if let Some(r) = button_screen_rect(bar, kind) {
-                show_popup(bar, 0, wins, r);
-            }
+    if button_opens_popup(Kind::Win(0), false, wins.len()) {
+        if let Some(r) = button_screen_rect(bar, kind) {
+            show_popup(bar, 0, wins, r);
         }
+    } else if let Some(w) = wins.first().copied() {
+        toggle(w, active);
     }
 }
 
@@ -114,6 +138,20 @@ mod tests {
     use super::*;
     use crate::layout::tests::base;
     use crate::layout::{compute, LayoutIn};
+
+    #[test]
+    fn button_opens_popup_matches_only_popup_opening_slots() {
+        assert!(button_opens_popup(Kind::Overflow, false, 0));
+        assert!(button_opens_popup(Kind::Pin(0), true, 0), "group pin always opens a popup");
+        assert!(!button_opens_popup(Kind::Pin(0), false, 0), "unopened app pin launches");
+        assert!(!button_opens_popup(Kind::Pin(0), false, 1), "single-window pin toggles");
+        assert!(button_opens_popup(Kind::Pin(0), false, 2), "multi-window pin opens a list");
+        assert!(!button_opens_popup(Kind::Win(0), false, 0));
+        assert!(!button_opens_popup(Kind::Win(0), false, 1), "single unpinned window toggles");
+        assert!(button_opens_popup(Kind::Win(0), false, 2), "multi-window group opens a list");
+        assert!(!button_opens_popup(Kind::Start, true, 3));
+        assert!(!button_opens_popup(Kind::Clock, true, 3));
+    }
 
     #[test]
     fn hidden_items_are_the_rest_in_bar_order() {

@@ -6,6 +6,11 @@ use super::*;
 pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
+    // A replaced popup keeps its last frame; the shared surface now belongs to its replacement.
+    if popup::superseded(hwnd) {
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
     let c = client_rect(hwnd);
     let spec = STATE.with(|s| {
         let s = s.borrow();
@@ -46,7 +51,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             SetTextColor(hdc, rgb(p.text));
             let view = s.popup_view;
             let shown = view.rows(len);
-            let hover_fill = if s.popup_down { p.flyout_pressed } else { p.flyout_hover };
+            let hover_fill = if hover.is_some() && s.popup_down == hover { p.flyout_pressed } else { p.flyout_hover };
             // All of this pass's rounded fills go first, through one GDI+ graphics that is
             // deleted before any GDI icon or text is drawn, so GDI+ cannot paint over them later.
             let hovered = hover.filter(|i| shown.contains(i) && *i < len).map(|i| rows.rect(view, i, c.right));

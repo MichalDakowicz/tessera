@@ -529,6 +529,14 @@ Open with a roughly 167 ms slide and fade (`anim: true`). Close with a shorter f
 zero travel. Stop the timer when either animation ends. Query `SystemParametersInfo` with
 `SPI_GETCLIENTAREAANIMATION` and skip both animations when the setting is off.
 
+Built (`feat/popover-animation`): open slides 40 DIP from the bar on any edge with the decelerate
+curve and a linear fade over 167 ms; close fades in place over 100 ms (from the current opacity
+when an open is cut short). The window is layered only while it animates and faded with one
+constant alpha plus a `SetWindowPos` move per frame, so no frame repaints the content; one repaint
+follows when the layered style comes off (`popover/motion.rs`). While opening, input works as
+usual (the content moves with the window); while closing, the window is click-through and takes
+no keys. Closes for geometry, reload or a replacing popup stay instant.
+
 ### Unit 8 — config app (when a second style exists; scope `config`)
 
 Dropdown on the Appearance page writing `theme.popover_style`.

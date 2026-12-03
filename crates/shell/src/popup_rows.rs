@@ -3,7 +3,7 @@
 //! `popover::placement::place`.
 
 use std::ops::Range;
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{POINT, RECT};
 
 use crate::popover::Px;
 
@@ -136,6 +136,14 @@ impl Rows {
         RECT { left: self.pad, top, right: w - self.pad, bottom: top + self.row }
     }
 
+    /// The row whose rect contains client point `p` in a popup `w` wide.
+    pub fn hit(self, view: View, p: POINT, w: i32, len: usize) -> Option<usize> {
+        if p.x < self.pad || p.x >= w - self.pad {
+            return None;
+        }
+        view.hit(p.y, self.pad, self.row, len)
+    }
+
     /// The overlay scroll thumb in a `w` x `h` popup, or None when every row fits.
     pub fn thumb(self, view: View, len: usize, w: i32, h: i32) -> Option<RECT> {
         if len <= view.shown || len == 0 {
@@ -149,6 +157,11 @@ impl Rows {
         let right = w - self.thumb_inset;
         Some(RECT { left: right - self.thumb_w, top: bottom - size, right, bottom })
     }
+}
+
+/// The row a left-button release activates: only when press and release hit the same row.
+pub(crate) fn release_row(pressed: Option<usize>, released: Option<usize>) -> Option<usize> {
+    pressed.filter(|&p| Some(p) == released)
 }
 
 #[cfg(test)]
@@ -267,5 +280,26 @@ mod tests {
         let (w, h) = (300, r.height(3));
         let button = rect(900, 1040, 960, 1080);
         assert_eq!(place(Kind::Flyout, Edge::Bottom, work, button, w, h, m.gap), rect(780, 1017 - h, 1080, 1017));
+    }
+
+    #[test]
+    fn row_hit_and_release_require_the_same_row_rect() {
+        let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
+        let v = View::new(6, 3 * r.row, r.row).scrolled(2, 6);
+        let w = 240;
+        let pt = |x, y| POINT { x, y };
+        let row3 = r.rect(v, 3, w);
+        assert_eq!(r.hit(v, pt(row3.left, row3.top), w, 6), Some(3));
+        assert_eq!(r.hit(v, pt(row3.right - 1, row3.bottom - 1), w, 6), Some(3));
+        // Left/right padding and outside the shown rows do not hit.
+        assert_eq!(r.hit(v, pt(row3.left - 1, row3.top), w, 6), None);
+        assert_eq!(r.hit(v, pt(row3.right, row3.top), w, 6), None);
+        assert_eq!(r.hit(v, pt(100, r.pad - 1), w, 6), None);
+        assert_eq!(r.hit(v, pt(100, r.pad + 3 * r.row), w, 6), None);
+        // Same row activates; sliding onto another row or outside cancels.
+        assert_eq!(release_row(Some(3), Some(3)), Some(3));
+        assert_eq!(release_row(Some(3), Some(2)), None);
+        assert_eq!(release_row(Some(3), None), None);
+        assert_eq!(release_row(None, Some(3)), None);
     }
 }

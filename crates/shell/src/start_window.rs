@@ -73,7 +73,24 @@ unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 }
 
 pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Closing or fading out: the menu is click-through and takes no more keys or mouse input.
+    let input = matches!(msg, WM_START_KEY | WM_MOUSEFIRST..=WM_MOUSELAST);
+    if input && is_closing(hwnd) {
+        return LRESULT(0);
+    }
     match msg {
+        WM_TIMER if wparam.0 == popover::motion::TIMER => {
+            use popover::motion::Tick;
+            match popover::motion::tick(hwnd) {
+                Tick::Opened => start_take::apply_ready(hwnd),
+                Tick::Closed => {
+                    // SAFETY: the fade of this thread's menu ended; no borrow is held.
+                    let _ = DestroyWindow(hwnd);
+                }
+                Tick::Running | Tick::Idle => {}
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             start_paint::paint(hwnd);
             LRESULT(0)
@@ -114,17 +131,6 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_ICONS => {
             start_icon_load::load_tiles(hwnd);
-            LRESULT(0)
-        }
-        WM_START_FILES => {
-            // The worker may have posted every batch before this notice is dispatched.
-            let (got, picture) = start_take::take(hwnd);
-            if let Some(bytes) = picture {
-                start_user::set_picture(hwnd, &bytes);
-            }
-            if got {
-                recompute(hwnd, false);
-            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -206,6 +212,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            popover::motion::stop(hwnd);
             tooltip::hide();
             let closed = START.with(|st| st.borrow_mut().take_if(|st| st.win == hwnd));
             if let Some(st) = closed {
