@@ -13,7 +13,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
 }
 
 /// Whether clicking bar button `kind` opens a popup (overflow, group pin, or multi-window slot).
-fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
+pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
     match kind {
         Kind::Overflow => true,
         Kind::Pin(_) => is_group_pin || win_count > 1,
@@ -98,30 +98,27 @@ pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
     }) else {
         return;
     };
-    match target {
-        None => {
-            if let Some(r) = button_screen_rect(hwnd, at) {
-                show_popup(hwnd, i, vec![], r);
-            }
+    if button_opens_popup(Kind::Pin(i), target.is_none(), wins.len()) {
+        if let Some(r) = button_screen_rect(hwnd, at) {
+            let (pin, list) = if target.is_none() { (i, vec![]) } else { (0, wins) };
+            show_popup(hwnd, pin, list, r);
         }
-        Some(t) if wins.is_empty() => {
-            let t = wide(&t);
-            ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
-        }
-        Some(_) => click_windows(hwnd, at, wins, active),
+    } else if let Some(w) = wins.first().copied() {
+        toggle(w, active);
+    } else if let Some(t) = target {
+        let t = wide(&t);
+        ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
     }
 }
 
 /// One window: restore, focus or minimize it. Several: list them in a flyout.
 pub(crate) unsafe fn click_windows(bar: HWND, kind: Kind, wins: Vec<HWND>, active: HWND) {
-    match wins.len() {
-        0 => {}
-        1 => toggle(wins[0], active),
-        _ => {
-            if let Some(r) = button_screen_rect(bar, kind) {
-                show_popup(bar, 0, wins, r);
-            }
+    if button_opens_popup(Kind::Win(0), false, wins.len()) {
+        if let Some(r) = button_screen_rect(bar, kind) {
+            show_popup(bar, 0, wins, r);
         }
+    } else if let Some(w) = wins.first().copied() {
+        toggle(w, active);
     }
 }
 
