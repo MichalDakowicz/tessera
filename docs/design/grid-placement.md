@@ -168,10 +168,11 @@ closing changes the middle count, with both tray-side buttons still at the end.
 
 ### 3.1 Content and size
 
-- A grid button opens its configured `rows × columns` matrix, preserving empty
-  cells as holes. Treat zero dimensions as one. Rows after the configured matrix
-  expose any filled slots retained by the editor. Do not materialize trailing
-  empty rows or allocate an array proportional to the declared dimensions.
+- A grid button opens a tile popup whose height is determined by the row containing
+  the last filled slot, subject to the work-area limit. Preserve holes before that
+  slot and trim trailing empty rows. Include filled slots retained after the editor
+  matrix shrinks. Configured rows only bound the editor matrix. Size storage from
+  the retained slots rather than the declared dimensions.
 - Use a labeled Windows 11-style matrix. Borrow the flyout frame and padding
   from popover style §1.6 and the labeled tile metrics from §1.5 and §2. The
   Windows preset uses 4 DIP `flyout_pad`, 96 × 84 `tile_w/h`, a 32 DIP `tile_icon`
@@ -181,7 +182,8 @@ closing changes the middle count, with both tray-side buttons still at the end.
   of 14 DIP for the Back and Open in File Explorer actions.
   [Popover style](popover-style.md#16-flyout-geometry-tray-overflow-measured-applies-to-group-and-overflow-popups),
   [Windows metrics](../../crates/core/src/popover_windows.rs#L3)
-- The tile popup is `columns × tile_w + 2 × flyout_pad` wide. The 240–360 DIP
+- Configured columns set the tile popup width to `columns × tile_w + 2 × flyout_pad`
+  before work-area fitting. Treat zero configured columns as one. The 240–360 DIP
   `flyout_min_w`/`flyout_max_w` bounds are for row lists and do not apply.
 - Choose the number of columns before placing the window. Reduce columns to the
   work-area fit and reflow by original slot index, preserving internal holes.
@@ -281,8 +283,10 @@ closing changes the middle count, with both tray-side buttons still at the end.
   popups. Start-menu folder tiles continue to open in Explorer.
 - Make both placements selectable and remove the current unavailable labels.
   Explain that Start-side grids follow Start and tray-side grids follow the clock
-  end. Explain how rows and columns affect the popup and that shrinking does not
-  delete filled slots. Provide Move earlier/later for adjacent grids in the Grids
+  end. Explain that configured rows only bound the editor matrix and configured
+  columns set the popup width within the available work area. The last filled slot
+  determines the popup height within that area. Shrinking the editor matrix
+  preserves filled slots. Provide Move earlier/later for adjacent grids in the Grids
   page and preserve order across atomic saves and reload merges. `merge.rs` keys
   grids by name and by position among equal names, so reordering two grids with
   the same name can pair them wrongly with an outside edit; the editor asks for a
@@ -393,6 +397,9 @@ the combined layout tests: `next_to_tray` before status, and More with both.
 7. Grid buttons have fitting priority over window buttons.
 8. The config app prompts for a distinct name before moving a grid whose name
    is shared by another grid.
+9. The popup height follows the last filled slot. Trim trailing empty rows and
+   keep holes before that slot. Configured columns set the popup width within the
+   work area, and configured rows only bound the editor matrix.
 
 ## 8. Later
 
