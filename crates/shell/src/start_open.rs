@@ -186,7 +186,6 @@ fn edit_drops_while_closing(msg: u32) -> bool {
         WM_KEYFIRST..=WM_KEYLAST
             | WM_MOUSEFIRST..=WM_MOUSELAST
             | WM_IME_STARTCOMPOSITION
-            | WM_IME_ENDCOMPOSITION
             | WM_IME_COMPOSITION
             | WM_IME_CHAR
             | WM_CUT
@@ -272,6 +271,9 @@ mod tests {
         assert!(edit_drops_while_closing(WM_IME_STARTCOMPOSITION));
         assert!(edit_drops_while_closing(0x0302)); // WM_PASTE
         assert!(edit_drops_while_closing(WM_CONTEXTMENU));
+        assert!(edit_drops_while_closing(0x0286)); // WM_IME_CHAR
+        assert!(!edit_drops_while_closing(WM_IME_ENDCOMPOSITION));
+        assert!(!edit_drops_while_closing(0x0282)); // WM_IME_NOTIFY
         assert!(!edit_drops_while_closing(WM_PAINT));
         assert!(!edit_drops_while_closing(WM_KILLFOCUS));
         assert!(!edit_drops_while_closing(WM_NCDESTROY));
