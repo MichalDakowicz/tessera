@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "path_probe.rs"]
+pub(super) mod path_probe;
+
 pub(crate) fn config_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("tessera")
 }
@@ -25,17 +28,19 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Resolve a bare name like `notepad.exe` through PATH so its icon can load.
+/// Resolve a bare name like `notepad.exe` only through plain files on fixed drives.
 pub(crate) fn resolve(path: &str) -> PathBuf {
     let p = Path::new(path);
-    if p.components().count() > 1 || p.exists() {
+    if !path_probe::is_bare(path) {
         return p.to_path_buf();
     }
-    std::env::var_os("PATH")
+    let search = std::env::var_os("PATH");
+    std::env::current_dir()
+        .ok()
         .into_iter()
-        .flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())
+        .chain(search.iter().flat_map(std::env::split_paths))
         .map(|d| d.join(path))
-        .find(|c| c.exists())
+        .find(|c| path_probe::is_plain_file(&c.to_string_lossy()))
         .unwrap_or_else(|| p.to_path_buf())
 }
 
@@ -45,9 +50,12 @@ pub(crate) fn file_name_lower(p: &Path) -> String {
 
 /// # Safety
 ///
-/// `wp` is NUL-terminated for `SHGetFileInfoW`; the returned `HICON` (when valid) is owned by the
-/// caller and must be freed with `DestroyIcon`.
+/// COM must be initialized. The returned `HICON` (when valid) is owned by the caller and must
+/// be freed with `DestroyIcon`.
 pub(crate) unsafe fn file_icon(p: &Path) -> HICON {
+    if !path_probe::is_fixed(p) {
+        return HICON::default();
+    }
     let wp = wide(&p.to_string_lossy());
     let mut info = SHFILEINFOW::default();
     SHGetFileInfoW(
