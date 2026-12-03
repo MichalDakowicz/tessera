@@ -277,19 +277,23 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
             let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
             let taker = focus::taker(hwnd, lparam, bar);
-            match start_fg::inactive(hwnd, taker) {
-                start_fg::Inactive::Ignore => {}
-                start_fg::Inactive::Reclaim => {
-                    let _ = PostMessageW(Some(hwnd), WM_START_RECLAIM, WPARAM(0), LPARAM(0));
-                }
-                start_fg::Inactive::Close => dismiss(hwnd, focus::Close::Activated(taker)),
+            let act = start_fg::inactive(hwnd, taker);
+            let posted = act == start_fg::Inactive::Reclaim
+                && PostMessageW(Some(hwnd), WM_START_RECLAIM, WPARAM(0), LPARAM(0)).is_ok();
+            if let Some(why) = start_fg::inactive_close(act, taker, posted) {
+                dismiss(hwnd, why);
             }
             LRESULT(0)
         }
         WM_START_RECLAIM => {
             if let Some(edit) = menu_edit(hwnd) {
-                if !start_fg::bring(hwnd, edit) {
-                    dismiss(hwnd, focus::Close::Refused);
+                let outcome = start_fg::reclaim(hwnd, edit);
+                if outcome != start_fg::ReclaimOutcome::Kept {
+                    let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+                    let taker = focus::taker(hwnd, LPARAM(0), bar);
+                    if let Some(why) = start_fg::reclaim_close(outcome, taker) {
+                        dismiss(hwnd, why);
+                    }
                 }
             }
             LRESULT(0)
