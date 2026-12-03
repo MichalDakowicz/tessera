@@ -281,11 +281,21 @@ mod tests {
     }
 
     #[test]
-    fn is_closing_tracks_claimed_popup_only() {
+    fn is_closing_tracks_claimed_and_fading_popups_only() {
         let a = HWND(0x10 as *mut c_void);
         let b = HWND(0x20 as *mut c_void);
         CLOSING.set(HWND::default());
         assert!(!is_closing(HWND::default()));
+        assert!(!is_closing(a));
+        {
+            let _opening = popover::motion::TestRun::open(a);
+            assert!(!is_closing(a), "an open slide is not a close");
+        }
+        {
+            let _fading = popover::motion::TestRun::close(a);
+            assert!(is_closing(a), "a close fade marks the popup closing");
+            assert!(!is_closing(b));
+        }
         assert!(!is_closing(a));
         assert!(claim_close(a));
         assert!(is_closing(a));

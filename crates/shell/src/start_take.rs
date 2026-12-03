@@ -5,10 +5,15 @@
 use super::start_home::{Home, Line, Slot};
 use super::*;
 
+/// Whether `hwnd` is settled enough to apply queued scan batches.
+fn can_apply(hwnd: HWND) -> bool {
+    !popover::motion::running(hwnd)
+}
+
 /// The worker can keep scanning during the slide. Leave its batches queued until the UI
 /// thread can apply them, decode the account picture and repaint without delaying a tick.
 pub(super) unsafe fn apply_ready(hwnd: HWND) {
-    if popover::motion::running(hwnd) {
+    if !can_apply(hwnd) {
         return;
     }
     let (got, picture) = take(hwnd);
@@ -113,6 +118,20 @@ mod tests {
         let row = before.index(Slot::Line(1));
         assert_eq!(next_sel(true, Some(row), (&before, &old), (&after, &new)), Some(row));
         assert_eq!(next_sel(true, Some(40), (&before, &old), (&after, &new)), Some(40), "results may outnumber slots");
+    }
+
+    #[test]
+    fn apply_ready_gate_waits_for_this_windows_animation_only() {
+        let start = HWND(0x10 as *mut c_void);
+        let other = HWND(0x20 as *mut c_void);
+        assert!(can_apply(start));
+        {
+            let _other_run = popover::motion::TestRun::open(other);
+            assert!(can_apply(start), "another popover animating does not block Start");
+            let _start_run = popover::motion::TestRun::open(start);
+            assert!(!can_apply(start), "batches wait while Start's own slide runs");
+        }
+        assert!(can_apply(start), "batches apply once the slide ends");
     }
 
     #[test]

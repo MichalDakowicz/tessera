@@ -12,6 +12,16 @@ pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
     with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind))
 }
 
+/// Whether clicking bar button `kind` opens a popup (overflow, group pin, or multi-window slot).
+fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
+    match kind {
+        Kind::Overflow => true,
+        Kind::Pin(_) => is_group_pin || win_count > 1,
+        Kind::Win(_) => win_count > 1,
+        Kind::Start | Kind::Clock => false,
+    }
+}
+
 /// Keep an active popup in front through a press on a bar button that opens another popup.
 pub(crate) unsafe fn keep_popup_active(bar: HWND) -> bool {
     let popup = STATE.with(|s| s.borrow().popup_hwnd);
@@ -24,12 +34,8 @@ pub(crate) unsafe fn keep_popup_active(bar: HWND) -> bool {
     }
     with_bar_layout(client_rect(bar), |s, layout| {
         let Some(k) = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind) else { return false };
-        match k {
-            Kind::Overflow => true,
-            Kind::Pin(i) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()) => true,
-            Kind::Pin(_) | Kind::Win(_) => layout.groups.of_kind(k).len() > 1,
-            _ => false,
-        }
+        let is_group_pin = matches!(k, Kind::Pin(i) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
+        button_opens_popup(k, is_group_pin, layout.groups.of_kind(k).len())
     })
 }
 
@@ -135,6 +141,20 @@ mod tests {
     use super::*;
     use crate::layout::tests::base;
     use crate::layout::{compute, LayoutIn};
+
+    #[test]
+    fn button_opens_popup_matches_only_popup_opening_slots() {
+        assert!(button_opens_popup(Kind::Overflow, false, 0));
+        assert!(button_opens_popup(Kind::Pin(0), true, 0), "group pin always opens a popup");
+        assert!(!button_opens_popup(Kind::Pin(0), false, 0), "unopened app pin launches");
+        assert!(!button_opens_popup(Kind::Pin(0), false, 1), "single-window pin toggles");
+        assert!(button_opens_popup(Kind::Pin(0), false, 2), "multi-window pin opens a list");
+        assert!(!button_opens_popup(Kind::Win(0), false, 0));
+        assert!(!button_opens_popup(Kind::Win(0), false, 1), "single unpinned window toggles");
+        assert!(button_opens_popup(Kind::Win(0), false, 2), "multi-window group opens a list");
+        assert!(!button_opens_popup(Kind::Start, true, 3));
+        assert!(!button_opens_popup(Kind::Clock, true, 3));
+    }
 
     #[test]
     fn hidden_items_are_the_rest_in_bar_order() {

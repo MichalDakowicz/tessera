@@ -304,6 +304,36 @@ pub(crate) unsafe fn stop(hwnd: HWND) {
 }
 
 #[cfg(test)]
+pub(crate) struct TestRun {
+    hwnd: HWND,
+    id: u64,
+}
+
+#[cfg(test)]
+impl TestRun {
+    pub(crate) fn open(hwnd: HWND) -> Self {
+        Self::start(hwnd, Phase::Open { edge: Edge::Bottom, travel: 16 })
+    }
+
+    pub(crate) fn close(hwnd: HWND) -> Self {
+        Self::start(hwnd, Phase::Close { from: 255 })
+    }
+
+    fn start(hwnd: HWND, phase: Phase) -> Self {
+        let id = next_id();
+        assert!(store(Run { hwnd, id, phase, home: POINT::default(), t0: None, alpha: 255 }));
+        Self { hwnd, id }
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestRun {
+    fn drop(&mut self) {
+        finish(self.hwnd, self.id);
+    }
+}
+
+#[cfg(test)]
 #[path = "motion_profile.rs"]
 mod motion_profile;
 
