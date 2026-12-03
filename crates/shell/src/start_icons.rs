@@ -102,7 +102,12 @@ pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
             Some(img) => Icon(Some(img)),
             None => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         },
-        None => Icon::from_hicon(row_file_icon(path), px),
+        // The shell item image has no shortcut-arrow overlay, which `SHGetFileInfo` adds to a
+        // `.lnk`; the HICON route stays as the fallback for items it cannot image.
+        None => match shellimg::from_path(Path::new(path), px) {
+            Some(img) => Icon(Some(img)),
+            None => Icon::from_hicon(row_file_icon(path), px),
+        },
     })
 }
 
