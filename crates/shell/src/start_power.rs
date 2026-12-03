@@ -100,9 +100,9 @@ pub(super) fn power_items(account_shown: bool) -> &'static [Power] {
 }
 
 /// Show a menu of `items` for the open Start menu `hwnd`, above `button` (client coordinates),
-/// right-aligned to it when `right`, else left-aligned. On a choice, Start closes first, then
-/// the question (if any) is asked, then the action runs. No borrow is held across
-/// TrackPopupMenuEx, MessageBoxW or the action.
+/// right-aligned to it when `right`, else left-aligned. On a choice, Start closes immediately
+/// without fading, then the question (if any) is asked, then the action runs. No borrow is held
+/// across TrackPopupMenuEx, MessageBoxW or the action.
 pub(super) unsafe fn menu(hwnd: HWND, button: RECT, items: &[Power], right: bool) {
     let Ok(menu) = CreatePopupMenu() else { return };
     for &p in items {
@@ -119,7 +119,7 @@ pub(super) unsafe fn menu(hwnd: HWND, button: RECT, items: &[Power], right: bool
     let _ = DestroyMenu(menu);
     let Some(action) = Power::from_cmd(cmd) else { return };
     let owner = GetWindow(hwnd, GW_OWNER).ok();
-    dismiss(hwnd, focus::Close::Launch);
+    dismiss_now(hwnd, focus::Close::Launch);
     if action.confirm().is_none_or(|q| confirmed(owner, q)) {
         act(action, owner);
     }

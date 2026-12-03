@@ -236,6 +236,17 @@ fn should_fade(why: focus::Close, still_fg: bool) -> bool {
 /// Close the menu for `why`. A close that launched nothing hands the foreground back to the
 /// app that had it before the menu opened (see `focus::should_restore`).
 unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
+    dismiss_with(hwnd, why, true);
+}
+
+/// Close the menu for `why` immediately without a close fade (and destroy any fade already
+/// running), so Start is gone before a confirmation dialog or blocking power call.
+pub(super) unsafe fn dismiss_now(hwnd: HWND, why: focus::Close) {
+    dismiss_with(hwnd, why, false);
+    finish_fade();
+}
+
+unsafe fn dismiss_with(hwnd: HWND, why: focus::Close, allow_fade: bool) {
     let state = START.with(|st| {
         let mut st = st.borrow_mut();
         let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
@@ -266,7 +277,7 @@ unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
         return;
     }
     let still_fg = GetForegroundWindow() == hwnd;
-    if !should_fade(why, still_fg) || !popover::motion::close(hwnd) {
+    if !allow_fade || !should_fade(why, still_fg) || !popover::motion::close(hwnd) {
         let _ = DestroyWindow(hwnd);
     }
 }
