@@ -75,6 +75,8 @@ pub struct PopoverMetrics {
     pub foot_gap: u16,
     pub avatar: u16,
     pub glyph: u16,
+    /// The chevron of a section action ("Show all ›").
+    pub chevron: u16,
     pub body_text: u16,
     pub caption_text: u16,
     pub focus_outer: u16,

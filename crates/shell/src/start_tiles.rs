@@ -1,11 +1,9 @@
-//! Start menu content painting in the popover style: rounded item fills with the focus ring,
-//! then the pinned tiles or the search result rows over them, one pass at a time.
+//! Start menu item painting in the popover style: rounded fills with the focus ring, shared
+//! with the home view, and the search result rows over them, one pass at a time.
 
 use std::ops::Range;
 
 use super::*;
-
-const EMPTY_PINS: &str = "Pin items with a Start menu grid in tessera settings";
 
 /// A rounded fill of `r` in `colour` with an optional 1 px `edge`, through the pass's GDI+
 /// graphics; a square GDI fill when GDI+ is not available.
@@ -24,6 +22,18 @@ pub(super) unsafe fn rfill(
             fill(mem, &RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }, colour);
         }
     }
+}
+
+/// Inset `r` along the viewport's top or bottom edge when the item sits inside that edge but
+/// its outer focus ring (`m.ring + m.ring_gap`) would extend under the adjacent band (for
+/// instance, a last row flush with the footer when the list fits without scrolling). Items
+/// partially scrolled past an edge are left alone.
+pub(super) fn fit_ring(r: RECT, view_top: i32, view_bottom: i32, m: &Metrics) -> RECT {
+    let pad = m.ring + m.ring_gap;
+    let top = if r.top >= view_top && r.top - pad < view_top { (view_top + pad).min(r.bottom) } else { r.top };
+    let bottom =
+        if r.bottom <= view_bottom && r.bottom + pad > view_bottom { (view_bottom - pad).max(top) } else { r.bottom };
+    RECT { top, bottom, ..r }
 }
 
 /// An item's hover or pressed `fill`, inside the Fluent focus ring when `ring` (outer colour,
@@ -46,10 +56,9 @@ pub(super) unsafe fn item(
     }
 }
 
-/// The fills of the items in `shown`: pressed under a press in the content, hover under the
-/// mouse or on the selection. A result row's selection gets the accent pill; the focus ring
-/// only shows once the keyboard has moved the selection (`Start::keyed`).
-#[allow(clippy::too_many_arguments)]
+/// The fills of the result rows in `shown`: pressed under a press in the content, hover under
+/// the mouse or on the selection, which also gets the accent pill. The focus ring only shows
+/// once the keyboard has moved the selection (`Start::keyed`).
 pub(super) unsafe fn fills(
     g: &mut Option<logo::Round>,
     mem: HDC,
@@ -57,8 +66,6 @@ pub(super) unsafe fn fills(
     m: &Metrics,
     st: &Start,
     sel: Option<usize>,
-    searching: bool,
-    top: usize,
     shown: Range<usize>,
 ) {
     let k = &st.look.st.c;
@@ -66,7 +73,7 @@ pub(super) unsafe fn fills(
     // The selected item last, so no neighbour's fill covers its ring.
     let last = sel.filter(|i| shown.contains(i));
     for i in shown.filter(|&i| sel != Some(i)).chain(last) {
-        let r = item_rect(i, searching, top, c, m);
+        let r = row_rect(i, c, m);
         let (hot, selected) = (st.hover == Some(i), sel == Some(i));
         let colour = if hot && pressing {
             Some(k.pressed)
@@ -76,48 +83,11 @@ pub(super) unsafe fn fills(
             None
         };
         let ring = (selected && st.keyed).then(|| (rgb(k.focus_outer), rgb(k.surface)));
-        item(g, mem, &r, colour.map(rgb), ring, m);
-        if searching && selected {
-            rfill(g, mem, &pill_rect(&r, m), rgb(k.accent_mark), None, m.pill_w / 2);
+        let box_r = if ring.is_some() { fit_ring(r, m.band, footer_rect(c, m).top, m) } else { r };
+        item(g, mem, &box_r, colour.map(rgb), ring, m);
+        if selected {
+            rfill(g, mem, &pill_rect(&box_r, m), rgb(k.accent_mark), None, m.pill_w / 2);
         }
-    }
-}
-
-/// The "Pinned" header and the tiles on screen (icon over a two-line caption), or a hint when
-/// nothing is pinned.
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn tiles(
-    mem: HDC,
-    c: &RECT,
-    m: &Metrics,
-    s: &State,
-    st: &Start,
-    top: usize,
-    shown: Range<usize>,
-    fallback: HFONT,
-) {
-    let (look, k) = (&st.look, &st.look.st.c);
-    SelectObject(mem, pick(look.fonts.strong, fallback).into());
-    SetTextColor(mem, rgb(k.text));
-    text(mem, "Pinned", &mut header_rect(c, m), DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-    SelectObject(mem, pick(look.fonts.caption, fallback).into());
-    if s.start_tiles.is_empty() {
-        let mut r = RECT { left: m.header_x, top: m.grid_top, right: c.right - m.x, bottom: m.grid_top + m.tile_h };
-        SetTextColor(mem, rgb(k.text_secondary));
-        text(mem, EMPTY_PINS, &mut r, DT_WORDBREAK | DT_NOPREFIX);
-        return;
-    }
-    let px = m.tile_icon;
-    for (i, t) in shown.clone().zip(s.start_tiles.get(shown).unwrap_or_default()) {
-        let r = tile_rect(i, top, c, m);
-        let icon_r = tile_icon_rect(&r, m);
-        // Looked up from the live tile, so a reload since cannot mismatch them.
-        match start_icons::tile_icon(st, t, px).filter(|i| i.is_drawable()) {
-            Some(icon) => icon.draw(mem, &icon_r, px, 0),
-            None => draw_icon(mem, t.icon, &icon_r, px, None),
-        }
-        let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
-        text(mem, &t.label, &mut tile_label_rect(&r, m), flags);
     }
 }
 
@@ -246,5 +216,26 @@ mod tests {
         assert_eq!(app_subtitle(&mut buffer, "first"), "App · first");
         assert_eq!(app_subtitle(&mut buffer, "second"), "App · second");
         assert_eq!(buffer.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn focus_ring_insets_only_when_flush_with_viewport_edges() {
+        let m = start_layout::tests::sample();
+        let pad = m.ring + m.ring_gap;
+        let rect = |top, bottom| RECT { left: 32, top, right: 610, bottom };
+        let (vtop, vbot) = (64, 662);
+
+        // Flush with the footer: bottom inset by the full ring thickness so the outer ring lands at vbot.
+        assert_eq!(fit_ring(rect(622, 662), vtop, vbot, &m), rect(622, 662 - pad));
+        // 1 px clear of the footer: inset only enough to keep the outer ring above vbot.
+        assert_eq!(fit_ring(rect(621, 661), vtop, vbot, &m), rect(621, 662 - pad));
+        // Enough room already: untouched.
+        assert_eq!(fit_ring(rect(619, 659), vtop, vbot, &m), rect(619, 659));
+        // Partially scrolled under the footer: untouched so it clips naturally.
+        assert_eq!(fit_ring(rect(630, 670), vtop, vbot, &m), rect(630, 670));
+        // Flush with the top band: top inset by the ring thickness.
+        assert_eq!(fit_ring(rect(64, 104), vtop, vbot, &m), rect(64 + pad, 104));
+        // Partially scrolled under the top band: untouched.
+        assert_eq!(fit_ring(rect(60, 100), vtop, vbot, &m), rect(60, 100));
     }
 }

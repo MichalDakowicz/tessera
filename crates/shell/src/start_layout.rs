@@ -1,5 +1,5 @@
-//! Start menu geometry from the popover style: the search band and pill, the "Pinned" header,
-//! tile and result row rectangles. Pure maths over `RECT`, apart from reading a font's line
+//! Start menu geometry from the popover style: the search band and pill, tile parts and result
+//! row rectangles. The home view's sections are laid out in `start_home`. Pure maths over `RECT`, apart from reading a font's line
 //! height.
 
 use std::ops::Range;
@@ -35,6 +35,18 @@ pub(super) struct Metrics {
     pub(super) tile_label_gap: i32,
     pub(super) row: i32,
     pub(super) row_icon: i32,
+    /// Space between one section's last row and the next header.
+    pub(super) section_gap: i32,
+    /// Recommended column pitch.
+    pub(super) col_pitch: i32,
+    /// All list row height and icon size.
+    pub(super) list_row: i32,
+    pub(super) list_icon: i32,
+    /// The "Show all" chevron's size.
+    pub(super) chevron: i32,
+    /// Scroll thumb width and its inset from the right edge.
+    pub(super) thumb_w: i32,
+    pub(super) thumb_inset: i32,
     /// Icon inset in a row, and the gap between icon and text.
     pub(super) row_pad: i32,
     /// Corner radius of hover, pressed and focus fills.
@@ -82,6 +94,13 @@ impl Metrics {
             tile_label_gap: p.tile_label_gap,
             row: p.row_h,
             row_icon: p.row_icon,
+            section_gap: p.section_gap,
+            col_pitch: p.col_pitch,
+            list_row: p.list_row,
+            list_icon: p.list_icon,
+            chevron: p.chevron,
+            thumb_w: p.thumb_w,
+            thumb_inset: p.thumb_inset,
             row_pad: (p.list_text_x - p.list_icon) / 2,
             radius: p.item_radius,
             ring: p.focus_outer,
@@ -129,11 +148,6 @@ pub(super) fn edit_pos(field: &RECT, line_h: i32, m: &Metrics) -> RECT {
     RECT { left: field.left + m.field_text_x, top, right, bottom: top + line_h }
 }
 
-/// The "Pinned" header's text box.
-pub(super) fn header_rect(c: &RECT, m: &Metrics) -> RECT {
-    RECT { left: m.header_x, top: m.header_y, right: c.right - m.x, bottom: m.header_y + m.header_h }
-}
-
 /// Whether `p` is inside `r` (right and bottom edges excluded, as for GDI rectangles).
 pub(super) fn contains(r: &RECT, p: POINT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
@@ -159,15 +173,6 @@ pub(super) fn tile_cols(c: &RECT, m: &Metrics) -> usize {
     ((c.right - m.x * 2) / m.tile_w.max(1)).max(1) as usize
 }
 
-/// Tile `i` with tile row `top` scrolled to the top of the grid.
-pub(super) fn tile_rect(i: usize, top: usize, c: &RECT, m: &Metrics) -> RECT {
-    let cols = tile_cols(c, m);
-    let (col, row) = ((i % cols) as i32, (i / cols) as i32 - top as i32);
-    let x = m.x + col * m.tile_w;
-    let y = m.grid_top + row * m.tile_h;
-    RECT { left: x, top: y, right: x + m.tile_w, bottom: y + m.tile_h }
-}
-
 /// A tile's icon box, centred along the top of the tile `r`.
 pub(super) fn tile_icon_rect(r: &RECT, m: &Metrics) -> RECT {
     let left = r.left + (r.right - r.left - m.tile_icon) / 2;
@@ -181,27 +186,9 @@ pub(super) fn tile_label_rect(r: &RECT, m: &Metrics) -> RECT {
     RECT { left: r.left + m.radius, top, right: r.right - m.radius, bottom: r.bottom }
 }
 
-/// Tile rows that fit wholly above the footer, so none is drawn under it.
-pub(super) fn tile_rows(c: &RECT, m: &Metrics) -> usize {
-    let room = footer_rect(c, m).top - m.grid_top;
-    (room.max(0) / m.tile_h.max(1)) as usize
-}
-
-/// The first tile row on screen for `len` tiles: the stored offset `top` clamped to the
-/// current geometry. Painting, hit testing, keys and launching all take the offset from here,
-/// so a stale one (fewer pins, a smaller menu) never puts tiles somewhere `view` does not.
-pub(super) fn tile_top(top: usize, len: usize, c: &RECT, m: &Metrics) -> usize {
-    start_scroll::clamp_top(top, len, tile_cols(c, m), tile_rows(c, m))
-}
-
-/// Which of `len` items the current view shows: result rows up to `max_rows`, tiles in the
-/// rows above the footer from tile row `top` on. Painting, hit testing and launching all use it.
-pub(super) fn view(searching: bool, len: usize, top: usize, c: &RECT, m: &Metrics) -> Range<usize> {
-    if searching {
-        0..len.min(max_rows(c, m))
-    } else {
-        start_scroll::visible(top, len, tile_cols(c, m), tile_rows(c, m))
-    }
+/// The result rows shown for `len` results: as many as fit above the footer.
+pub(super) fn rows_view(len: usize, c: &RECT, m: &Metrics) -> Range<usize> {
+    0..len.min(max_rows(c, m))
 }
 
 /// Result row `i`, across the content columns.
@@ -214,22 +201,6 @@ pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
 pub(super) fn pill_rect(r: &RECT, m: &Metrics) -> RECT {
     let top = r.top + (r.bottom - r.top - m.pill_h) / 2;
     RECT { left: r.left, top, right: r.left + m.pill_w, bottom: top + m.pill_h }
-}
-
-pub(super) fn item_rect(i: usize, searching: bool, top: usize, c: &RECT, m: &Metrics) -> RECT {
-    if searching {
-        row_rect(i, c, m)
-    } else {
-        tile_rect(i, top, c, m)
-    }
-}
-
-pub(super) fn item_count(st: &Start, s: &State, searching: bool) -> usize {
-    if searching {
-        st.results.len()
-    } else {
-        s.start_tiles.len()
-    }
 }
 
 #[cfg(test)]

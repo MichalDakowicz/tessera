@@ -40,6 +40,7 @@ pub const WINDOWS: PopoverDef = PopoverDef {
         foot_gap: 4,
         avatar: 32,
         glyph: 16,
+        chevron: 8,
         body_text: 14,
         caption_text: 12,
         focus_outer: 2,

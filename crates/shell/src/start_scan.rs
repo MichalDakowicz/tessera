@@ -1,49 +1,63 @@
-//! The Start menu and its short-lived worker share a slot for the two index batches and the
-//! account picture.
+//! The Start menu and its short-lived worker share a slot for its batches: the recent files
+//! first, then the index in parts (shortcuts, folders, Store apps), then the account picture.
 
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-
-use super::start_apps;
-use super::start_search::{scan_apps, scan_files, Entry};
+use super::start_recent::{self, Recent};
+use super::start_search::{scan_apps, scan_files};
 use super::start_user_pic;
-use super::WM_START_FILES;
+use super::*;
 
 pub(super) type Results = Arc<Mutex<Vec<Batch>>>;
 
 #[derive(Default)]
 pub(super) struct Batch {
     pub entries: Vec<Entry>,
+    /// The recent files, in the first batch only.
+    pub recent: Option<Vec<Recent>>,
     pub done: bool,
     /// The account picture file's bytes, in a batch of its own, decoded on the UI thread.
     pub picture: Option<Vec<u8>>,
 }
 
-/// Scan for the menu: first the apps and `paths`, then the Store apps, then the account picture
-/// for an `avatar` px wide avatar (`None` when the account is hidden).
-pub(super) fn spawn(bar: HWND, paths: Vec<String>, avatar: Option<i32>, results: Results, cancel: Arc<AtomicBool>) {
+/// Scan for the menu: first the recent files with their icons at `recent` px (when on), then the
+/// apps and `paths`,
+/// then the Store apps, then the account picture for an `avatar` px wide avatar (`None` when the
+/// account is hidden).
+pub(super) fn spawn(
+    bar: HWND,
+    paths: Vec<String>,
+    recent: Option<i32>,
+    avatar: Option<i32>,
+    results: Results,
+    cancel: Arc<AtomicBool>,
+) {
     let bar = bar.0 as isize;
     std::thread::spawn(move || {
         let cancelled = || cancel.load(Ordering::Relaxed);
-        let Some(mut entries) = scan_apps(&cancel) else { return };
+        // A few dozen shortcuts, shown before the index walks are done.
+        if let Some(px) = recent {
+            let recent = start_recent::read(&cancel, px);
+            if !post(bar, &results, &cancel, Batch { recent: Some(recent), ..Batch::default() }) {
+                return;
+            }
+        }
+        let Some(entries) = scan_apps(&cancel) else { return };
         let shortcuts = entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect();
+        // The shortcuts fill the All list before a large folder walk is done.
+        if !post(bar, &results, &cancel, Batch { entries, ..Batch::default() }) {
+            return;
+        }
         let Some(files) = scan_files(paths, &cancel) else { return };
-        entries.extend(files);
-        post(bar, &results, &cancel, Batch { entries, ..Batch::default() });
-        if cancelled() {
+        if !files.is_empty() && !post(bar, &results, &cancel, Batch { entries: files, ..Batch::default() }) {
             return;
         }
         let entries = start_apps::scan(shortcuts, cancelled);
-        post(bar, &results, &cancel, Batch { entries, done: true, picture: None });
-        // The picture read could block on a remote path, so it comes last and never holds
-        // back the index.
-        if cancelled() {
+        if !post(bar, &results, &cancel, Batch { entries, done: true, ..Batch::default() }) {
             return;
         }
+        // The picture read could block on a remote path, so it comes last and never holds
+        // back the index.
         if let Some(picture) = avatar.and_then(|px| start_user_pic::read(px, cancelled)) {
             post(bar, &results, &cancel, Batch { picture: Some(picture), ..Batch::default() });
         }
@@ -60,7 +74,7 @@ pub(super) fn cancel(results: &Results, cancel: &AtomicBool) {
     }
 }
 
-/// Take every batch posted so far, for the menu's `WM_START_FILES`.
+/// Take every batch posted so far, for the menu's `WM_START_FILES` (see `start_take`).
 pub(super) fn drain(results: &Results) -> Vec<Batch> {
     results.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default()
 }
@@ -104,7 +118,7 @@ mod tests {
     #[test]
     fn a_picture_after_the_last_index_batch_still_arrives() {
         let (results, flag) = slot();
-        assert!(push(&results, &flag, Batch { entries: Vec::new(), done: true, picture: None }));
+        assert!(push(&results, &flag, Batch { done: true, ..Batch::default() }));
         assert!(push(&results, &flag, Batch { picture: Some(vec![4]), ..Batch::default() }));
         let got = drain(&results);
         assert_eq!(got.len(), 2);

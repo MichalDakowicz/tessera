@@ -53,15 +53,28 @@ crates/shell   tessera.exe, the resident process.
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
   start_click.rs   Start button click toggle decision from press-start state
-  start_layout.rs  Start menu geometry from the popover style: band, pill, header, tile and row rects
-  start_scroll.rs  Start pinned tile grid row scrolling and wheel helpers
+  start_layout.rs  Start menu geometry from the popover style: band, pill, tile parts and row rects
+  start_home.rs    Start home view layout: Pinned, Recommended and All sections, flat slot numbers
+  start_home_view.rs  home view visible slots, hit testing and scroll-into-view targets
+  start_home_keys.rs  home view keyboard movement across sections and into the footer
+  start_home_paint.rs  home view painting: headers, Show all, tiles, recent rows, All list, thumb
+  start_home_tests.rs  home view layout, hit and keyboard unit tests
+  start_all.rs     All list: installed apps A to Z under letter headers
+  start_recent.rs  recent files from the Windows Recent folder, read on the scan thread
+  start_recent_link.rs  recent shortcut resolving, kept only for existing files on local fixed drives
+  start_recent_path.rs  recent file path checks: fixed drive, no reparse point on any component
+  start_recent_icon.rs  recent file icons extracted and scaled on the scan thread
+  start_ago.rs     relative time text for recent files ("2h ago", weekday, locale date)
+  start_scroll.rs  Start home view pixel scrolling: wheel, follow selection, scroll thumb
   start_look.rs    Start menu resolved popover style, fonts and edit brush; restyle on theme change
-  start_window.rs  Start menu wndproc and search box subclass, launch, hit testing
-  start_paint.rs   Start menu painting: bands, search pill and glyph, then content and footer
-  start_tiles.rs   Start menu content: rounded item fills and focus ring, tiles, result rows
+  start_window.rs  Start menu wndproc: keys, mouse, scan notices, teardown, hit testing
+  start_activate.rs  Start results recompute and item activation (launch, Show all)
+  start_paint.rs   Start menu painting: content, then bands, search pill and glyph, footer
+  start_tiles.rs   Start menu rounded item fills and focus ring, search result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)
-  start_keys.rs    Start menu keyboard movement over tiles, rows and the footer
+  start_keys.rs    Start menu keyboard movement over results, the home view and the footer
+  start_keys_tests.rs  Start keyboard movement unit tests
   start_fg.rs      Start menu foreground: one ask on open, one guarded retry
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
@@ -73,8 +86,10 @@ crates/shell   tessera.exe, the resident process.
   start_apps.rs    AppsFolder enumeration on the scan thread
   start_shortcut_names.rs  resolves sibling shortcuts' localized names via one Shell folder
   start_scan_profile.rs  ignored release benchmark for profiling Start scan and search
-  start_scan.rs    scan thread result slot (index batches, account picture) and cancellation
-  start_icons.rs   Start menu icon cache for result rows
+  start_scan.rs    scan thread batches (recent files, shortcuts, folders, Store apps, account picture) and cancellation
+  start_take.rs    applies scan batches to the open menu, keeping the selection per view
+  start_icons.rs   Start menu icon cache for tiles, recent files, All apps and result rows
+  start_icon_load.rs  posted loader for icons missing on screen, scaled before painting
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   winpins/blob.rs  Taskband Favorites blob parsing
   winpins/watch.rs  Windows pin folder and registry change notifications
@@ -118,8 +133,10 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #23):
   is unverified on a PC with Windows blur off).
 - Start menu: opens anchored to Start on every edge (with about half the scan CPU), toggles
   on Start click, closes on Esc and focus loss (handing focus back to the previous app),
-  keyboard navigation (arrows, Tab, Enter); scrollable pinned tiles from `StartMenu` grids;
-  search over installed apps, Store apps, and `search.index_paths`, sorted by relevance,
+  keyboard navigation (arrows, Tab, Enter); a scrolling home view with two rows of pinned
+  tiles from `StartMenu` grids (Show all expands them), Recommended recent files from the
+  Windows Recent folder (read on the scan thread, honouring `Start_TrackDocs`) and All apps
+  A to Z; search over installed apps, Store apps, and `search.index_paths`, sorted by relevance,
   name, date or size (with search caret kept clear of the hint). Built on open, dropped on
   close. Shift+click sends Win key. Windows 11-style footer with tessera settings entry and
   power menu (lock, sign out, sleep, restart, shut down, with confirmation for sign out,

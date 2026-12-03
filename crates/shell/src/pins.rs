@@ -174,10 +174,15 @@ const MB_ICONWARNING_BEEP: u32 = 0x30;
 /// A skipped edit beeps.
 pub(crate) fn edit_pins(expect: &[(usize, String)], edit: impl FnOnce(&mut Grid) + Clone) {
     if !try_edit_pins(expect, edit) {
-        // SAFETY: MessageBeep takes only a constant and touches no memory of ours.
-        unsafe {
-            MessageBeep(MB_ICONWARNING_BEEP);
-        }
+        beep();
+    }
+}
+
+/// The warning beep, for an action that could not be done.
+pub(crate) fn beep() {
+    // SAFETY: MessageBeep takes only a constant and touches no memory of ours.
+    unsafe {
+        MessageBeep(MB_ICONWARNING_BEEP);
     }
 }
 

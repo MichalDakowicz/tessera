@@ -1,88 +1,9 @@
-//! Start menu window procedure and actions for keys, mouse, results and teardown.
+//! Start menu window procedure: keys, mouse, scan notices and teardown. Recomputing results and
+//! acting on an item are in `start_activate`.
 
+use super::start_activate::{activate, recompute};
 use super::start_keys::move_selection;
-use super::start_search::search;
 use super::*;
-
-unsafe fn recompute(hwnd: HWND, reset_selection: bool) {
-    let Some(edit) = menu_edit(hwnd) else { return };
-    let q = edit_text(edit);
-    let c = client_rect(hwnd);
-    let rows = STATE.with(|s| max_rows(&c, &metrics(&s.borrow())));
-    START.with(|st| {
-        let mut st = st.borrow_mut();
-        let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return };
-        let selected = st.sel.and_then(|i| st.results.get(i).copied());
-        st.results = search(&st.index, &q, st.sort, rows);
-        if !q.is_empty() {
-            let kept = st.results.iter().position(|&i| Some(i) == selected);
-            st.sel = result_sel(st.sel, kept, st.results.len(), reset_selection);
-        } else if reset_selection {
-            st.sel = None;
-        }
-        if !q.is_empty() || reset_selection {
-            st.hover = None;
-        }
-        if reset_selection {
-            st.foot_sel = None;
-            st.keyed = false;
-        }
-    });
-    if reset_selection {
-        if start_edit::wanted() {
-            let _ = InvalidateRect(Some(edit), None, false);
-        }
-        // The text may have crossed empty, so the hint may have to appear or go.
-        start_edit::sync_hint(edit);
-    }
-    let _ = InvalidateRect(Some(hwnd), None, false);
-}
-
-/// The selection in fresh results. It starts on the first row; only a row the keyboard moved
-/// to further down follows its item (`kept`) when a scan batch reorders the list. Following
-/// the first row too let a better match arriving later push the selection to row 2.
-fn result_sel(old: Option<usize>, kept: Option<usize>, len: usize, reset: bool) -> Option<usize> {
-    let moved = !reset && old.is_some_and(|i| i > 0);
-    (len > 0).then(|| kept.filter(|_| moved).unwrap_or(0))
-}
-
-unsafe fn open_path(path: &str) {
-    let t = wide(path);
-    // SAFETY: the string is terminated and stays live across the call, with no state borrow held.
-    ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
-}
-
-/// Launch item `i` of the current view and close the menu. Items off screen (scrolled away or
-/// under the footer) are never launched.
-unsafe fn activate(hwnd: HWND, i: usize) {
-    let Some(edit) = menu_edit(hwnd) else { return };
-    let searching = is_searching(edit);
-    let c = client_rect(hwnd);
-    let m = STATE.with(|s| metrics(&s.borrow()));
-    let raw_top = START.with(|st| st.borrow().as_ref().map_or(0, |st| st.top));
-    let len = if searching {
-        START.with(|st| st.borrow().as_ref().map_or(0, |st| st.results.len()))
-    } else {
-        STATE.with(|s| s.borrow().start_tiles.len())
-    };
-    let top = tile_top(raw_top, len, &c, &m);
-    if !view(searching, len, top, &c, &m).contains(&i) {
-        return;
-    }
-    let path = if searching {
-        START.with(|st| {
-            let st = st.borrow();
-            let st = st.as_ref().filter(|st| st.win == hwnd)?;
-            st.results.get(i).map(|&r| st.index[r].path.clone())
-        })
-    } else {
-        STATE.with(|s| s.borrow().start_tiles.get(i).and_then(|t| t.target.clone()))
-    };
-    if let Some(p) = path {
-        open_path(&p);
-        dismiss(hwnd, focus::Close::Launch);
-    }
-}
 
 /// A click in the search field outside the edit control (its padding) focuses the edit and puts the
 /// caret at the end, as a click on the control itself would.
@@ -106,39 +27,37 @@ unsafe fn hit(hwnd: HWND, p: POINT) -> Option<usize> {
     STATE.with(|s| {
         let s = s.borrow();
         let m = metrics(&s);
-        if p.y >= footer_rect(&c, &m).top {
-            return None;
-        }
         START.with(|st| {
             let st = st.borrow();
             let st = st.as_ref()?;
-            let len = item_count(st, &s, searching);
-            let top = tile_top(st.top, len, &c, &m);
-            let mut items = view(searching, len, top, &c, &m);
-            items.find(|&i| contains(&item_rect(i, searching, top, &c, &m), p))
+            if searching {
+                return rows_view(st.results.len(), &c, &m).find(|&i| contains(&row_rect(i, &c, &m), p));
+            }
+            let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            h.hit(p, st.scroll.clamp(0, h.max_scroll()), &st.all)
         })
     })
 }
 
-/// Scroll the pinned tiles by the wheel delta in `wparam`, then hover the tile now under the
-/// cursor (`lparam`, screen coordinates). Search results do not scroll.
+/// Scroll the home view by the wheel delta in `wparam`, a tile row per notch, then hover the
+/// item now under the cursor (`lparam`, screen coordinates). Search results do not scroll.
 unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     if menu_edit(hwnd).is_none_or(is_searching) {
         return;
     }
     let delta = (wparam.0 >> 16) as u16 as i16 as i32;
     let c = client_rect(hwnd);
-    let (len, m) = STATE.with(|s| {
+    let moved = STATE.with(|s| {
         let s = s.borrow();
-        (s.start_tiles.len(), metrics(&s))
-    });
-    let (cols, rows) = (tile_cols(&c, &m), tile_rows(&c, &m));
-    let moved = START.with(|st| {
-        let mut st = st.borrow_mut();
-        let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
-        let old = tile_top(st.top, len, &c, &m);
-        (st.top, st.wheel) = start_scroll::wheel(st.top, st.wheel, delta, len, cols, rows);
-        st.top != old
+        let m = metrics(&s);
+        START.with(|st| {
+            let mut st = st.borrow_mut();
+            let Some(st) = st.as_mut().filter(|st| st.win == hwnd) else { return false };
+            let h = start_home::of(st, s.start_tiles.len(), &c, &m);
+            let old = st.scroll.clamp(0, h.max_scroll());
+            (st.scroll, st.wheel) = start_scroll::wheel(old, st.wheel, delta, m.tile_h, h.max_scroll());
+            st.scroll != old
+        })
     });
     if moved {
         let mut p = point(lparam);
@@ -192,26 +111,12 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_START_ICONS => {
-            start_icons::load_tiles(hwnd);
+            start_icon_load::load_tiles(hwnd);
             LRESULT(0)
         }
         WM_START_FILES => {
-            // The worker may have posted both batches before this notice is dispatched.
-            let (got, picture) = START.with(|st| {
-                let mut st = st.borrow_mut();
-                let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return (false, None) };
-                let (mut got, mut picture) = (false, None);
-                for batch in start_scan::drain(&st.scan) {
-                    if batch.picture.is_some() {
-                        picture = batch.picture;
-                        continue;
-                    }
-                    got = true;
-                    st.index.extend(batch.entries);
-                    st.scanning = !batch.done;
-                }
-                (got, picture)
-            });
+            // The worker may have posted every batch before this notice is dispatched.
+            let (got, picture) = start_take::take(hwnd);
             if let Some(bytes) = picture {
                 start_user::set_picture(hwnd, &bytes);
             }
@@ -315,32 +220,5 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::result_sel;
-
-    #[test]
-    fn new_query_selects_the_first_result() {
-        assert_eq!(result_sel(Some(3), Some(2), 5, true), Some(0));
-        assert_eq!(result_sel(None, None, 5, true), Some(0));
-        assert_eq!(result_sel(Some(1), None, 0, true), None);
-    }
-
-    /// A scan batch inserts a better match above the selected first row: it stays on top.
-    #[test]
-    fn scan_batch_keeps_the_top_row_selected() {
-        assert_eq!(result_sel(Some(0), Some(1), 4, false), Some(0));
-        assert_eq!(result_sel(None, None, 4, false), Some(0));
-    }
-
-    /// A row the keyboard moved to follows its item, or falls back to the top when it is gone.
-    #[test]
-    fn moved_selection_follows_its_item() {
-        assert_eq!(result_sel(Some(2), Some(3), 5, false), Some(3));
-        assert_eq!(result_sel(Some(2), None, 5, false), Some(0));
-        assert_eq!(result_sel(Some(2), None, 0, false), None);
     }
 }

@@ -1,9 +1,9 @@
-//! Start menu: a popup with a search box, a pinned tile grid, and ranked
-//! results over installed apps plus user-chosen folders.
+//! Start menu: a popup with a search box over a home view (pinned tiles, recent files, all
+//! apps) and ranked results over installed apps plus user-chosen folders.
 //!
 //! Memory rule: everything here (window, index, icon cache) is created when the
-//! menu opens and dropped when it closes. Folder scanning runs on one
-//! short-lived thread and posts its result back.
+//! menu opens and dropped when it closes. Recent files and folder scanning run on one
+//! short-lived thread and post their results back.
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -12,6 +12,12 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use tessera_core::SearchSort;
 
+#[path = "start_activate.rs"]
+mod start_activate;
+#[path = "start_ago.rs"]
+mod start_ago;
+#[path = "start_all.rs"]
+mod start_all;
 #[path = "start_apps.rs"]
 mod start_apps;
 #[path = "start_click.rs"]
@@ -22,6 +28,16 @@ mod start_fg;
 mod start_footer;
 #[path = "start_footer_layout.rs"]
 mod start_footer_layout;
+#[path = "start_home.rs"]
+mod start_home;
+#[path = "start_home_keys.rs"]
+mod start_home_keys;
+#[path = "start_home_paint.rs"]
+mod start_home_paint;
+#[path = "start_home_view.rs"]
+mod start_home_view;
+#[path = "start_icon_load.rs"]
+mod start_icon_load;
 #[path = "start_icons.rs"]
 mod start_icons;
 #[path = "start_keys.rs"]
@@ -38,12 +54,22 @@ mod start_paint;
 mod start_power;
 #[path = "start_privilege.rs"]
 mod start_privilege;
+#[path = "start_recent.rs"]
+mod start_recent;
+#[path = "start_recent_icon.rs"]
+mod start_recent_icon;
+#[path = "start_recent_link.rs"]
+mod start_recent_link;
+#[path = "start_recent_path.rs"]
+mod start_recent_path;
 #[path = "start_scan.rs"]
 mod start_scan;
 #[path = "start_scroll.rs"]
 mod start_scroll;
 #[path = "start_search.rs"]
 mod start_search;
+#[path = "start_take.rs"]
+mod start_take;
 #[path = "start_tiles.rs"]
 mod start_tiles;
 #[path = "start_tip.rs"]
@@ -85,9 +111,20 @@ struct Start {
     /// only then does the selected item get the focus ring, as in Windows.
     keyed: bool,
     hover: Option<usize>,
-    /// First pinned-tile row on screen, and the wheel delta below one notch. Reset on open.
-    top: usize,
+    /// How far the home view is scrolled, in px, and the wheel delta below one pixel. Reset on
+    /// open.
+    scroll: i32,
     wheel: i32,
+    /// "Show all" expanded the pinned tiles.
+    expanded: bool,
+    /// Recent files for "Recommended", from the scan thread; `recent_ready` once they arrived.
+    recent: Vec<start_recent::Recent>,
+    recent_ready: bool,
+    /// Windows shows recent files in Start (`Start_TrackDocs`), read on open. When it does not,
+    /// the Recommended section is left out and All moves up.
+    recent_on: bool,
+    /// The All list over `index`, rebuilt as scan batches arrive.
+    all: Vec<start_home::Line>,
     /// Footer buttons under the mouse, pressed, and holding the keyboard selection. While
     /// `foot_sel` is set, Enter acts on it instead of `sel`.
     foot_hover: Option<Foot>,
@@ -194,8 +231,7 @@ fn menu_edit(hwnd: HWND) -> Option<HWND> {
 }
 
 /// The pins changed to `len` tiles: pull the scroll offset back into range for the menu's
-/// current geometry (searching or not, so the grid is right when the query is cleared) and,
-/// while the tiles are shown, the selection onto a tile that still exists.
+/// current geometry and, while the home view is shown, drop a selection or hover past its end.
 pub(crate) unsafe fn clamp_tiles(len: usize, targets_changed: bool) {
     let Some((win, edit)) = START.with(|st| st.borrow().as_ref().map(|st| (st.win, st.edit))) else { return };
     // SAFETY: the menu's windows belong to this thread; no borrow is held across the reads.
@@ -207,9 +243,10 @@ pub(crate) unsafe fn clamp_tiles(len: usize, targets_changed: bool) {
             if targets_changed {
                 st.icons[start_icons::Size::Tile as usize] = HashMap::new();
             }
-            st.top = tile_top(st.top, len, &c, &m);
+            let h = start_home::of(st, len, &c, &m);
+            st.scroll = st.scroll.clamp(0, h.max_scroll());
             if !searching {
-                st.sel = st.sel.and_then(|i| len.checked_sub(1).map(|last| i.min(last)));
+                st.sel = st.sel.filter(|&i| i < h.len());
                 st.hover = None;
             }
         }

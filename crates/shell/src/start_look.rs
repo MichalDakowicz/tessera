@@ -15,6 +15,8 @@ pub(super) struct StartLook {
     pub(super) caption_h: i32,
     /// The edit control's background, in the style's field colour.
     pub(super) brush: HBRUSH,
+    /// Widths of the "Show all" and "Show less" buttons: label, chevron and padding.
+    pub(super) more_w: [i32; 2],
 }
 
 impl StartLook {
@@ -25,7 +27,8 @@ impl StartLook {
         // Text quality for the path the menu paints on now; a config change makes new fonts.
         let fonts = Fonts::new(&st.m, material::alpha_on(s, false));
         let caption_h = line_height(pick(fonts.caption, s.font));
-        StartLook { st, fonts, framed: false, caption_h, brush: CreateSolidBrush(rgb(st.c.field)) }
+        let more_w = start_home_paint::more_widths(&st.m, pick(fonts.caption, s.font), pick(fonts.chevron, s.font));
+        StartLook { st, fonts, framed: false, caption_h, brush: CreateSolidBrush(rgb(st.c.field)), more_w }
     }
 
     /// The same look in new colours: a fresh brush, the same fonts and frame.

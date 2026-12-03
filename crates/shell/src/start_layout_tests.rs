@@ -27,16 +27,14 @@ fn band_pill_and_edit_follow_the_style() {
 }
 
 #[test]
-fn header_and_tiles_sit_where_windows_puts_them() {
-    let (m, c) = (sample(), CLIENT);
-    // Cap top 34 below the band, text left at 64, in line with the first tile's icon.
-    assert_eq!(header_rect(&c, &m), rect(64, 93, 610, 113));
-    let first = tile_rect(0, 0, &c, &m);
-    assert_eq!(first, rect(32, 128, 128, 212));
+fn tile_parts_sit_where_windows_puts_them() {
+    let m = sample();
+    let first = rect(32, 128, 128, 212);
+    assert_eq!(m.header_y, 93);
+    assert_eq!(m.grid_top, first.top);
     assert_eq!(tile_icon_rect(&first, &m), rect(64, 140, 96, 172));
     assert_eq!(tile_label_rect(&first, &m), rect(36, 180, 124, 212));
-    assert_eq!(tile_rect(5, 0, &c, &m), rect(512, 128, 608, 212));
-    assert_eq!((tile_cols(&c, &m), tile_rows(&c, &m)), (6, 6));
+    assert_eq!(tile_cols(&CLIENT, &m), 6);
 }
 
 #[test]
@@ -55,49 +53,16 @@ fn geometry_scales_at_125_percent() {
     let c = rect(0, 0, 803, 908);
     assert_eq!(field_rect(&c, &m), rect(40, 20, 763, 60));
     assert_eq!((m.header_y, m.grid_top, m.rows_top), (117, 160, 105));
-    assert_eq!(tile_rect(0, 0, &c, &m), rect(40, 160, 160, 265));
-    assert_eq!((tile_cols(&c, &m), tile_rows(&c, &m), max_rows(&c, &m)), (6, 6, 10));
+    assert_eq!((m.tile_w, m.tile_h, m.x), (120, 105, 40));
+    assert_eq!((tile_cols(&c, &m), max_rows(&c, &m)), (6, 10));
 }
 
 #[test]
-fn only_tiles_above_the_footer_are_shown() {
+fn only_result_rows_above_the_footer_are_shown() {
     let (m, c) = (sample(), CLIENT);
-    assert_eq!(view(false, 40, 0, &c, &m), 0..36);
-    assert_eq!(view(false, 7, 0, &c, &m), 0..7);
-    assert_eq!(view(true, 40, 0, &c, &m), 0..10);
-    let foot = footer_rect(&c, &m).top;
-    assert!(tile_rect(35, 0, &c, &m).bottom <= foot);
-    assert!(tile_rect(36, 0, &c, &m).bottom > foot);
-    let tiny = RECT { bottom: 200, ..c };
-    assert_eq!(view(false, 40, 0, &tiny, &m), 0..0);
-}
-
-#[test]
-fn scrolled_tiles_stay_between_heading_and_footer() {
-    let (m, c) = (sample(), CLIENT);
-    // 40 pins: the seventh row comes into view one row down.
-    assert_eq!(view(false, 40, 1, &c, &m), 6..40);
-    assert_eq!(tile_rect(6, 1, &c, &m), tile_rect(0, 0, &c, &m));
-    assert!(tile_rect(39, 1, &c, &m).bottom <= footer_rect(&c, &m).top);
-    // A stale offset past the end is pulled back.
-    assert_eq!(view(false, 40, 9, &c, &m), 6..40);
-    assert_eq!(view(true, 40, 9, &c, &m), 0..10);
-}
-
-#[test]
-fn shrinking_pins_clamps_the_offset() {
-    let (m, c) = (sample(), CLIENT);
-    // Scrolled three rows down over 60 pins (10 rows), then the pins shrink to 39 (7 rows).
-    assert_eq!(tile_top(3, 60, &c, &m), 3);
-    let top = tile_top(3, 39, &c, &m);
-    assert_eq!(top, 1);
-    let shown = view(false, 39, top, &c, &m);
-    assert_eq!(shown, 6..39);
-    // The first visible tile sits in the first grid slot, not above the heading.
-    assert_eq!(tile_rect(shown.start, top, &c, &m), tile_rect(0, 0, &c, &m));
-    // Fewer pins than one screen: back to the top.
-    assert_eq!(tile_top(3, 12, &c, &m), 0);
-    assert_eq!(view(false, 12, tile_top(3, 12, &c, &m), &c, &m), 0..12);
+    assert_eq!(rows_view(40, &c, &m), 0..10);
+    assert_eq!(rows_view(3, &c, &m), 0..3);
+    assert!(row_rect(9, &c, &m).bottom <= footer_rect(&c, &m).top);
 }
 
 #[test]
@@ -106,7 +71,7 @@ fn no_result_row_when_none_fits_above_the_footer() {
     // 64 footer + 84 to the first row leave 55 px: less than one 56 px row.
     let c = RECT { bottom: 203, ..CLIENT };
     assert_eq!(max_rows(&c, &m), 0);
-    assert_eq!(view(true, 5, 0, &c, &m), 0..0);
+    assert_eq!(rows_view(5, &c, &m), 0..0);
     assert_eq!(max_rows(&RECT { bottom: 204, ..c }, &m), 1);
     assert_eq!(max_rows(&RECT { bottom: 50, ..c }, &m), 0);
 }

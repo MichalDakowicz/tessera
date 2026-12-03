@@ -4,6 +4,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Shows the Start scroll bar only when the list is taller than the menu
+- Shows Start list icons without the shortcut arrow
 - Start opens in front on the first click and takes typing, even when another app holds focus
 - Uses less memory after changing taskbar settings
 - Avoids opening a stale group popup when pins change
@@ -29,6 +31,9 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Start opens tessera settings from a gear icon next to the power button
 - Settings can hide the account picture and name in Start
 - Start footer buttons show a tooltip: Settings, Power, or your account name
+- Start shows two rows of pins with Show all to expand them
+- Start recommends recently opened files, OneDrive ones too, with when you last opened each one
+- Start lists all installed apps from A to Z below Recommended, and scrolls to reach them
 - Adds a Start menu with pinned tiles and search over apps and folders you choose
 - Sorts search results by relevance, name, date modified or size
 - Adds a settings app for theme, taskbar position and size, grids and search folders

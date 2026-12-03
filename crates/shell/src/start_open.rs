@@ -19,11 +19,14 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
     // The account for the footer, unless hidden: a name lookup, no messages pumped. The scan
     // thread reads its picture for an avatar `px` wide.
-    let (account, avatar) = STATE.with(|s| {
+    // One registry value; the scan thread reads no recent files when Windows hides them.
+    let recent_on = start_recent::tracking();
+    let (account, avatar, recent_px) = STATE.with(|s| {
         let s = s.borrow();
         let shown = s.cfg.start.show_account;
         let account = shown.then(|| start_user::load(pick(look.fonts.caption, s.font)));
-        (account, shown.then(|| metrics(&s).avatar))
+        let m = metrics(&s);
+        (account, shown.then_some(m.avatar), recent_on.then_some(m.row_icon))
     });
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
@@ -37,8 +40,13 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             sel: None,
             keyed: false,
             hover: None,
-            top: 0,
+            scroll: 0,
             wheel: 0,
+            expanded: false,
+            recent: Vec::new(),
+            recent_ready: false,
+            recent_on,
+            all: Vec::new(),
             foot_hover: None,
             press: None,
             foot_sel: None,
@@ -63,7 +71,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
         dismiss(win, focus::Close::Refused);
         return;
     }
-    start_scan::spawn(bar, paths, avatar, scan, cancel);
+    start_scan::spawn(bar, paths, recent_px, avatar, scan, cancel);
 }
 
 /// Where Start goes: the work area with its bar-side edge at the visible bar, and the placement

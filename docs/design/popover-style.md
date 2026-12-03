@@ -498,6 +498,26 @@ working set (bar only and with the popover open), GDI handle count and exe size 
 
 ### Unit 6 — optional, user decision: Recommended and All sections
 
+Built (`feat/popover-sections`): Pinned shows two tile rows until "Show all" (then "Show less");
+Recommended lists up to six recent files from `%APPDATA%\Microsoft\Windows\Recent` in two
+columns (name over "2h ago", "Yesterday", the weekday or the locale date), read on the Start scan
+thread and hidden when Windows' "Show recently opened items" (`Start_TrackDocs`) is off; All lists
+installed apps A to Z under letter headers (tessera has no app category data, so no category
+cards and no "View" switch). The three sections scroll together with a 2 px thumb. Newly installed
+apps ("Recently added") are not recommended yet.
+
+Recent files are listed only when the shortcut's stored target and its resolved target are both
+existing files on a local fixed drive with no redirecting reparse point (symbolic link, junction,
+mount point or any other non-cloud tag) on the file or any folder above it; launching checks the
+same attributes again without opening the file. OneDrive files are kept: their placeholders are
+cloud reparse points (`IO_REPARSE_TAG_CLOUD` and `_1` to `_F`), the one tag allowed, read from the
+parent folder's directory entry (`FindFirstFileExW`, `dwReserved0`) so the file is not opened.
+A cloud file is never opened by the scan: its icon comes from its extension alone
+(`SHGetFileInfoW` with `SHGFI_USEFILEATTRIBUTES`), so listing it downloads nothing; opening it
+from Recommended goes through `ShellExecuteW` like any file, which may download it. Shortcuts are resolved with `SLR_NOSEARCH | SLR_NOTRACK`, so a
+file that was moved or renamed since it was opened is dropped, not recovered: finding it would
+mean searching drives or asking the link tracking service, which could reach a share.
+
 Windows shows "Recommended" (recent files and new apps) and "All" (category cards or a list).
 tessera has no recent-file source today; "All" could reuse the app index the search scan already
 builds. Each is its own unit with its own perf budget (the index is built on open already; recent

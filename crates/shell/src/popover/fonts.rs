@@ -13,10 +13,12 @@ pub(crate) struct Fonts {
     pub caption: HFONT,
     pub strong: HFONT,
     pub glyph: HFONT,
+    /// The small glyph font of a section action's chevron (Start only).
+    pub chevron: HFONT,
 }
 
 impl Fonts {
-    /// Create all four popover fonts (Start) at their resolved pixel heights. A null handle
+    /// Create all five popover fonts (Start) at their resolved pixel heights. A null handle
     /// indicates that GDI could not create the font. Alpha rendering uses the same text quality
     /// as the bar's two-pass alpha recovery.
     ///
@@ -27,7 +29,7 @@ impl Fonts {
     }
 
     /// Only the two fonts a flyout draws with: `body` for rows and `caption` for secondary
-    /// text. `strong` and `glyph` stay null. Same rules as `new`.
+    /// text. `strong`, `glyph` and `chevron` stay null. Same rules as `new`.
     pub(crate) unsafe fn flyout(m: &Px, alpha: bool) -> Self {
         Self::make(m, alpha, false)
     }
@@ -36,15 +38,13 @@ impl Fonts {
         let quality = if alpha { FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8) } else { CLEARTYPE_QUALITY };
         let dc = CreateCompatibleDC(None);
         let text = |px, weight| font(dc, px, weight, quality, w!("Segoe UI Variable Text"), w!("Segoe UI"));
+        let icons = |px| font(dc, px, 400, quality, w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets"));
         let fonts = Self {
             body: text(m.body_text, 400),
             caption: text(m.caption_text, 400),
             strong: if all { text(m.header_text, 600) } else { HFONT::default() },
-            glyph: if all {
-                font(dc, m.glyph, 400, quality, w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets"))
-            } else {
-                HFONT::default()
-            },
+            glyph: if all { icons(m.glyph) } else { HFONT::default() },
+            chevron: if all { icons(m.chevron) } else { HFONT::default() },
         };
         if !dc.is_invalid() {
             let _ = DeleteDC(dc);
@@ -55,7 +55,7 @@ impl Fonts {
 
 impl Drop for Fonts {
     fn drop(&mut self) {
-        for font in [self.body, self.caption, self.strong, self.glyph] {
+        for font in [self.body, self.caption, self.strong, self.glyph, self.chevron] {
             if !font.is_invalid() {
                 // SAFETY: the popover owns this font and has finished using it.
                 let _ = unsafe { DeleteObject(font.into()) };
