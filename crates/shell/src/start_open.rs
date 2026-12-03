@@ -53,16 +53,18 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             scan: Arc::clone(&scan),
             cancel: Arc::clone(&cancel),
             prev,
-            guard: start_fg::Guard::opening(opened_at),
+            guard: start_fg::Guard::opening(opened_at, start_fg::last_input_tick()),
         });
     });
-    start_scan::spawn(bar, paths, avatar, scan, cancel);
     // Shown without activation, so the menu is never active in this thread alone: it becomes
     // active only as the foreground window, or the open is given up.
     let _ = ShowWindow(win, SW_SHOWNA);
     if !start_fg::bring(win, edit) {
+        let _ = ShowWindow(win, SW_HIDE);
         dismiss(win, focus::Close::Refused);
+        return;
     }
+    start_scan::spawn(bar, paths, avatar, scan, cancel);
 }
 
 /// Where Start goes: the work area with its bar-side edge at the visible bar, and the placement
