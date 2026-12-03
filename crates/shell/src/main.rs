@@ -169,9 +169,9 @@ struct State {
     popup_imgs: Vec<Option<logo::Img>>,
     /// Resolved style, row metrics and fonts of the open popup.
     popup_look: Option<Look>,
-    /// The left button went down on the popup and has not been released: the hovered row
-    /// draws pressed.
-    popup_down: bool,
+    /// Row the left button went down on, until released: only that row draws pressed and
+    /// activates on release.
+    popup_down: Option<usize>,
     dpi: u32,
     font: HFONT,
     /// The same face with natural (unhinted) ClearType metrics, for text drawn on the alpha path: `alpha.rs` folds its per channel coverage to grayscale.
@@ -229,7 +229,7 @@ thread_local! {
         popup_overflow: false,
         popup_imgs: vec![],
         popup_look: None,
-        popup_down: false,
+        popup_down: None,
         dpi: 96,
         font: HFONT::default(),
         font_aa: HFONT::default(),

@@ -56,10 +56,16 @@ pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
     }
 }
 
-/// Set the hovered row from client `y`; true when it changed.
-fn hover_at(s: &mut State, y: i32) -> bool {
-    let (Some((pin, old)), Some(rows)) = (s.popup, s.popup_look.as_ref().map(|l| l.rows)) else { return false };
-    let new = s.popup_view.hit(y, rows.pad, rows.row, popup_len(s, pin));
+/// The row under client point `p` in a popup `w` wide.
+fn hit_row(s: &State, p: POINT, w: i32) -> Option<usize> {
+    let (Some((pin, _)), Some(rows)) = (s.popup, s.popup_look.as_ref().map(|l| l.rows)) else { return None };
+    rows.hit(s.popup_view, p, w, popup_len(s, pin))
+}
+
+/// Set the hovered row from client point `p` in a popup `w` wide; true when it changed.
+fn hover_at(s: &mut State, p: POINT, w: i32) -> bool {
+    let Some((pin, old)) = s.popup else { return false };
+    let new = hit_row(s, p, w);
     s.popup = Some((pin, new));
     old != new
 }
@@ -81,7 +87,7 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
         s.popup_wins = Vec::new();
         s.popup_pins = Vec::new();
         s.popup_overflow = false;
-        s.popup_down = false;
+        s.popup_down = None;
         Some((std::mem::take(&mut s.popup_imgs), s.popup_look.take()))
     });
     // Only the current popup owns the cached frame; a stale one must leave the new one's alone.
@@ -111,26 +117,28 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
-            let y = point(lparam).y;
+            let (p, w) = (point(lparam), client_rect(hwnd).right);
             // MK_LBUTTON: the left button is still held.
             let down = wparam.0 & 1 != 0;
             if STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 // The press ended outside the popup: no row stays pressed.
-                let released = s.popup_down && !down;
-                s.popup_down &= down;
-                hover_at(&mut s, y) || released
+                let released = !down && s.popup_down.take().is_some();
+                hover_at(&mut s, p, w) || released
             }) {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let y = point(lparam).y;
+            let (p, w) = (point(lparam), client_rect(hwnd).right);
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
-                hover_at(&mut s, y);
-                s.popup_down = true;
+                let row = hit_row(&s, p, w);
+                if let Some((pin, _)) = s.popup {
+                    s.popup = Some((pin, row));
+                }
+                s.popup_down = row;
             });
             let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
@@ -139,6 +147,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             // The wheel point is in screen coordinates.
             let mut p = point(lparam);
             let _ = ScreenToClient(hwnd, &mut p);
+            let w = client_rect(hwnd).right;
             let delta = (wparam.0 >> 16) as u16 as i16 as i32;
             let changed = STATE.with(|s| {
                 let mut s = s.borrow_mut();
@@ -146,7 +155,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
                 let (old, len) = (s.popup_view, popup_len(&s, pin));
                 s.popup_view = old.wheel(delta, len);
                 let moved = s.popup_view.top != old.top;
-                hover_at(&mut s, p.y) || moved
+                hover_at(&mut s, p, w) || moved
             });
             if changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -154,23 +163,32 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let (p, w) = (point(lparam), client_rect(hwnd).right);
             // A window row does what its bar button does (focus, or minimise the foreground
             // window); in the overflow popup it stands for its group and opens it like the group
             // button. A group row launches its item; an overflow pin row does what clicking the
             // pin does. Both reopen anchored to the overflow button.
-            let (win, target, pin_row, active, overflow) = STATE.with(|s| {
-                let s = s.borrow();
+            let chosen = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let pressed = s.popup_down.take();
+                let released = hit_row(&s, p, w);
+                let (pin, _) = s.popup?;
+                s.popup = Some((pin, released));
+                let i = popup_rows::release_row(pressed, released)?;
                 let (active, overflow) = (s.popup_prev, s.popup_overflow);
-                let Some((pin, Some(i))) = s.popup else { return (None, None, None, active, overflow) };
                 if !is_list(&s) {
                     let t = s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone());
-                    (None, t, None, active, overflow)
+                    Some((None, t, None, active, overflow))
                 } else if i < s.popup_pins.len() {
-                    (None, None, Some(s.popup_pins[i]), active, overflow)
+                    Some((None, None, Some(s.popup_pins[i]), active, overflow))
                 } else {
-                    (s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None, active, overflow)
+                    Some((s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None, active, overflow))
                 }
             });
+            let Some((win, target, pin_row, active, overflow)) = chosen else {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return LRESULT(0);
+            };
             let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
             close_once(hwnd);
             match win {
