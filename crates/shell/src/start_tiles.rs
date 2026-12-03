@@ -24,6 +24,18 @@ pub(super) unsafe fn rfill(
     }
 }
 
+/// Inset `r` along the viewport's top or bottom edge when the item sits inside that edge but
+/// its outer focus ring (`m.ring + m.ring_gap`) would extend under the adjacent band (for
+/// instance, a last row flush with the footer when the list fits without scrolling). Items
+/// partially scrolled past an edge are left alone.
+pub(super) fn fit_ring(r: RECT, view_top: i32, view_bottom: i32, m: &Metrics) -> RECT {
+    let pad = m.ring + m.ring_gap;
+    let top = if r.top >= view_top && r.top - pad < view_top { (view_top + pad).min(r.bottom) } else { r.top };
+    let bottom =
+        if r.bottom <= view_bottom && r.bottom + pad > view_bottom { (view_bottom - pad).max(top) } else { r.bottom };
+    RECT { top, bottom, ..r }
+}
+
 /// An item's hover or pressed `fill`, inside the Fluent focus ring when `ring` (outer colour,
 /// then the surface colour the item sits on) is given: the ring lies outside the item.
 pub(super) unsafe fn item(
@@ -71,9 +83,10 @@ pub(super) unsafe fn fills(
             None
         };
         let ring = (selected && st.keyed).then(|| (rgb(k.focus_outer), rgb(k.surface)));
-        item(g, mem, &r, colour.map(rgb), ring, m);
+        let box_r = if ring.is_some() { fit_ring(r, m.band, footer_rect(c, m).top, m) } else { r };
+        item(g, mem, &box_r, colour.map(rgb), ring, m);
         if selected {
-            rfill(g, mem, &pill_rect(&r, m), rgb(k.accent_mark), None, m.pill_w / 2);
+            rfill(g, mem, &pill_rect(&box_r, m), rgb(k.accent_mark), None, m.pill_w / 2);
         }
     }
 }
@@ -203,5 +216,26 @@ mod tests {
         assert_eq!(app_subtitle(&mut buffer, "first"), "App · first");
         assert_eq!(app_subtitle(&mut buffer, "second"), "App · second");
         assert_eq!(buffer.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn focus_ring_insets_only_when_flush_with_viewport_edges() {
+        let m = start_layout::tests::sample();
+        let pad = m.ring + m.ring_gap;
+        let rect = |top, bottom| RECT { left: 32, top, right: 610, bottom };
+        let (vtop, vbot) = (64, 662);
+
+        // Flush with the footer: bottom inset by the full ring thickness so the outer ring lands at vbot.
+        assert_eq!(fit_ring(rect(622, 662), vtop, vbot, &m), rect(622, 662 - pad));
+        // 1 px clear of the footer: inset only enough to keep the outer ring above vbot.
+        assert_eq!(fit_ring(rect(621, 661), vtop, vbot, &m), rect(621, 662 - pad));
+        // Enough room already: untouched.
+        assert_eq!(fit_ring(rect(619, 659), vtop, vbot, &m), rect(619, 659));
+        // Partially scrolled under the footer: untouched so it clips naturally.
+        assert_eq!(fit_ring(rect(630, 670), vtop, vbot, &m), rect(630, 670));
+        // Flush with the top band: top inset by the ring thickness.
+        assert_eq!(fit_ring(rect(64, 104), vtop, vbot, &m), rect(64 + pad, 104));
+        // Partially scrolled under the top band: untouched.
+        assert_eq!(fit_ring(rect(60, 100), vtop, vbot, &m), rect(60, 100));
     }
 }

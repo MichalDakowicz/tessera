@@ -5,7 +5,7 @@
 //! scrolls under them.
 
 use super::start_home::{selectable, Home, Line, Slot};
-use super::start_tiles::{item, rfill};
+use super::start_tiles::{fit_ring, item, rfill};
 use super::*;
 use crate::popover::Px;
 
@@ -75,7 +75,9 @@ pub(super) unsafe fn fills(
             None
         };
         let ring = (selected && st.keyed).then(|| (rgb(k.focus_outer), rgb(k.surface)));
-        item(g, mem, &h.rect(slot, scroll), colour.map(rgb), ring, &h.m);
+        let r = h.rect(slot, scroll);
+        let r = if ring.is_some() { fit_ring(r, h.view_top, h.view_bottom, &h.m) } else { r };
+        item(g, mem, &r, colour.map(rgb), ring, &h.m);
     }
     if let Some(r) = thumb_rect(h, scroll) {
         rfill(g, mem, &r, rgb(k.scroll_thumb), None, h.m.thumb_w / 2);
