@@ -60,7 +60,6 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     // active only as the foreground window, or the open is given up.
     let _ = ShowWindow(win, SW_SHOWNA);
     if !start_fg::bring(win, edit) {
-        let _ = ShowWindow(win, SW_HIDE);
         dismiss(win, focus::Close::Refused);
         return;
     }

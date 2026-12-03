@@ -6,11 +6,12 @@
 //! menu active in its own thread only, where the next activation change closed it as a focus
 //! loss.
 //!
-//! So the menu is shown without activation (`SW_SHOWNA`) and given one ask on open and one guarded retry with
-//! `SetForegroundWindow` (never `AttachThreadInput`, which can deadlock this thread against a
-//! foreign input queue). Deactivations during the open handshake are ignored, and one that
-//! arrives shortly after opening with no user input since is taken back once instead of closing
-//! the menu. Any mouse movement within the window cancels the reclaim by design.
+//! So the menu is shown without activation (`SW_SHOWNA`) and given one ask on open and one
+//! guarded retry with `SetForegroundWindow` (never `AttachThreadInput`, which can deadlock
+//! this thread against a foreign input queue). Deactivations during the open handshake are
+//! ignored, and one that arrives shortly after opening with no user input since is taken back
+//! once instead of closing the menu. Any mouse movement within the window cancels the reclaim
+//! by design.
 
 use super::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
