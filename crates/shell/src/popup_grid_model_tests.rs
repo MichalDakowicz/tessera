@@ -30,7 +30,7 @@ fn activation_and_back_preserve_parent() {
         items: vec![Slot::Empty, app(), Slot::Group { label: "nested".into(), items: vec![] }],
     };
     let mut model = Model::open_grid(&grid(vec![group, folder()]));
-    model.page_mut().unwrap().focus = Some(Focus::Tile(0));
+    model.page_mut().unwrap().focus = Some(Focus::Tile(1));
     model.page_mut().unwrap().scroll = 42;
     assert_eq!(model.activate(Focus::Tile(0)), Activation::PageChanged);
     assert_eq!(model.activate(Focus::Tile(2)), Activation::None);
@@ -44,12 +44,12 @@ fn activation_and_back_preserve_parent() {
 #[test]
 fn folder_states_and_removed_selection() {
     let mut model = Model::open_grid(&grid(vec![]));
-    model.open_folder("folder".into(), "path".into(), true);
+    let token = model.open_folder("folder".into(), "path".into(), true);
     assert_eq!(model.page().unwrap().focus, Some(Focus::Back));
     assert_eq!(model.activate(Focus::Explorer), Activation::OpenExplorer("path".into()));
-    model.set_folder_contents(FolderContents::Loaded { items: vec![app()], limited: true });
+    model.set_folder_contents(token, FolderContents::Loaded { items: vec![app()], limited: true });
     model.page_mut().unwrap().focus = Some(Focus::Tile(0));
-    model.set_folder_contents(FolderContents::Unavailable);
+    model.set_folder_contents(token, FolderContents::Unavailable);
     assert_eq!(model.page().unwrap().focus, Some(Focus::Explorer));
     assert_eq!(model.activate(Focus::Tile(0)), Activation::None);
     assert!(model.back());
@@ -57,4 +57,30 @@ fn folder_states_and_removed_selection() {
     model.close();
     assert!(model.page().is_none());
     assert!(!model.back());
+}
+
+#[test]
+fn stale_folder_results_are_ignored() {
+    let mut model = Model::open_grid(&grid(vec![]));
+    let a = model.open_folder("a".into(), "a".into(), true);
+    assert!(model.back());
+    let b = model.open_folder("b".into(), "b".into(), true);
+    assert!(!model.set_folder_contents(a, FolderContents::Unavailable));
+    assert!(matches!(model.page().unwrap().kind, PageKind::Folder { contents: FolderContents::Loading, .. }));
+    model.close();
+    let c = model.open_folder("c".into(), "c".into(), false);
+    assert!(a < b && b < c);
+    assert!(!model.set_folder_contents(b, FolderContents::Unavailable));
+    assert!(model.set_folder_contents(c, FolderContents::Unavailable));
+}
+
+#[test]
+fn extent_and_actionable_respect_slots() {
+    let model = Model::open_grid(&grid(vec![app(), Slot::Empty, folder(), Slot::Empty]));
+    let page = model.page().unwrap();
+    assert_eq!(page.extent(), 3);
+    assert!(page.actionable(0));
+    assert!(!page.actionable(1));
+    assert!(!page.actionable(4));
+    assert_eq!(Model::open_grid(&grid(vec![Slot::Empty])).page().unwrap().extent(), 0);
 }

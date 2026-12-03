@@ -14,6 +14,7 @@ pub enum PageKind {
     Folder { path: String, contents: FolderContents },
 }
 
+/// Holds raw slots; unit 7 builds label, target, kind and icon source at open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     pub label: String,
@@ -22,7 +23,8 @@ pub struct Page {
     pub rows: usize,
     pub slots: Vec<Slot>,
     pub focus: Option<Focus>,
-    pub scroll: i32,
+    pub scroll: usize,
+    folder_token: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +45,18 @@ pub enum Activation {
 #[derive(Debug, Default)]
 pub struct Model {
     pages: Vec<Page>,
+    next_folder_token: u64,
 }
 
 impl Page {
+    pub fn actionable(&self, index: usize) -> bool {
+        self.slots.get(index).is_some_and(|slot| actionable(slot, &self.kind))
+    }
+
+    pub fn extent(&self) -> usize {
+        self.slots.iter().rposition(|slot| !matches!(slot, Slot::Empty)).map_or(0, |i| i + 1)
+    }
+
     fn first_focus(&self, has_back: bool) -> Option<Focus> {
         if has_back {
             Some(Focus::Back)
@@ -71,9 +82,10 @@ impl Model {
             slots: grid.slots.clone(),
             focus: None,
             scroll: 0,
+            folder_token: None,
         };
         page.focus = page.first_focus(false);
-        Self { pages: vec![page] }
+        Self { pages: vec![page], next_folder_token: 0 }
     }
 
     pub fn page(&self) -> Option<&Page> {
@@ -98,7 +110,9 @@ impl Model {
     }
 
     /// Open a folder page either from the current page or as a new root.
-    pub fn open_folder(&mut self, label: String, path: String, with_back: bool) {
+    pub fn open_folder(&mut self, label: String, path: String, with_back: bool) -> u64 {
+        self.next_folder_token = self.next_folder_token.checked_add(1).expect("folder token exhausted");
+        let token = self.next_folder_token;
         if !with_back {
             self.close();
         }
@@ -110,13 +124,18 @@ impl Model {
             slots: Vec::new(),
             focus: None,
             scroll: 0,
+            folder_token: Some(token),
         };
         page.focus = page.first_focus(self.page().is_some());
         self.pages.push(page);
+        token
     }
 
-    pub fn set_folder_contents(&mut self, contents: FolderContents) -> bool {
+    pub fn set_folder_contents(&mut self, token: u64, contents: FolderContents) -> bool {
         let Some(page) = self.page_mut() else { return false };
+        if page.folder_token != Some(token) {
+            return false;
+        }
         let PageKind::Folder { contents: current, .. } = &mut page.kind else { return false };
         page.slots = match &contents {
             FolderContents::Loaded { items, .. } => items.clone(),
@@ -146,8 +165,17 @@ impl Model {
             return Activation::None;
         };
         if let Slot::Group { label, items } = slot {
-            let mut child =
-                Page { label, kind: PageKind::Group, columns: 4, rows: 1, slots: items, focus: None, scroll: 0 };
+            self.page_mut().unwrap().focus = Some(Focus::Tile(index));
+            let mut child = Page {
+                label,
+                kind: PageKind::Group,
+                columns: 4,
+                rows: 1,
+                slots: items,
+                focus: None,
+                scroll: 0,
+                folder_token: None,
+            };
             child.focus = child.first_focus(true);
             self.pages.push(child);
             Activation::PageChanged
