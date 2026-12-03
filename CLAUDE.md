@@ -151,7 +151,7 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #37):
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity, and
   `theme.backdrop` Solid / Acrylic / Mica on bar, popups, and Start (Acrylic/Mica blur
   is unverified on a PC with Windows blur off).
-- Start menu: drawn in the Windows 11 popover style, opens anchored to Start on every edge
+- Start menu: drawn in the Windows 11 popover style, opens anchored to Start on every edge (with about half the scan CPU)
   with one foreground ask + one guarded retry (no `AttachThreadInput`) and an open slide/fade
   + close fade (`WS_EX_LAYERED` and timer only while animating, scan results/uncached icons
   deferred until slide settles), toggles on Start click, closes on Esc and focus loss

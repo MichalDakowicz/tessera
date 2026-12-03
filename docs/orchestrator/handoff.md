@@ -6,7 +6,7 @@ _Updated 2026-12-03_
 - `main` is at `31ebf15` with PRs `#9`–`#37` merged.
 - Open branches / PRs:
   - `docs/round-items` — PR `#38` open (`docs/TASKS.md` open items), needs owner OK.
-- Memory on `main`: fresh ~25–27 MB WS / ~5.5 MB private / ~342 handles; after Start use ~40 MB / ~10–12 MB private / ~437–495 handles, plateaus over 20 cycles; idle CPU 0 %; `tessera.exe` 643,584 B, `tessera-config.exe` 3,507,200 B.
+- Memory on `main`: fresh ~25–27 MB WS / ~5.5 MB private / ~342 handles; after Start use ~40 MB / ~10–12 MB private / ~437–495 handles, plateaus over 20 cycles; idle CPU 0 %; `tessera.exe` 643,584 B, `tessera-config.exe` 3,507,200 B. (local measurements by the orchestrator, 2026-12-03; PR #37 recorded ~36.4 MB / 9.0 MB private / 430 handles after 10 cycles)
 - Last smoke test of `31ebf15` is incomplete: Start vanished ~1.2 s after opening (cause unknown, re-run in progress).
 
 **Goal.** Taskbar and Start menu usable daily and restyleable live; tessera can start with Windows: 21/28 bars met, status active (wrapping up). Next work streams chosen by the owner (a new goal will be agreed for them):
