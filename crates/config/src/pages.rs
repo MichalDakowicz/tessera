@@ -3,6 +3,7 @@
 use eframe::egui;
 use tessera_core::*;
 
+use crate::start_icon;
 use crate::widgets::*;
 
 pub fn appearance(ui: &mut egui::Ui, t: &mut Theme, system_dark: bool) -> bool {
@@ -70,6 +71,10 @@ pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar, s: &mut Start) -> bool {
     c |= section(ui, "Show", |ui| {
         let mut c = row(ui, "Start button", |ui| ui.checkbox(&mut t.show_start, "Show").changed());
         hint(ui, "Hiding the Start button also hides the Start menu");
+        let show_start = t.show_start;
+        c |= row(ui, "Start icon", |ui| {
+            ui.add_enabled_ui(show_start, |ui| start_icon::picker(ui, &mut t.start_icon)).inner
+        });
         c |= row(ui, "Clock", |ui| ui.checkbox(&mut t.show_clock, "Show").changed());
         let clock = t.show_clock;
         c |= row(ui, "24-hour clock", |ui| {

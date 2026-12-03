@@ -4,7 +4,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
-- Shows the tessera icon on the Start button, or the Windows logo, Cube or Split if you set it
+- Shows the tessera icon on the Start button by default
+- Picks the Start button icon in settings: Windows, Hidden T, Cube or Split
 - Shows the Start scroll bar only when the list is taller than the menu
 - Shows Start list icons without the shortcut arrow
 - Start opens in front on the first click and takes typing, even when another app holds focus

@@ -13,6 +13,7 @@ mod merge;
 mod pages;
 mod save;
 mod slots;
+mod start_icon;
 mod system;
 mod watch;
 mod widgets;

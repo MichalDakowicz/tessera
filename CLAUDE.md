@@ -144,8 +144,8 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #23):
   close. Shift+click sends Win key. Windows 11-style footer with tessera settings entry and
   power menu (lock, sign out, sleep, restart, shut down, with confirmation for sign out,
   restart and shut down; power actions verified by code review).
-- Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar, Grids,
-  Search; live reload, external-edit merge, and `config.json.bad` backup on parse error.
+- Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with a
+  Start icon picker), Grids, Search; live reload, external-edit merge, and `config.json.bad` backup on parse error.
 
 In the schema but not honoured by the shell yet. Do not claim these work:
 
