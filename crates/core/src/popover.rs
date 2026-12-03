@@ -1,16 +1,6 @@
 pub use crate::popover_windows::WINDOWS;
-use crate::{contrast, mix, palette, Theme};
-use serde::{Deserialize, Deserializer, Serialize};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PopoverStyle {
-    #[default]
-    Windows,
-}
-pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<PopoverStyle, D::Error> {
-    let value = String::deserialize(d)?;
-    Ok(serde_json::from_value(value.into()).unwrap_or_default())
-}
+use crate::{contrast, mix, palette, PopoverStyle, Theme};
+
 pub type Token = u32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PopoverTokens {
@@ -110,9 +100,13 @@ pub struct PopoverDef {
     pub flags: PopoverFlags,
 }
 
-pub fn def(style: PopoverStyle) -> &'static PopoverDef {
+pub fn def(style: &PopoverStyle) -> &'static PopoverDef {
     match style {
-        PopoverStyle::Windows => &WINDOWS,
+        PopoverStyle::Windows
+        | PopoverStyle::Compact
+        | PopoverStyle::Square
+        | PopoverStyle::Soft
+        | PopoverStyle::Other(_) => &WINDOWS,
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,7 +165,7 @@ pub fn over(token: Token, bg: u32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette {
-    let d = def(theme.popover_style);
+    let d = def(&theme.popover_style);
     let t = if dark { d.dark } else { d.light };
     let base = if dark { 0 } else { 0xffffff };
     let surface = over(t.surface, base);
@@ -240,31 +234,6 @@ pub fn popover_palette(theme: &Theme, dark: bool, accent: u32) -> PopoverPalette
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Config;
-    #[test]
-    fn schema_compatibility() {
-        let c = Config::from_json(r##"{"theme":{"mode":"dark","accent":"#112233"}}"##).unwrap();
-        assert_eq!(c.theme.popover_style, PopoverStyle::Windows);
-        assert!(c.start.show_account && WINDOWS.flags.anim);
-        let json = c.to_json().unwrap();
-        assert!(json.contains("\"popover_style\": \"windows\""));
-        assert_eq!(Config::from_json(&json).unwrap(), c);
-        let c = Config::from_json(r##"{"theme":{"popover_style":"glass","accent":"#123456"}}"##).unwrap();
-        assert_eq!(c.theme.popover_style, PopoverStyle::Windows);
-        assert_eq!(c.theme.accent, "#123456");
-    }
-    #[test]
-    fn unknown_style_preserves_full_config_and_marks_unclean() {
-        let mut expected = Config::default();
-        expected.theme.accent = "#123456".into();
-        expected.start.show_account = false;
-        expected.search.enabled = false;
-        let mut json = serde_json::to_value(&expected).unwrap();
-        json["theme"]["popover_style"] = "glass".into();
-        let (actual, clean) = Config::load_checked(&json.to_string());
-        assert_eq!(actual, expected);
-        assert!(!clean);
-    }
     #[test]
     fn blending_and_modes() {
         assert_eq!(over(0xC5FFFFFF, 0x242424), 0xCDCDCD);

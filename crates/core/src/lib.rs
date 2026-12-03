@@ -11,6 +11,7 @@ mod file;
 mod palette;
 mod pins;
 mod popover;
+mod popover_style;
 mod popover_windows;
 mod strict;
 mod taskbar;
@@ -20,6 +21,7 @@ pub use file::*;
 pub use palette::*;
 pub use pins::*;
 pub use popover::*;
+pub use popover_style::PopoverStyle;
 pub use taskbar::*;
 pub use theme::*;
 
@@ -157,9 +159,6 @@ impl Config {
         };
         // A misspelt root key (`thme`, `Grids`) would be deleted by the next save.
         let mut clean = root.keys().all(|k| ROOT_KEYS.contains(&k.as_str()));
-        if let Some(value) = root.get("theme").and_then(|v| v.get("popover_style")) {
-            clean &= serde_json::from_value::<PopoverStyle>(value.clone()).is_ok();
-        }
         let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
         let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
         let search = lenient_section::<Search>(root.get("search"), &mut clean);

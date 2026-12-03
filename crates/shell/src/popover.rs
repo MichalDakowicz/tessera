@@ -133,7 +133,7 @@ impl Px {
 
 pub(crate) fn resolve(s: &State) -> Style {
     let theme = &s.cfg.theme;
-    let d = def(theme.popover_style);
+    let d = def(&theme.popover_style);
     Style { m: Px::new(&d.metrics, s.dpi), c: popover_palette(theme, s.pal.dark, s.pal.accent), f: d.flags }
 }
 
