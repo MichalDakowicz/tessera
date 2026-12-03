@@ -58,6 +58,7 @@ mod popup_open;
 mod popup_paint;
 mod popup_prepare;
 mod popup_rows;
+mod popup_swap;
 mod reload;
 #[cfg(test)]
 mod reload_memory;

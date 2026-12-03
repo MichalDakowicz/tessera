@@ -56,6 +56,21 @@ pub(crate) unsafe fn close() {
     }
 }
 
+/// Destroy a popup that a replacement has taken over from (STATE no longer names it). Claimed
+/// first, so losing activation on the way out does not start a close fade. Call with no STATE
+/// borrow held.
+pub(crate) unsafe fn retire(hwnd: HWND) {
+    if IsWindow(Some(hwnd)).as_bool() && (claim_close(hwnd) || popover::motion::closing(hwnd)) {
+        release_capture(hwnd);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// Whether `hwnd` is no longer the popup STATE describes: a replacement has taken over.
+pub(crate) fn superseded(hwnd: HWND) -> bool {
+    STATE.with(|s| s.borrow().popup_hwnd != hwnd)
+}
+
 /// The popup lists pins and windows (window list or overflow) rather than a group's items.
 pub(crate) fn is_list(s: &State) -> bool {
     !s.popup_wins.is_empty() || !s.popup_pins.is_empty()
@@ -123,9 +138,10 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
 }
 
 pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // Fading out: click-through, and no more keys or wheel.
+    // Fading out: click-through, and no more keys or wheel. A replaced popup that is still on
+    // screen takes none either: STATE now describes its replacement.
     let input = matches!(msg, WM_KEYDOWN | WM_MOUSEFIRST..=WM_MOUSELAST);
-    if input && popover::motion::closing(hwnd) {
+    if input && (popover::motion::closing(hwnd) || superseded(hwnd)) {
         return LRESULT(0);
     }
     match msg {

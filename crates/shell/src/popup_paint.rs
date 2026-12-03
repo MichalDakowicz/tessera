@@ -6,6 +6,11 @@ use super::*;
 pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
+    // A replaced popup keeps its last frame; the shared surface now belongs to its replacement.
+    if popup::superseded(hwnd) {
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
     let c = client_rect(hwnd);
     let spec = STATE.with(|s| {
         let s = s.borrow();

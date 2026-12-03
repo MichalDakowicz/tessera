@@ -2,6 +2,7 @@
 
 use super::*;
 use popup_prepare::prepare;
+use popup_swap::Retired;
 
 thread_local! {
     static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -147,11 +148,15 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         let _ = DestroyWindow(p);
         return;
     }
-    // Copy the remembered app and focus while the old popup is still foreground; `close()`
-    // destroys it and clears its state before we read the foreground below.
+    // Copy the remembered app and focus while the old popup is still foreground and named by
+    // STATE; both are gone once it is replaced below.
     let inherited = inherit_focus(GetForegroundWindow());
-    close();
+    // A fading popup goes now. An open one stays on screen until the new one is composed.
+    if mode == OpenMode::Animate {
+        close();
+    }
     if STATE.with(|s| s.borrow().pins_generation != content.generation) {
+        close();
         let _ = DestroyWindow(p);
         return;
     }
@@ -167,9 +172,11 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         }
     };
     let style = content.look.st;
-    STATE.with(|s| {
+    // The replaced popup's icons and fonts leave STATE here and are freed after the borrow.
+    let stale = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.popup = Some((pin, None));
+        s.popup_down = None;
         s.popup_prev = prev;
         s.popup_focus = focus;
         s.popup_hwnd = p;
@@ -178,9 +185,11 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         s.popup_pins = pins;
         s.popup_overflow = overflow;
         s.popup_view = content.view;
-        s.popup_imgs = content.images;
-        s.popup_look = Some(content.look);
+        (std::mem::replace(&mut s.popup_imgs, content.images), s.popup_look.replace(content.look))
     });
+    drop(stale);
+    // From here every return destroys the replaced popup.
+    let retired = (mode == OpenMode::ReplaceNow).then(|| Retired::new(previous));
     let framed = material::apply_popover(p, &style, style.c.flyout);
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -191,8 +200,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
             }
         }
     });
-    // The frame change sends messages; show only a popup that is still the open one. Shown
-    // activated as `WS_VISIBLE` did, then foreground for the wheel and Escape.
+    // The frame change sends messages; show only a popup that is still the open one.
     if STATE.with(|s| s.borrow().popup_hwnd != p) {
         return;
     }
@@ -207,13 +215,8 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
             return;
         }
     }
-    // A replacement is shown at full opacity in its final position.
-    if mode == OpenMode::Animate {
-        let travel = STATE.with(|s| popover::animation::travel_px(s.borrow().dpi));
-        popover::motion::open(p, edge, travel);
-    }
-    let _ = ShowWindow(p, SW_SHOW);
-    let _ = SetForegroundWindow(p);
+    // A fresh popup slides in; a replacement appears at full opacity over the old one.
+    popup_swap::present(p, edge, retired);
 }
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.

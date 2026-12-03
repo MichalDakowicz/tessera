@@ -1,6 +1,8 @@
-//! Unit tests for `popup_open`: repeat-click reset, focus inheritance, open mode and outer size.
+//! Unit tests for `popup_open`: repeat-click reset, focus inheritance, open mode, swap order and
+//! outer size.
 
 use super::*;
+use popup_swap::{steps, Step};
 
 #[test]
 fn repeat_click_resets_only_the_same_group_at_the_same_anchor() {
@@ -56,6 +58,24 @@ fn open_mode_animates_fresh_replaces_live_and_aborts_dismissed() {
     assert_eq!(open_mode(false, true), OpenMode::Animate);
     assert_eq!(open_mode(true, true), OpenMode::ReplaceNow);
     assert_eq!(open_mode(true, false), OpenMode::Abort);
+}
+
+#[test]
+fn a_swap_destroys_the_old_popup_only_after_the_new_one_is_composed() {
+    let s = steps(true);
+    let at = |step| s.iter().position(|&x| x == step).expect("step of a swap");
+    assert!(at(Step::Cloak) < at(Step::ShowInactive), "no unpainted frame on screen");
+    assert!(at(Step::ShowInactive) < at(Step::Paint));
+    assert!(at(Step::Paint) < at(Step::Uncloak));
+    assert!(at(Step::Uncloak) < at(Step::Flush));
+    assert!(at(Step::Flush) < at(Step::Retire), "no frame without a popup");
+    assert!(at(Step::Retire) < at(Step::Activate), "the old popup goes before focus moves");
+    assert!(!s.contains(&Step::Show) && !s.contains(&Step::Slide), "no early activation or slide");
+}
+
+#[test]
+fn a_fresh_popup_slides_shows_and_activates() {
+    assert_eq!(steps(false), [Step::Slide, Step::Show, Step::Activate]);
 }
 
 #[test]
