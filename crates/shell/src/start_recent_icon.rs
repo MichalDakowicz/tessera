@@ -41,6 +41,8 @@ impl RecentIcon {
 /// The icons of `paths` at `px`, in order, each `None` when none could be made. Stops, leaving
 /// the rest `None`, once `cancel` is set; it is read before every extraction.
 pub(super) fn icons(paths: &[&str], px: i32, cancel: &AtomicBool) -> Vec<Option<RecentIcon>> {
+    #[cfg(test)]
+    let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentIcons);
     // SAFETY: the scan thread has COM initialized for the call, and every path was just checked
     // to be a local file with no redirecting reparse point (see `start_recent_path`).
     each_until(paths, |p| unsafe { extract(p, px) }, || cancel.load(Ordering::Relaxed))

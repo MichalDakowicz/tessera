@@ -25,7 +25,7 @@ mod shortcut_names;
 
 #[cfg(test)]
 #[path = "start_scan_profile.rs"]
-mod profile;
+pub(super) mod profile;
 
 pub(super) fn alias_matches(entry: &Entry, query: &str) -> bool {
     let Some((family, _)) = entry.aumid().and_then(|id| id.split_once('!')) else { return false };

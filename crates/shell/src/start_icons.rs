@@ -143,7 +143,12 @@ unsafe fn row_fallback_icon(path: &str) -> HICON {
 /// cannot stall the UI thread.
 pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
-    get_with(hwnd, Size::Row, path, px, || match path.strip_prefix(APPS_FOLDER) {
+    get_with(hwnd, Size::Row, path, px, || load_row(path, px))
+}
+
+/// Load a row icon with COM and GDI+ initialized.
+pub(super) unsafe fn load_row(path: &str, px: i32) -> Icon {
+    match path.strip_prefix(APPS_FOLDER) {
         Some(id) => match shellimg::from_aumid(id, px) {
             Some(img) => Icon(Some(img)),
             None => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
@@ -155,7 +160,7 @@ pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
             Some(img) => Icon(Some(img)),
             None => Icon::from_hicon(row_fallback_icon(path), px),
         },
-    })
+    }
 }
 
 /// A pinned tile's icon: the shell image at the tile size for its target, the same image the
@@ -163,7 +168,12 @@ pub(super) unsafe fn get(hwnd: HWND, path: &str, px: i32) -> Option<Rc<Icon>> {
 /// then draws its HICON.
 pub(super) unsafe fn tile(hwnd: HWND, target: &str, px: i32) -> Option<Rc<Icon>> {
     // SAFETY: as for `get_with`.
-    get_with(hwnd, Size::Tile, target, px, || match target.strip_prefix(APPS_FOLDER) {
+    get_with(hwnd, Size::Tile, target, px, || load_tile(target, px))
+}
+
+/// Load a tile icon with COM and GDI+ initialized.
+pub(super) unsafe fn load_tile(target: &str, px: i32) -> Icon {
+    match target.strip_prefix(APPS_FOLDER) {
         Some(id) => Icon(shellimg::from_aumid(id, px)),
         None if is_network_path(target) => Icon(None),
         None => {
@@ -174,7 +184,7 @@ pub(super) unsafe fn tile(hwnd: HWND, target: &str, px: i32) -> Option<Rc<Icon>>
                 Icon(shellimg::from_path(&p, px))
             }
         }
-    })
+    }
 }
 
 /// The cached `size` icon for `path`, or a fresh one from `load`.
