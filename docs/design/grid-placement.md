@@ -3,7 +3,7 @@
 This proposal makes `next_to_start` and `next_to_tray` usable. Each adjacent grid
 takes one taskbar cell, such as an **Agents** button with several app tiles inside.
 A pinned filesystem folder opens in File Explorer by default, with an optional
-contents tile popup. Section 7 records the owner decisions.
+contents tile popup. Section 7 records the design decisions.
 
 ## 1. Current behavior
 
@@ -245,17 +245,15 @@ closing changes the middle count, with both tray-side buttons still at the end.
 - On open, focus the first actionable tile or action. Arrow keys move by row or
   column, skip holes and disabled entries, and scroll the focused tile into view.
   Home and End go to the first and last item. Tab and Shift+Tab traverse action
-  rows and the tile grid. Enter and Space activate the focused control. The More
-  popup gains Up/Down and activation so a hidden launcher can be opened by
-  keyboard once that popup is open. Mouse hover leaves keyboard focus where it
-  was.
+  rows and the tile grid. Enter and Space activate the focused control. Mouse hover
+  leaves keyboard focus where it was.
 - Escape or outside activation dismisses the whole popup and uses the existing
   focus handback rules. Back returns to the preceding page. Clicking the same grid
-  button again dismisses it (unlike today's group popup, which resets and stays
-  open). `button_opens_popup` and `keep_popup_active` must count `Kind::Grid` so
-  the press does not dismiss the popup before the release decides. Replacing a popup transfers focus through the current
-  swap path. Keep the `WS_EX_NOACTIVATE` bar model and its current pointer entry
-  points. Keyboard navigation starts when the popup takes focus.
+  button again closes its popup, matching Windows. Count `Kind::Grid` in
+  `button_opens_popup` and `keep_popup_active` so the popup stays open until the
+  click is resolved on release. Replacing a popup transfers focus through the
+  current swap path. Keep the `WS_EX_NOACTIVATE` bar model and its current pointer
+  entry points. Tile keyboard navigation starts when the popup takes focus.
 
 ## 4. Config contract and editor
 
@@ -296,33 +294,36 @@ closing changes the middle count, with both tray-side buttons still at the end.
 
 ## 5. Performance
 
-- No new thread, timer, polling or watcher. Keep adjacent cells as keyed references
+- No new resident thread, timer, polling or watcher. Keep adjacent cells as keyed references
   in the existing layout cache, and reuse the shared grid icon. Populate child
   models, icons, fonts and surfaces on popup open. Shell icon calls can pump
   messages: make them with no `STATE` borrow and recheck the popup afterwards. For subsequent pages or scroll,
   stage new visible icons before paint and bound the open cache to two viewports.
   Release resources on teardown, including when a replacement aborts. Use fallback
   icons on first paint. Paint and hit testing never enumerate folders or load icons.
-- For folder preview, resolve the configured path, then check for an absolute
+- On the folder scan thread, resolve the configured path and check for an absolute
   drive-letter path on a local fixed drive. Walk path components from the root,
   rejecting redirecting reparse points, cloud placeholders and offline paths.
   `start_recent_path.rs` needs a folder variant: today `chain` requires the last
   component to be a file, accepts cloud reparse points, ignores offline and
   recall-on-access attributes, rejects a bare drive root and is private to the
   `start` module. Skip unsupported roots before enumerating.
-  Omit redirecting, offline and cloud entries from the preview as well.
+  Show “Folder contents unavailable” for an unsupported folder, including cloud-only
+  OneDrive folders. Omit redirecting, offline and cloud entries from the preview.
+  Preview never fetches cloud content.
   Use metadata-only stock icons for folder entries, avoiding thumbnail extraction,
   shortcut target resolution and file opens. Explicit user activation uses the
   existing launch path and may open Explorer for a location excluded from preview.
-- Show the first frame and Explorer action before scanning: paint synchronously,
-  because posted messages run ahead of `WM_PAINT`, input and timers. On the UI
-  thread, run one posted continuation at a time, reading up to 16 raw entries or 2 ms of work
-  per dispatch before yielding. Cap the scan at 256 raw entries and 25 ms of
-  cumulative work between filesystem calls. A single filesystem call can overrun
-  the budget. Stop at the next boundary, sort the bounded result once and show
-  the limit message if the scan did not reach end of directory. Use a popup-page
-  token to discard stale messages and release the search handle on close, page
-  change, reload or failure.
+- Open the folder page immediately with a “Loading folder contents…” placeholder
+  and the Explorer action. Use a short-lived thread like the Start scan for all
+  folder listing work, including path checks, enumeration, filtering and sorting.
+  Cap the scan at 256 raw entries and show the limit message if the scan reaches
+  the cap before the end of the directory. The thread posts the result with a
+  popup-page token and exits. The UI applies the result only to the matching page.
+- Cancel on close, page change or reload. The scan checks for cancellation between
+  filesystem calls and before publication, and releases its search handle when
+  it exits. The UI never waits for the scan. An open page replaces its placeholder
+  with the result, or shows the unavailable state if the scan fails.
 - Follow [PERF.md](../../PERF.md) for before-and-after checks. Measure first frame
   under 50 ms, idle CPU at 0.0%, private working set under 10 MB idle and 40 MB
   open, and release binary under 2 MB. Include GDI and USER handle counts after
@@ -352,12 +353,12 @@ no dependency path and no file beyond one-line `mod` additions in `main.rs`.
 | 7. Grid frame and paint | UI | `popup.rs`, `popup_open.rs`, `popup_prepare.rs`, `popup_paint.rs`, `popup_look.rs`, `main.rs`, new `popup_grid_paint.rs` | 3, 5, 6 | 4, 10 | Themes, materials, long labels, edge gap, DPI, teardown handle counts and first-frame profile. |
 | 8. Grid activation and focus | UI | `popup.rs`, `popup_open.rs`, `popup_swap.rs`, `input.rs`, new `popup_grid_input.rs` | 4, 7 | 10 | Keyboard, press/release, Escape, repeat click, tile tooltip and reload. |
 | 9. Folder contract | Logic | `crates/core/src/lib.rs`, `strict.rs`; match arms in `crates/config/src/slots.rs` and shell `pins.rs` | None | 1, 2, 5, 6, 10 | Old configs, explicit values, invalid-value recovery, unclean flag and round trip. |
-| 10. Folder listing | Logic | New `folder_list.rs`, `start_recent_path.rs`, `start.rs`, `main.rs` | None | 1–9 | Locality, drive root, filtering, sorting, cap, cancellation and handle cleanup with fake enumeration. |
-| 11. Grid rows in More | UI | `main.rs`, `input.rs`, `popup.rs`, `popup_open.rs`, `popup_prepare.rs`, `popup_look.rs`, `popup_paint.rs` | 8 | 10, 12 | Hidden grid listed in order, opens from More, popup replacement, More Up/Down and Enter. |
+| 10. Folder listing | Logic | New `folder_list.rs`, `start_recent_path.rs`, `start.rs`, `main.rs` | None | 1–9 | Short-lived scan thread posts the bounded result and exits. Test locality, drive roots, filtering, sorting, the cap, cancellation and handle cleanup with fake enumeration. |
+| 11. Grid rows in More | UI | `main.rs`, `input.rs`, `popup.rs`, `popup_open.rs`, `popup_prepare.rs`, `popup_look.rs`, `popup_paint.rs` | 8 | 10, 12 | Hidden grid listed in order, opens by click from More, and replaces the popup. |
 | 12. Group pages | UI | `popup_grid_layout.rs`, `popup_grid_model.rs`, `popup_grid_paint.rs`, `popup_grid_input.rs` | 8 | 10, 11 | Back restores focus and scroll; empty groups and existing group and window rows work. |
 | 13. Folder routing | UI | `pins.rs`, `main.rs`, `input.rs`, `popup.rs`, `popup_open.rs`, `popup_grid_model.rs`, `popup_grid_input.rs` | 9, 11, 12 | 10, 15 | Bar pin, group row, More row and tile all reach the folder page; Explorer default and Start unchanged. |
-| 14. Folder pages | UI | `folder_list.rs`, `popup.rs`, `popup_grid_layout.rs`, `popup_grid_model.rs`, `popup_grid_paint.rs`, `popup_grid_input.rs` | 10, 13 | 15 | Small, empty, huge, missing, cloud and remote folders; cancellation and first-usable time. |
-| 15. Grid editor | UI | `crates/config/src/grids.rs`, `widgets.rs`, `merge.rs` | 11, 12 | 10, 13, 14 | Placements save and reload, reordering survives concurrent slot edits, `Pinned` locked. |
+| 14. Folder pages | UI | `folder_list.rs`, `popup.rs`, `popup_grid_layout.rs`, `popup_grid_model.rs`, `popup_grid_paint.rs`, `popup_grid_input.rs` | 10, 13 | 15 | Immediate placeholder and responsive UI during a slow scan, posted result replaces placeholder, close cancels, stale results are discarded. Check small, empty, huge, missing, cloud and remote folders and first-usable time. |
+| 15. Grid editor | UI | `crates/config/src/grids.rs`, `widgets.rs`, `merge.rs` | 11, 12 | 10, 13, 14 | Placements save and reload, reordering survives concurrent slot edits, duplicate names prompt for a rename before reordering, `Pinned` locked. |
 | 16. Folder option editor | UI | `crates/config/src/slots.rs`, `grids.rs` | 14, 15 | None | Selector round trip, kept when the grid moves to Start, group items. |
 
 The status-area units edit `layout.rs`, `bar_layout.rs`, `main.rs`, `paint.rs`,
@@ -365,7 +366,9 @@ The status-area units edit `layout.rs`, `bar_layout.rs`, `main.rs`, `paint.rs`,
 parallel with grid units 1–4, 7, 8, 11 or 13. Whichever feature lands second adds
 the combined layout tests: `next_to_tray` before status, and More with both.
 
-## 7. Decisions (2026-12-03, owner)
+## 7. Decisions
+
+### 2026-12-03, owner
 
 1. Each `next_to_start` or `next_to_tray` grid is one bar button that opens a
    popup tile grid.
@@ -374,3 +377,23 @@ the combined layout tests: `next_to_tray` before status, and More with both.
    tiles too.)
 3. A pinned filesystem folder opens in File Explorer by default. Its per-folder
    **Show contents** setting opens a tile popup of its contents instead.
+
+### 2026-12-03, orchestrator (low impact)
+
+1. Clicking the same grid button again closes its popup, matching Windows.
+2. The popup shows filled slots retained when the grid shrinks.
+3. Cloud-only folders, including OneDrive folders, show “Folder contents
+   unavailable.” Preview never fetches cloud content.
+4. The folder popup opens immediately with a placeholder. A short-lived thread
+   scans a bounded number of entries, posts the result and exits, following
+   the Start scan. Closing the popup cancels the scan. Folder listing and any
+   wait for the scan stay off the UI thread.
+5. Start-menu folder tiles always open File Explorer for this round.
+6. Keyboard navigation within More is deferred to Later.
+7. Grid buttons have fitting priority over window buttons.
+8. The config app prompts for a distinct name before moving a grid whose name
+   is shared by another grid.
+
+## 8. Later
+
+- Add Up/Down and keyboard activation within the More popup.
