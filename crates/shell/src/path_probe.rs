@@ -5,7 +5,7 @@ use std::path::Path;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, NTSTATUS};
 use windows::Win32::Storage::FileSystem::{
-    GetFileAttributesW, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    QueryDosDeviceW, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     INVALID_FILE_ATTRIBUTES,
 };
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -13,6 +13,8 @@ use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOTE, DRIV
 
 // ProcessDeviceMap (23), PROCESS_DEVICEMAP_INFORMATION.Query from ntpsapi.h.
 const PROCESS_DEVICE_MAP: u32 = 23;
+const DOSDEVICE_DRIVE_CALCULATE: u32 = 1;
+const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
 
 #[derive(Default)]
 #[repr(C)]
@@ -55,36 +57,79 @@ impl DriveMap {
         }
     }
 
-    fn drive_type(&self, index: usize) -> u32 {
+    fn mapped_type(&self, index: usize) -> u32 {
         if self.letters & (1 << index) != 0 {
             self.types[index].into()
         } else {
             DRIVE_UNKNOWN
         }
     }
+
+    fn drive_type(&self, index: usize, subst: impl FnOnce(usize) -> Option<usize>) -> u32 {
+        match self.mapped_type(index) {
+            DOSDEVICE_DRIVE_CALCULATE => match subst(index) {
+                Some(target) if self.mapped_type(target) == DRIVE_FIXED => DRIVE_FIXED,
+                _ => DRIVE_UNKNOWN,
+            },
+            kind => kind,
+        }
+    }
+}
+
+fn subst_drive(index: usize) -> Option<usize> {
+    let name = [u16::from(b'A' + index as u8), u16::from(b':'), 0];
+    let mut target = [0; 1024];
+    // SAFETY: name is NUL-terminated and target is writable. This queries only the DOS device map.
+    let len = unsafe { QueryDosDeviceW(PCWSTR(name.as_ptr()), Some(&mut target)) };
+    subst_target(target.get(..len as usize)?)
+}
+
+fn subst_target(targets: &[u16]) -> Option<usize> {
+    // The first string is the current mapping; any following strings are older mappings.
+    let target = &targets[..targets.iter().position(|&unit| unit == 0)?];
+    let [92, 63, 63, 92, letter, 58, 92, ..] = target else { return None };
+    drive_index(u8::try_from(*letter).ok()?)
+}
+
+fn drive_index(letter: u8) -> Option<usize> {
+    letter.is_ascii_alphabetic().then(|| usize::from(letter.to_ascii_uppercase() - b'A'))
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
     Fixed,
     Network,
-    Bare,
     Other,
+}
+
+fn drive_type(index: usize) -> u32 {
+    DriveMap::read().drive_type(index, subst_drive)
 }
 
 /// Only an absolute path on a fixed drive can be passed to file-backed icon extraction.
 pub(crate) fn is_fixed(path: &Path) -> bool {
-    classify(&path.to_string_lossy(), |index| DriveMap::read().drive_type(index)) == Kind::Fixed
+    classify(&path.to_string_lossy(), drive_type) == Kind::Fixed
 }
 
 pub(super) fn is_bare(path: &str) -> bool {
     let p = Path::new(path);
-    !path.as_bytes().contains(&0) && p.file_name() == Some(p.as_os_str())
+    valid_component(path) && p.file_name() == Some(p.as_os_str())
 }
 
-/// A PATH candidate must be reached without crossing a reparse point.
-pub(super) fn is_plain_file(path: &str) -> bool {
-    is_plain_drive_path(path) && is_fixed(Path::new(path)) && file_chain(path, attrs_of, |_| false)
+/// A PATH candidate may be an app execution alias, with no reparses above it.
+pub(super) fn is_plain_file(path: &Path) -> bool {
+    is_plain_file_with(&path.to_string_lossy(), drive_type, super::attrs_of, super::tag_of)
+}
+
+fn is_plain_file_with(
+    path: &str,
+    drive_type: impl FnOnce(usize) -> u32,
+    attrs: impl Fn(&str) -> u32,
+    tag: impl Fn(&str) -> Option<u32>,
+) -> bool {
+    is_plain_drive_path(path)
+        && classify(path, drive_type) == Kind::Fixed
+        && file_chain(path, attrs, |part| part == path && tag(part) == Some(IO_REPARSE_TAG_APPEXECLINK))
 }
 
 /// A plain absolute drive-letter path with no alternate data stream.
@@ -92,24 +137,18 @@ pub(crate) fn is_plain_drive_path(path: &str) -> bool {
     matches!(path.as_bytes(), [d, b':', b'\\' | b'/', rest @ ..] if d.is_ascii_alphabetic() && !rest.contains(&b':'))
 }
 
-/// The component's own attributes, without following a reparse point at the last component.
-pub(crate) fn attrs_of(path: &str) -> u32 {
-    let w = super::wide(path);
-    // SAFETY: the terminated buffer outlives the call. file_chain checks each parent first.
-    unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) }
+fn valid_component(part: &str) -> bool {
+    !part.is_empty() && !part.ends_with([' ', '.']) && !part.contains(['\0', '*', '?', '<', '>', '"', ':', '|'])
 }
 
 /// Each component of a plain drive-letter path, from the first folder down to the file.
 /// Reject ambiguous components and wildcards before looking up any attributes.
 pub(crate) fn prefixes(path: &str) -> Option<Vec<&str>> {
     let rest = path.get(3..)?;
-    if rest.contains(['*', '?', '<', '>', '"']) {
-        return None;
-    }
     let mut out = Vec::new();
     let mut end = 3;
     for part in rest.split(['\\', '/']) {
-        if part.is_empty() || part == "." || part == ".." {
+        if !valid_component(part) {
             return None;
         }
         end += part.len();
@@ -133,35 +172,30 @@ pub(crate) fn file_chain(path: &str, attrs: impl Fn(&str) -> u32, mut allow_repa
 }
 
 fn classify(path: &str, drive_type: impl FnOnce(usize) -> u32) -> Kind {
-    let b = path.as_bytes();
-    if b.contains(&0) {
+    if path.as_bytes().contains(&0) {
         return Kind::Other;
     }
     let sep = |c: u8| matches!(c, b'\\' | b'/');
-    let (b, device) = match b {
-        [a, b, marker @ (b'?' | b'.'), c, rest @ ..] if sep(*a) && sep(*b) && sep(*c) => {
-            if matches!(rest, [u, n, c, slash, ..] if [*u, *n, *c].eq_ignore_ascii_case(b"UNC") && sep(*slash)) {
-                return Kind::Network;
+    let (suffix, device) = match path.as_bytes() {
+        [b'\\', b'\\', marker @ (b'?' | b'.'), b'\\', ..] => {
+            let suffix = &path[4..];
+            if *marker == b'?' && (suffix.contains('/') || suffix.split('\\').any(|part| part == "..")) {
+                return Kind::Other;
             }
-            (rest, *marker == b'.')
+            (suffix, *marker == b'.')
         }
+        [a, b, b'?' | b'.', c, ..] if sep(*a) && sep(*b) && sep(*c) => return Kind::Other,
         [a, b, ..] if sep(*a) && sep(*b) => return Kind::Network,
-        _ => (b, false),
+        _ => (path, false),
     };
-    if let [letter, b':', rest @ ..] = b {
-        if letter.is_ascii_alphabetic() {
-            let index = usize::from(letter.to_ascii_uppercase() - b'A');
-            return match drive_type(index) {
-                DRIVE_REMOTE => Kind::Network,
-                DRIVE_FIXED if !device && rest.first().is_some_and(|c| sep(*c)) => Kind::Fixed,
-                _ => Kind::Other,
-            };
-        }
-    }
-    if is_bare(path) {
-        Kind::Bare
-    } else {
-        Kind::Other
+    match suffix.as_bytes() {
+        [u, n, c, b'\\', ..] if path.starts_with(r"\\") && [*u, *n, *c].eq_ignore_ascii_case(b"UNC") => Kind::Network,
+        [letter, b':', rest @ ..] => match drive_index(*letter).map(drive_type) {
+            Some(DRIVE_REMOTE) => Kind::Network,
+            Some(DRIVE_FIXED) if !device && rest.first().is_some_and(|c| sep(*c)) => Kind::Fixed,
+            _ => Kind::Other,
+        },
+        _ => Kind::Other,
     }
 }
 
@@ -171,39 +205,5 @@ pub(crate) fn is_network_with(path: &str, drive_type: impl FnOnce([u16; 4]) -> u
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use windows::Win32::System::WindowsProgramming::{DRIVE_NO_ROOT_DIR, DRIVE_REMOVABLE};
-
-    #[test]
-    fn unc_and_relative_paths_do_not_query_the_drive_map() {
-        let no_drive = |_| panic!("no drive should be queried");
-        for path in [r"\\server\share\app.exe ", "//server/share/app.exe", r"\\?\UNC\server\share\app.exe"] {
-            assert_eq!(classify(path, no_drive), Kind::Network, "{path}");
-        }
-        assert_eq!(classify("notepad.exe  ", no_drive), Kind::Bare);
-        for path in [r".\notepad.exe", r"\notepad.exe", r"\\?\Volume{1234}\app.exe", "C:\0\\app.exe"] {
-            assert_eq!(classify(path, no_drive), Kind::Other, "{path}");
-        }
-    }
-
-    #[test]
-    fn only_mapped_fixed_drives_allow_extraction() {
-        let mut map = DriveMap { letters: 0b111100 | (1 << 25), ..Default::default() };
-        map.types[2] = DRIVE_FIXED as u8;
-        map.types[3] = DRIVE_NO_ROOT_DIR as u8;
-        map.types[5] = DRIVE_REMOVABLE as u8;
-        map.types[6] = DRIVE_FIXED as u8; // No map bit set.
-        map.types[25] = DRIVE_REMOTE as u8;
-        let kind = |path| classify(path, |index| map.drive_type(index));
-        for path in [r"C:\app.exe ", r"\\?\C:\app.exe", "c:/app.exe"] {
-            assert_eq!(kind(path), Kind::Fixed, "{path}");
-        }
-        for path in [r"Z:\app.exe", r"\\?\z:\app.exe", "Z:app.exe"] {
-            assert_eq!(kind(path), Kind::Network, "{path}");
-        }
-        for path in ["C:app.exe", r"\\.\C:\app.exe", r"D:\app.exe", r"E:\app.exe", r"F:\app.exe", r"G:\app.exe"] {
-            assert_eq!(kind(path), Kind::Other, "{path}");
-        }
-    }
-}
+#[path = "path_probe_tests.rs"]
+mod tests;

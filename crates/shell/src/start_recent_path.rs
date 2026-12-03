@@ -7,14 +7,8 @@
 
 use std::path::Path;
 
-use windows::core::PCWSTR;
-use windows::Win32::Storage::FileSystem::{
-    FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FILE_ATTRIBUTE_REPARSE_POINT,
-    FIND_FIRST_EX_FLAGS, WIN32_FIND_DATAW,
-};
-
-use super::cfg::path_probe::{attrs_of, file_chain, is_fixed, is_plain_drive_path};
-use super::wide;
+use super::cfg::path_probe::{file_chain, is_fixed, is_plain_drive_path};
+use super::cfg::{attrs_of, tag_of};
 
 /// `IO_REPARSE_TAG_CLOUD`; `IO_REPARSE_TAG_CLOUD_1` to `_F` set bits 12 to 15 of it.
 const TAG_CLOUD: u32 = 0x9000_001A;
@@ -48,31 +42,6 @@ pub(super) fn local(path: &str) -> Option<Local> {
     chain(path, attrs_of, tag_of)
 }
 
-/// The reparse tag of a component, read from its parent folder's directory entry, so the
-/// component itself is not opened (a cloud file is not hydrated). `None` unless the entry still
-/// says it is a reparse point, as `dwReserved0` holds the tag only then.
-fn tag_of(p: &str) -> Option<u32> {
-    let w = wide(p);
-    let mut data = WIN32_FIND_DATAW::default();
-    // SAFETY: `w` is terminated and outlives the call, `data` is a live WIN32_FIND_DATAW as the
-    // basic info level expects, and the path has no wildcard (`prefixes` rejects them), so the
-    // search matches this one entry. The handle is closed before returning.
-    let found = unsafe {
-        let h = FindFirstFileExW(
-            PCWSTR(w.as_ptr()),
-            FindExInfoBasic,
-            std::ptr::from_mut(&mut data).cast(),
-            FindExSearchNameMatch,
-            None,
-            FIND_FIRST_EX_FLAGS(0),
-        )
-        .ok()?;
-        let _ = FindClose(h);
-        data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-    };
-    found.then_some(data.dwReserved0)
-}
-
 /// Whether a reparse tag is a cloud files tag (`IO_REPARSE_TAG_CLOUD` or `_1` to `_F`).
 fn cloud_tag(tag: u32) -> bool {
     tag & TAG_CLOUD_MASK == TAG_CLOUD
@@ -93,7 +62,9 @@ fn chain(path: &str, attrs: impl Fn(&str) -> u32, tag: impl Fn(&str) -> Option<u
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
+    };
 
     use super::*;
     use crate::cfg::path_probe::prefixes;

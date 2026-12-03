@@ -1,6 +1,10 @@
 //! Config loading and small helpers shared by the shell: paths, strings, icons.
 
 use super::*;
+use windows::Win32::Storage::FileSystem::{
+    FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, GetFileAttributesW,
+    FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_FLAGS, WIN32_FIND_DATAW,
+};
 
 #[path = "path_probe.rs"]
 pub(super) mod path_probe;
@@ -28,19 +32,53 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Resolve a bare name like `notepad.exe` only through plain files on fixed drives.
+/// Read a component's own attributes. Callers check each parent first.
+pub(crate) fn attrs_of(path: &str) -> u32 {
+    let w = wide(path);
+    // SAFETY: the terminated buffer outlives the call.
+    unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) }
+}
+
+/// Read a reparse tag from the parent directory's entry without opening the component itself.
+pub(crate) fn tag_of(path: &str) -> Option<u32> {
+    let w = wide(path);
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: w is terminated and the basic info level writes a WIN32_FIND_DATAW.
+    // The caller has rejected wildcards. Close the search handle after reading this entry.
+    unsafe {
+        let handle = FindFirstFileExW(
+            PCWSTR(w.as_ptr()),
+            FindExInfoBasic,
+            std::ptr::from_mut(&mut data).cast(),
+            FindExSearchNameMatch,
+            None,
+            FIND_FIRST_EX_FLAGS(0),
+        )
+        .ok()?;
+        let _ = FindClose(handle);
+    }
+    (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0).then_some(data.dwReserved0)
+}
+
+/// Resolve a bare name like `notepad.exe` through local files and app execution aliases.
 pub(crate) fn resolve(path: &str) -> PathBuf {
+    resolve_with(path, || (std::env::current_dir().ok(), std::env::var_os("PATH")), path_probe::is_plain_file)
+}
+
+fn resolve_with(
+    path: &str,
+    search: impl FnOnce() -> (Option<PathBuf>, Option<std::ffi::OsString>),
+    is_plain_file: impl Fn(&Path) -> bool,
+) -> PathBuf {
     let p = Path::new(path);
     if !path_probe::is_bare(path) {
         return p.to_path_buf();
     }
-    let search = std::env::var_os("PATH");
-    std::env::current_dir()
-        .ok()
-        .into_iter()
+    let (cwd, search) = search();
+    cwd.into_iter()
         .chain(search.iter().flat_map(std::env::split_paths))
         .map(|d| d.join(path))
-        .find(|c| path_probe::is_plain_file(&c.to_string_lossy()))
+        .find(|c| is_plain_file(c))
         .unwrap_or_else(|| p.to_path_buf())
 }
 
