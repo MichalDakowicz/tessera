@@ -26,6 +26,18 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
     open(bar, 0, pins, wins, button, true);
 }
 
+/// Inherit the previous popup's remembered app and focus if `fg` is still that popup, so
+/// destroying it in `close()` does not lose the window Escape should return focus to.
+fn inherit_focus(fg: HWND) -> Option<(HWND, focus::Saved)> {
+    if fg.0.is_null() {
+        return None;
+    }
+    STATE.with(|s| {
+        let s = s.borrow();
+        (s.popup_hwnd == fg).then_some((s.popup_prev, s.popup_focus))
+    })
+}
+
 /// Reset the row view on a repeat click on the same settled group. Pin rebuilds close the
 /// popup, so a group still open at the same anchor still has the same items.
 fn reset_group(hwnd: HWND, pin: usize, button: RECT) -> bool {
@@ -96,6 +108,9 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     ) else {
         return;
     };
+    // Copy the remembered app and focus while the old popup is still foreground; `close()`
+    // destroys it and clears its state before we read the foreground below.
+    let inherited = inherit_focus(GetForegroundWindow());
     close();
     if STATE.with(|s| s.borrow().pins_generation != content.generation) {
         let _ = DestroyWindow(p);
@@ -104,9 +119,14 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     // The popup takes the foreground below; remember the app that had it, so a window row
     // minimises that app as its bar button would. Fall back to the last known active app when
     // tessera itself is in front (e.g. a popup reopened from the overflow list).
-    let fg = GetForegroundWindow();
-    let prev = if fg.0.is_null() || own_window(fg) { STATE.with(|s| s.borrow().active) } else { fg };
-    let focus = focus::remember();
+    let (prev, focus) = match inherited {
+        Some(saved) => saved,
+        None => {
+            let fg = GetForegroundWindow();
+            let prev = if fg.0.is_null() || own_window(fg) { STATE.with(|s| s.borrow().active) } else { fg };
+            (prev, focus::remember())
+        }
+    };
     let style = content.look.st;
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -208,6 +228,32 @@ mod tests {
             assert_eq!(s.popup, Some((3, None)));
             assert_eq!(s.popup_view, popup_rows::View { top: 0, shown: 5, wheel: 0 });
         });
+    }
+
+    #[test]
+    fn replacement_inherits_focus_only_when_previous_popup_is_foreground() {
+        let popup = HWND(0x10 as *mut c_void);
+        let app = HWND(0x20 as *mut c_void);
+        let other = HWND(0x30 as *mut c_void);
+        let saved = focus::Saved { hwnd: app, pid: 12, tid: 34 };
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.popup_hwnd = popup;
+            s.popup_prev = app;
+            s.popup_focus = saved;
+        });
+
+        assert_eq!(inherit_focus(popup), Some((app, saved)));
+        assert_eq!(inherit_focus(other), None);
+        assert_eq!(inherit_focus(HWND::default()), None);
+
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.popup_hwnd = HWND::default();
+            s.popup_prev = HWND::default();
+            s.popup_focus = focus::Saved::NONE;
+        });
+        assert_eq!(inherit_focus(HWND::default()), None);
     }
 
     #[test]
