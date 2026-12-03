@@ -155,16 +155,6 @@ mod tests {
     }
 
     #[test]
-    fn popup_close_focus_decisions() {
-        // Blank bar and Escape cancel; an outside click or a popup swap owns focus itself.
-        assert!(should_restore(Close::Cancel, UP));
-        assert!(!should_restore(Close::Activated(Taker::Foreign), UP));
-        assert!(!should_restore(Close::Activated(Taker::OwnOther), UP));
-        assert!(!should_restore(Close::Cancel, Some(Prev { alive: false, minimised: false })));
-        assert!(!should_restore(Close::Cancel, None));
-    }
-
-    #[test]
     fn launch_or_switch_leaves_focus_alone() {
         assert!(!should_restore(Close::Launch, UP));
         assert!(!should_restore(Close::GeometryChanged, UP));

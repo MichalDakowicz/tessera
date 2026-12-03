@@ -37,13 +37,20 @@ unsafe fn close_once(hwnd: HWND) {
     }
 }
 
-/// Cancel the open popup and return focus before closing it. No STATE borrow crosses Win32 calls.
+/// Cancel the open popup and return focus before closing it.
+///
+/// # Safety
+/// `hwnd` must be the popup on this UI thread; no STATE borrow may be held.
 pub(crate) unsafe fn cancel(hwnd: HWND) {
+    if hwnd.0.is_null() {
+        return;
+    }
     release_capture(hwnd);
     if claim_close(hwnd) {
         let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
         focus::hand_back(prev, focus::Close::Cancel);
-        if !popover::motion::close(hwnd) {
+        // Handing focus back pumps messages, which may have destroyed the popup.
+        if IsWindow(Some(hwnd)).as_bool() && !popover::motion::close(hwnd) {
             let _ = DestroyWindow(hwnd);
         }
     }

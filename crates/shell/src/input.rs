@@ -22,22 +22,41 @@ pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usiz
     }
 }
 
-/// Keep an active popup in front through a press on a bar button that opens another popup.
-pub(crate) unsafe fn popup_bar_press(bar: HWND) -> Option<bool> {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PopupBarPress {
+    CancelAndRestore,
+    Swap,
+    StartButton,
+    PassThrough,
+}
+
+fn popup_bar_press_action(hit: Option<Kind>, is_group_pin: bool, win_count: usize) -> PopupBarPress {
+    match hit {
+        None | Some(Kind::Clock) => PopupBarPress::CancelAndRestore,
+        Some(Kind::Start) => PopupBarPress::StartButton,
+        Some(k) if button_opens_popup(k, is_group_pin, win_count) => PopupBarPress::Swap,
+        Some(_) => PopupBarPress::PassThrough,
+    }
+}
+
+/// Route a bar press while a popup has the foreground.
+///
+/// # Safety
+/// `bar` must be a live bar window on this UI thread; no STATE borrow may be held.
+pub(crate) unsafe fn popup_bar_press(bar: HWND) -> PopupBarPress {
     let popup = STATE.with(|s| s.borrow().popup_hwnd);
     if popup.0.is_null() || GetForegroundWindow() != popup {
-        return None;
+        return PopupBarPress::PassThrough;
     }
     let mut p = POINT::default();
     if GetCursorPos(&mut p).is_err() || !ScreenToClient(bar, &mut p).as_bool() {
-        return None;
+        return PopupBarPress::PassThrough;
     }
     with_bar_layout(client_rect(bar), |s, layout| {
-        let Some(k) = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind) else {
-            return Some(false);
-        };
-        let is_group_pin = matches!(k, Kind::Pin(i) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
-        button_opens_popup(k, is_group_pin, layout.groups.of_kind(k).len()).then_some(true)
+        let hit = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind);
+        let is_group_pin = matches!(hit, Some(Kind::Pin(i)) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
+        let count = hit.map_or(0, |k| layout.groups.of_kind(k).len());
+        popup_bar_press_action(hit, is_group_pin, count)
     })
 }
 
@@ -140,6 +159,16 @@ mod tests {
     use super::*;
     use crate::layout::tests::base;
     use crate::layout::{compute, LayoutIn};
+
+    #[test]
+    fn popup_press_routes_each_bar_target() {
+        use PopupBarPress::*;
+        assert_eq!(popup_bar_press_action(None, false, 0), CancelAndRestore);
+        assert_eq!(popup_bar_press_action(Some(Kind::Clock), false, 0), CancelAndRestore);
+        assert_eq!(popup_bar_press_action(Some(Kind::Pin(1)), true, 0), Swap);
+        assert_eq!(popup_bar_press_action(Some(Kind::Start), false, 0), StartButton);
+        assert_eq!(popup_bar_press_action(Some(Kind::Win(0)), false, 1), PassThrough);
+    }
 
     #[test]
     fn button_opens_popup_matches_only_popup_opening_slots() {
