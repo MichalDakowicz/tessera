@@ -15,7 +15,7 @@ pub(crate) struct Diff {
     /// Backdrop, opacity, colours, light/dark or the floating shape changed: the window
     /// attributes (and the Acrylic tint, which is the whole visible background) must be set again.
     pub material: bool,
-    /// The Start button picture was switched: only it must be rendered again.
+    /// The Start button picture needs to be rendered (icon changed while visible, or Start shown).
     pub relogo: bool,
 }
 
@@ -34,7 +34,29 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
             || a.floating != b.floating
             || (b.floating && a.margin != b.margin),
         material: old.theme != new.theme || a.floating != b.floating,
-        relogo: a.start_icon.resolved() != b.start_icon.resolved(),
+        relogo: b.show_start && (!a.show_start || a.start_icon.resolved() != b.start_icon.resolved()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LogoOp {
+    Keep,
+    Drop,
+    Render,
+}
+
+/// Decide whether the cached Start button DIB should be kept, dropped, or rendered.
+fn logo_op(show_start: bool, has_logo: bool, resized: bool, relogo: bool) -> LogoOp {
+    if !show_start {
+        if has_logo {
+            LogoOp::Drop
+        } else {
+            LogoOp::Keep
+        }
+    } else if !has_logo || resized || relogo {
+        LogoOp::Render
+    } else {
+        LogoOp::Keep
     }
 }
 
@@ -118,11 +140,20 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         rebuild_pin_resources(&cfg);
     }
     // Icon size changed (or first run): the logo and window images are stale.
+    // While Start is hidden, drop any cached logo and skip decoding until it is shown again.
     let resized = px != last_px;
-    if resized || d.relogo {
-        let new_logo = logo::render(&cfg.taskbar.start_icon, logo_px);
-        let old_logo = STATE.with(|s| std::mem::replace(&mut s.borrow_mut().start_logo, new_logo));
-        drop(old_logo);
+    let has_logo = STATE.with(|s| s.borrow().start_logo.is_some());
+    match logo_op(cfg.taskbar.show_start, has_logo, resized, d.relogo) {
+        LogoOp::Keep => {}
+        LogoOp::Drop => {
+            let old_logo = STATE.with(|s| s.borrow_mut().start_logo.take());
+            drop(old_logo);
+        }
+        LogoOp::Render => {
+            let new_logo = logo::render(&cfg.taskbar.start_icon, logo_px);
+            let old_logo = STATE.with(|s| std::mem::replace(&mut s.borrow_mut().start_logo, new_logo));
+            drop(old_logo);
+        }
     }
     if resized {
         STATE.with(|s| s.borrow_mut().img_px = px);
@@ -234,6 +265,36 @@ mod tests {
         b.taskbar.start_icon = tessera_core::StartIcon::Windows;
         let d = diff(&a, &b);
         assert_eq!(d, Diff { changed: true, rebuild_pins: false, redock: false, material: false, relogo: true });
+
+        // Unknown icon names render as HiddenT, so switching between them needs no relogo.
+        let mut unknown = a.clone();
+        unknown.taskbar.start_icon = tessera_core::StartIcon::Other("star".into());
+        assert_eq!(diff(&a, &unknown), Diff { changed: true, ..Diff::default() });
+    }
+
+    #[test]
+    fn hidden_start_skips_and_drops_logo_and_renders_when_shown() {
+        let mut hidden = Config::default();
+        hidden.taskbar.show_start = false;
+        let mut hidden_win = hidden.clone();
+        hidden_win.taskbar.start_icon = tessera_core::StartIcon::Windows;
+        // Icon change while hidden does not request a logo render.
+        assert_eq!(diff(&hidden, &hidden_win), Diff { changed: true, ..Diff::default() });
+        // Showing Start again requests a logo render even when size and icon did not change.
+        let mut shown = hidden.clone();
+        shown.taskbar.show_start = true;
+        assert_eq!(diff(&hidden, &shown), Diff { changed: true, relogo: true, ..Diff::default() });
+
+        // Hidden: never renders, drops an existing handle.
+        assert_eq!(logo_op(false, false, true, true), LogoOp::Keep);
+        assert_eq!(logo_op(false, true, false, false), LogoOp::Drop);
+        assert_eq!(logo_op(false, true, true, true), LogoOp::Drop);
+
+        // Visible: renders on first show / missing handle, resize/DPI change, or icon change.
+        assert_eq!(logo_op(true, false, false, false), LogoOp::Render);
+        assert_eq!(logo_op(true, true, false, false), LogoOp::Keep);
+        assert_eq!(logo_op(true, true, true, false), LogoOp::Render);
+        assert_eq!(logo_op(true, true, false, true), LogoOp::Render);
     }
 
     #[test]
