@@ -23,19 +23,21 @@ pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usiz
 }
 
 /// Keep an active popup in front through a press on a bar button that opens another popup.
-pub(crate) unsafe fn keep_popup_active(bar: HWND) -> bool {
+pub(crate) unsafe fn popup_bar_press(bar: HWND) -> Option<bool> {
     let popup = STATE.with(|s| s.borrow().popup_hwnd);
     if popup.0.is_null() || GetForegroundWindow() != popup {
-        return false;
+        return None;
     }
     let mut p = POINT::default();
     if GetCursorPos(&mut p).is_err() || !ScreenToClient(bar, &mut p).as_bool() {
-        return false;
+        return None;
     }
     with_bar_layout(client_rect(bar), |s, layout| {
-        let Some(k) = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind) else { return false };
+        let Some(k) = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind) else {
+            return Some(false);
+        };
         let is_group_pin = matches!(k, Kind::Pin(i) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
-        button_opens_popup(k, is_group_pin, layout.groups.of_kind(k).len())
+        button_opens_popup(k, is_group_pin, layout.groups.of_kind(k).len()).then_some(true)
     })
 }
 

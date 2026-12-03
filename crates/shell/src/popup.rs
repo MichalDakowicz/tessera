@@ -37,6 +37,18 @@ unsafe fn close_once(hwnd: HWND) {
     }
 }
 
+/// Cancel the open popup and return focus before closing it. No STATE borrow crosses Win32 calls.
+pub(crate) unsafe fn cancel(hwnd: HWND) {
+    release_capture(hwnd);
+    if claim_close(hwnd) {
+        let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
+        focus::hand_back(prev, focus::Close::Cancel);
+        if !popover::motion::close(hwnd) {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
 /// Repaint the open popup, if any (after a colour change).
 pub(crate) unsafe fn repaint() {
     let h = STATE.with(|s| s.borrow().popup_hwnd);
@@ -283,14 +295,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-            release_capture(hwnd);
-            if claim_close(hwnd) {
-                let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
-                focus::hand_back(prev, focus::Close::Cancel);
-                if !popover::motion::close(hwnd) {
-                    let _ = DestroyWindow(hwnd);
-                }
-            }
+            cancel(hwnd);
             LRESULT(0)
         }
         // Losing focus (click elsewhere) dismisses the popup.

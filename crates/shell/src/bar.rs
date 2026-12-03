@@ -179,8 +179,14 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             focus::bar_menu_press((lparam.0 as u32 >> 16) == WM_RBUTTONDOWN);
             let left = (lparam.0 as u32 >> 16) == WM_LBUTTONDOWN;
             start::start_mouse_activate(left);
-            if left && input::keep_popup_active(hwnd) {
-                return LRESULT(MA_NOACTIVATE as isize);
+            if left {
+                if let Some(swap) = input::popup_bar_press(hwnd) {
+                    if !swap {
+                        let popup = STATE.with(|s| s.borrow().popup_hwnd);
+                        popup::cancel(popup);
+                    }
+                    return LRESULT(MA_NOACTIVATE as isize);
+                }
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
