@@ -5,10 +5,25 @@
 use super::start_home::{Home, Line, Slot};
 use super::*;
 
+/// The worker can keep scanning during the slide. Leave its batches queued until the UI
+/// thread can apply them, decode the account picture and repaint without delaying a tick.
+pub(super) unsafe fn apply_ready(hwnd: HWND) {
+    if popover::motion::running(hwnd) {
+        return;
+    }
+    let (got, picture) = take(hwnd);
+    if let Some(bytes) = picture {
+        start_user::set_picture(hwnd, &bytes);
+    }
+    if got {
+        start_activate::recompute(hwnd, false);
+    }
+}
+
 /// Take the scan batches the worker posted. Returns whether the index or recent files changed,
 /// and the account picture bytes if the worker posted them (decoded by the caller outside these
 /// borrows).
-pub(super) unsafe fn take(hwnd: HWND) -> (bool, Option<Vec<u8>>) {
+unsafe fn take(hwnd: HWND) -> (bool, Option<Vec<u8>>) {
     let Some(edit) = menu_edit(hwnd) else { return (false, None) };
     let searching = is_searching(edit);
     let c = client_rect(hwnd);

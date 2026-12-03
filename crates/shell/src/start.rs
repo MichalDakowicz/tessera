@@ -328,11 +328,11 @@ fn edit_text(edit: HWND) -> String {
     }
 }
 
-/// Forward a scan notice from the resident bar, without holding a Start borrow.
+/// Handle a scan notice on the resident bar, without holding a Start borrow.
 pub(crate) unsafe fn files_ready() {
     let win = START.with(|st| st.borrow().as_ref().filter(|st| !st.closing).map(|st| st.win));
     if let Some(win) = win {
-        SendMessageW(win, WM_START_FILES, None, None);
+        start_take::apply_ready(win);
     }
 }
 

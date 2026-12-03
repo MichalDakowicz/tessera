@@ -74,7 +74,7 @@ pub(super) fn cancel(results: &Results, cancel: &AtomicBool) {
     }
 }
 
-/// Take every batch posted so far, for the menu's `WM_START_FILES` (see `start_take`).
+/// Take every batch posted so far, when the menu can apply them (see `start_take`).
 pub(super) fn drain(results: &Results) -> Vec<Batch> {
     results.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default()
 }

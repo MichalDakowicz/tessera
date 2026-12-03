@@ -80,9 +80,14 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
     }
     match msg {
         WM_TIMER if wparam.0 == popover::motion::TIMER => {
-            if popover::motion::tick(hwnd) == popover::motion::Tick::Closed {
-                // SAFETY: the fade of this thread's menu ended; no borrow is held.
-                let _ = DestroyWindow(hwnd);
+            use popover::motion::Tick;
+            match popover::motion::tick(hwnd) {
+                Tick::Opened => start_take::apply_ready(hwnd),
+                Tick::Closed => {
+                    // SAFETY: the fade of this thread's menu ended; no borrow is held.
+                    let _ = DestroyWindow(hwnd);
+                }
+                Tick::Running | Tick::Idle => {}
             }
             LRESULT(0)
         }
@@ -124,17 +129,6 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_ICONS => {
             start_icon_load::load_tiles(hwnd);
-            LRESULT(0)
-        }
-        WM_START_FILES => {
-            // The worker may have posted every batch before this notice is dispatched.
-            let (got, picture) = start_take::take(hwnd);
-            if let Some(bytes) = picture {
-                start_user::set_picture(hwnd, &bytes);
-            }
-            if got {
-                recompute(hwnd, false);
-            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {

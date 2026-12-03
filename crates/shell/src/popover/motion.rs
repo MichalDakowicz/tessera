@@ -316,6 +316,19 @@ mod tests {
     }
 
     #[test]
+    fn running_ends_when_this_windows_run_finishes() {
+        let start = HWND(0x10 as *mut c_void);
+        let popup = HWND(0x20 as *mut c_void);
+        assert!(store(run(start, 1, Phase::Open { edge: Edge::Bottom, travel: 40 })));
+        assert!(store(run(popup, 2, Phase::Close { from: 255 })));
+        assert!(running(start));
+        assert!(finish(start, 1));
+        assert!(!running(start));
+        assert!(running(popup));
+        assert!(finish(popup, 2));
+    }
+
+    #[test]
     fn finish_clears_only_the_matching_run_generation() {
         let a = HWND(0x10 as *mut c_void);
         let b = HWND(0x20 as *mut c_void);

@@ -18,6 +18,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let searching = is_searching(edit);
     let m = STATE.with(|s| metrics(&s.borrow()));
     let rows_shown = max_rows(&c, &m);
+    // The paint at the end of the slide will request any uncached icons. A shell icon
+    // batch can block the UI thread long enough to miss multiple animation ticks.
+    let animating = popover::motion::running(hwnd);
     let home = STATE.with(|s| {
         let s = s.borrow();
         let pins = s.start_tiles.len();
@@ -27,7 +30,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             // asking for icons then.
             let st = st.as_mut().filter(|st| st.win == hwnd)?;
             let h = start_home::of(st, pins, &c, &m);
-            let missing = if st.closing {
+            let missing = if st.closing || animating {
                 false
             } else if searching {
                 start_icon_load::rows_missing(st, rows_shown, m.row_icon)
