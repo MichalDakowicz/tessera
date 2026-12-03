@@ -52,13 +52,15 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] Start Recent: selection does not retarget when the list is truncated
 - [ ] Start Recent: an extra entry can appear after a cancelled scan
 - [ ] Win32 context menus stay light in dark mode
-- [ ] Start open CPU rose to about 0.45 s after unit 6 (was about 0.29 s); being profiled
+- [ ] Start open CPU: Recent loads up to 32 shortcuts per open (about 94-125 ms first open, 16-47 ms warm); no cheap cut keeps results identical
 - [ ] Start sometimes fails to take foreground on open; fix in progress on fix/start-foreground
 - [ ] start_window.rs and start_recent_path.rs are over the 200-line soft cap
 - [ ] Shell working set grows to about 12-18 MB after heavy config/Start use (fresh 5.5 MB); Windows heap retention
 - [ ] Pin icons still use SHGetFileInfoW on the UI thread (pins.rs, cfg.rs); a pin on an offline UNC share or a bare exe name probing an offline PATH entry can stall startup, reload or Start open
 - [ ] GetDriveTypeW can still open the drive for letters missing from the device map; DRIVE_UNKNOWN/NO_ROOT_DIR results still go to shell icon extraction
 - [ ] A pinned .lnk tile whose shell image fails falls back to the pin's SHGetFileInfoW icon and can show the shortcut arrow
+- [ ] Start keyboard: End, Home, PageUp and PageDown do nothing; only arrows and Tab move focus
+- [ ] Memory notes: fresh shell is about 27 MB working set / 5.8 MB private; about 40-42 MB WS / 11-14 MB private after opening Start (same on main)
 
 ## 3. Start menu (`feat/start-menu`)
 - [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
