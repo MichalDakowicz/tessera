@@ -70,6 +70,16 @@ pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
     }
 }
 
+/// Whether clicking a popup row opens a replacement popup (so the current popup stays open for
+/// `popup_open` to replace without animation, instead of starting a close fade first).
+fn row_reopens_popup(overflow: bool, has_bar: bool, pin_row: bool, is_group_pin: bool, win_count: usize) -> bool {
+    if !overflow || !has_bar {
+        return false;
+    }
+    let kind = if pin_row { Kind::Pin(0) } else { Kind::Win(0) };
+    button_opens_popup(kind, is_group_pin, win_count)
+}
+
 /// The row under client point `p` in a popup `w` wide.
 fn hit_row(s: &State, p: POINT, w: i32) -> Option<usize> {
     let (Some((pin, _)), Some(rows)) = (s.popup, s.popup_look.as_ref().map(|l| l.rows)) else { return None };
@@ -209,21 +219,40 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
                 return LRESULT(0);
             };
             let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
-            close_once(hwnd);
+            let has_bar = !bar.0.is_null();
+            let ws = match win {
+                Some(h) if overflow && has_bar => STATE.with(|s| group_hwnds(&s.borrow(), h)),
+                _ => vec![],
+            };
+            let (is_group_pin, pin_wins) = match pin_row.filter(|_| has_bar) {
+                Some(i) => with_bar_layout(client_rect(bar), |s, layout| {
+                    let group = s.pins.get(i).is_some_and(|p| p.target.is_none());
+                    (group, layout.groups.of_kind(Kind::Pin(i)).len())
+                }),
+                None => (false, 0),
+            };
+            let reopens = match (win, pin_row) {
+                (Some(_), _) => row_reopens_popup(overflow, has_bar, false, false, ws.len()),
+                (_, Some(_)) => row_reopens_popup(overflow, has_bar, true, is_group_pin, pin_wins),
+                _ => false,
+            };
+            if !reopens {
+                close_once(hwnd);
+            }
             match win {
-                Some(h) if overflow && !bar.0.is_null() => {
-                    let ws = STATE.with(|s| group_hwnds(&s.borrow(), h));
-                    click_windows(bar, Kind::Overflow, ws, active);
-                }
+                Some(_) if overflow && has_bar => click_windows(bar, Kind::Overflow, ws, active),
                 Some(h) => toggle(h, active),
                 None => {}
             }
-            if let Some(i) = pin_row.filter(|_| !bar.0.is_null()) {
+            if let Some(i) = pin_row.filter(|_| has_bar) {
                 open_pin(bar, i, Kind::Overflow);
             }
             if let Some(t) = target {
                 let t = wide(&t);
                 ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+            }
+            if reopens && STATE.with(|s| s.borrow().popup_hwnd == hwnd) && !is_closing(hwnd) {
+                close_once(hwnd);
             }
             LRESULT(0)
         }
@@ -301,5 +330,23 @@ mod tests {
         assert!(is_closing(a));
         assert!(!is_closing(b));
         CLOSING.set(HWND::default());
+    }
+
+    #[test]
+    fn row_reopens_popup_defers_close_only_for_overflow_popup_rows() {
+        // Overflow rows that open another popup stay open for ReplaceNow.
+        assert!(row_reopens_popup(true, true, true, true, 0), "overflow group pin");
+        assert!(row_reopens_popup(true, true, true, false, 2), "overflow multi-window app pin");
+        assert!(row_reopens_popup(true, true, false, false, 2), "overflow multi-window group");
+        // Overflow rows that launch or toggle close first.
+        assert!(!row_reopens_popup(true, true, true, false, 0), "overflow unopened app pin launches");
+        assert!(!row_reopens_popup(true, true, true, false, 1), "overflow single-window app pin toggles");
+        assert!(!row_reopens_popup(true, true, false, false, 0), "overflow empty group");
+        assert!(!row_reopens_popup(true, true, false, false, 1), "overflow single-window group toggles");
+        // Non-overflow popups or popups without an owner bar always close first.
+        assert!(!row_reopens_popup(false, true, true, true, 2));
+        assert!(!row_reopens_popup(false, true, false, false, 2));
+        assert!(!row_reopens_popup(true, false, true, true, 2));
+        assert!(!row_reopens_popup(true, false, false, false, 2));
     }
 }
