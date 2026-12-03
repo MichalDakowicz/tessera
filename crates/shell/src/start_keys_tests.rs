@@ -141,3 +141,15 @@ fn search_keeps_home_and_end_in_edit() {
     assert!(!home_end_to_menu(true));
     assert!(home_end_to_menu(false));
 }
+
+#[test]
+fn page_up_to_first_tile_scrolls_to_zero() {
+    let h = home();
+    let lines = vec![start_home::Line::App(0); 30];
+    let first = h.page_target(None, VK_HOME, &lines);
+    assert_eq!(first, Some(1));
+    // reveal_scroll alone stops short of 0 (at pin_head - view_top); page_scroll reaches 0.
+    assert!(reveal_scroll(&h, 200, first, &lines) > 0);
+    assert_eq!(page_scroll(&h, 200, first, VK_PRIOR, &lines), 0);
+    assert_eq!(page_scroll(&h, 200, first, VK_HOME, &lines), 0);
+}

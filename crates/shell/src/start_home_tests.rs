@@ -223,7 +223,11 @@ fn page_keys_find_boundaries_and_nearest_row() {
     assert_eq!(h.page_target(Some(10), VK_HOME, &lines), Some(1));
     assert_eq!(h.page_target(Some(0), VK_END, &lines), Some(27));
     assert_eq!(h.page_target(Some(27), VK_NEXT, &lines), Some(27));
-    assert_eq!(h.page_target(Some(0), VK_PRIOR, &lines), Some(0));
+    // PageUp at or near the top selects the first tile, not Show all.
+    assert_eq!(h.page_target(Some(0), VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(Some(3), VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(Some(15), VK_PRIOR, &lines), Some(1));
+    assert_eq!(h.page_target(None, VK_PRIOR, &lines), Some(1));
     assert_eq!(h.page_target(Some(1), VK_NEXT, &lines), Some(22));
     let empty = home(0, false, 0, 0);
     for key in [VK_HOME, VK_END, VK_PRIOR, VK_NEXT] {

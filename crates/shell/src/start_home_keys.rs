@@ -19,23 +19,37 @@ impl Home {
     /// Select the boundary or the item nearest one viewport away in the requested direction.
     pub(super) fn page_target(&self, sel: Option<usize>, key: VIRTUAL_KEY, lines: &[Line]) -> Option<usize> {
         let valid = || (0..self.len()).filter(|&i| self.ok(i, lines));
+        let first_tile = || (self.starts()[0]..self.len()).find(|&i| self.ok(i, lines)).or_else(|| valid().next());
         if key == VK_HOME {
-            return (self.starts()[0]..self.len()).find(|&i| self.ok(i, lines)).or_else(|| valid().next());
+            return first_tile();
         }
         if key == VK_END {
             return valid().next_back();
         }
-        let Some(current) = sel.filter(|&i| self.ok(i, lines)) else { return valid().next() };
+        let Some(current) = sel.filter(|&i| self.ok(i, lines)) else {
+            return if key == VK_PRIOR { first_tile() } else { valid().next() };
+        };
         let r = self.rect(self.slot(current)?, 0);
         let direction = if key == VK_PRIOR { -1 } else { 1 };
         let target = r.top + direction * (self.view_bottom - self.view_top).max(1);
-        valid()
+        if key == VK_PRIOR {
+            let home = first_tile()?;
+            if current <= home || target <= self.rect(self.slot(home)?, 0).top {
+                return Some(home);
+            }
+        }
+        let next = valid()
             .filter(|&i| if direction < 0 { i < current } else { i > current })
             .min_by_key(|&i| {
                 let other = self.rect(self.slot(i).unwrap(), 0);
                 ((other.top - target).abs(), (other.left - r.left).abs())
             })
-            .or(Some(current))
+            .or(Some(current));
+        if key == VK_PRIOR {
+            next.map(|i| i.max(first_tile().unwrap_or(i)))
+        } else {
+            next
+        }
     }
 
     fn ok(&self, i: usize, lines: &[Line]) -> bool {

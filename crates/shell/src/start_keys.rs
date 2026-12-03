@@ -121,7 +121,7 @@ pub(super) unsafe fn move_selection(hwnd: HWND, key: VIRTUAL_KEY) {
 fn home_key(st: &mut Start, h: &Home, key: VIRTUAL_KEY, shift: bool, order: &[Foot]) {
     if st.foot_sel.is_none() && matches!(key, VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
         st.sel = h.page_target(st.sel, key, &st.all);
-        st.scroll = if key == VK_HOME { 0 } else { reveal_scroll(h, st.scroll, st.sel, &st.all) };
+        st.scroll = page_scroll(h, st.scroll, st.sel, key, &st.all);
         return;
     }
     match home_target(shown(st.foot_sel, order), st.sel, h, key, shift, order, &st.all) {
@@ -177,6 +177,15 @@ fn reveal_scroll(h: &Home, scroll: i32, sel: Option<usize>, lines: &[start_home:
     match sel.and_then(|i| h.slot(i)) {
         Some(s) => start_scroll::follow(scroll, h.reveal(s, lines), h.view_top, h.view_bottom, max),
         None => scroll,
+    }
+}
+
+/// The scroll offset after a boundary or page key: `0` at the top, else `reveal_scroll`.
+fn page_scroll(h: &Home, scroll: i32, sel: Option<usize>, key: VIRTUAL_KEY, lines: &[start_home::Line]) -> i32 {
+    if key == VK_HOME || (key == VK_PRIOR && sel == h.page_target(None, VK_HOME, lines)) {
+        0
+    } else {
+        reveal_scroll(h, scroll, sel, lines)
     }
 }
 
