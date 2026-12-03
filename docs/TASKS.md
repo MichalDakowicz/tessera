@@ -56,6 +56,9 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] Start sometimes fails to take foreground on open; fix in progress on fix/start-foreground
 - [ ] start_window.rs and start_recent_path.rs are over the 200-line soft cap
 - [ ] Shell working set grows to about 12-18 MB after heavy config/Start use (fresh 5.5 MB); Windows heap retention
+- [ ] Pin icons still use SHGetFileInfoW on the UI thread (pins.rs, cfg.rs); a pin on an offline UNC share or a bare exe name probing an offline PATH entry can stall startup, reload or Start open
+- [ ] GetDriveTypeW can still open the drive for letters missing from the device map; DRIVE_UNKNOWN/NO_ROOT_DIR results still go to shell icon extraction
+- [ ] A pinned .lnk tile whose shell image fails falls back to the pin's SHGetFileInfoW icon and can show the shortcut arrow
 
 ## 3. Start menu (`feat/start-menu`)
 - [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
