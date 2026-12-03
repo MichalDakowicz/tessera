@@ -1,0 +1,2 @@
+// The app icon of tessera.exe and tessera-config.exe (Explorer shows the first icon).
+1 ICON "hidden-t.ico"

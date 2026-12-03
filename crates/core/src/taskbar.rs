@@ -21,6 +21,8 @@ pub struct Taskbar {
     /// Button width when labels are titles, valid 80..=320.
     pub label_width: u16,
     pub show_start: bool,
+    /// Picture on the Start button.
+    pub start_icon: StartIcon,
     pub show_clock: bool,
     pub clock: Clock,
 }
@@ -38,6 +40,7 @@ impl Default for Taskbar {
             labels: Labels::Icons,
             label_width: 160,
             show_start: true,
+            start_icon: StartIcon::HiddenT,
             show_clock: true,
             clock: Clock::default(),
         }
@@ -50,6 +53,64 @@ impl Taskbar {
         self.button_spacing = self.button_spacing.min(16);
         self.margin = self.margin.min(32);
         self.label_width = self.label_width.clamp(80, 320);
+    }
+}
+
+/// The bundled pictures the Start button can show.
+///
+/// Unknown names (for example from a newer version) are kept in [`StartIcon::Other`] so
+/// loading and saving `config.json` preserves them; callers render [`StartIcon::HiddenT`]
+/// for any unrecognised name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum StartIcon {
+    /// The Windows logo.
+    Windows,
+    /// tessera's own app icon.
+    #[default]
+    HiddenT,
+    Cube,
+    Split,
+    /// A picture name this version does not recognise, preserved across round trips.
+    Other(String),
+}
+
+impl StartIcon {
+    /// Serialized name of this icon choice.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Windows => "windows",
+            Self::HiddenT => "hidden_t",
+            Self::Cube => "cube",
+            Self::Split => "split",
+            Self::Other(s) => s.as_str(),
+        }
+    }
+
+    /// The bundled icon to draw for this setting (unknown names render as Hidden T).
+    pub fn resolved(&self) -> &Self {
+        match self {
+            Self::Other(_) => &Self::HiddenT,
+            known => known,
+        }
+    }
+}
+
+impl Serialize for StartIcon {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for StartIcon {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Ok(match s.as_str() {
+            "windows" => Self::Windows,
+            "hidden_t" => Self::HiddenT,
+            "cube" => Self::Cube,
+            "split" => Self::Split,
+            _ => Self::Other(s),
+        })
     }
 }
 
