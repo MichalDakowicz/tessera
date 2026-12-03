@@ -17,6 +17,7 @@ mod start_icon;
 mod system;
 mod watch;
 mod widgets;
+mod window;
 
 mod app;
 
@@ -26,8 +27,17 @@ use eframe::egui;
 /// The tessera app icon (Hidden T), for the window and its taskbar button.
 const APP_ICON: &[u8] = include_bytes!("../../shell/assets/start-hidden-t.png");
 
+/// Default client size of the settings window in egui logical points.
+const DEFAULT_SIZE: [f32; 2] = [820.0, 600.0];
+
 fn main() -> eframe::Result {
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([820.0, 600.0]).with_title("tessera settings");
+    let mut viewport = egui::ViewportBuilder::default().with_title("tessera settings");
+    if let Some((work_area, scale)) = window::primary_work_area() {
+        let (pos, size) = window::fit_window(work_area, scale, DEFAULT_SIZE);
+        viewport = viewport.with_position(pos).with_inner_size(size);
+    } else {
+        viewport = viewport.with_inner_size(DEFAULT_SIZE);
+    }
     // Without this eframe puts its own icon on the window, over the one in the executable.
     if let Ok(icon) = eframe::icon_data::from_png_bytes(APP_ICON) {
         viewport = viewport.with_icon(icon);
