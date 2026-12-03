@@ -8,10 +8,11 @@ use super::{scale, started, Logo};
 
 /// The bundled PNG of `icon`. The Windows 11 logo is 96 px with its per-pane gradients;
 /// the others are 256 px, a whole multiple of their 64 unit design grid.
-fn png(icon: StartIcon) -> &'static [u8] {
-    match icon {
+/// Unknown icon names fall back to Hidden T.
+fn png(icon: &StartIcon) -> &'static [u8] {
+    match icon.resolved() {
         StartIcon::Windows => include_bytes!("../../assets/windows-11.png"),
-        StartIcon::HiddenT => include_bytes!("../../assets/start-hidden-t.png"),
+        StartIcon::HiddenT | StartIcon::Other(_) => include_bytes!("../../assets/start-hidden-t.png"),
         StartIcon::Cube => include_bytes!("../../assets/start-cube.png"),
         StartIcon::Split => include_bytes!("../../assets/start-split.png"),
     }
@@ -20,10 +21,10 @@ fn png(icon: StartIcon) -> &'static [u8] {
 /// Side of the Start picture at 96 dpi on a bar with `bar_icon` px icons. The Windows logo
 /// fills its square, so it is drawn a little smaller than an app icon; the tessera designs
 /// carry their own margin and take the whole icon box.
-pub fn mark_size(icon: StartIcon, bar_icon: i32) -> i32 {
-    match icon {
+pub fn mark_size(icon: &StartIcon, bar_icon: i32) -> i32 {
+    match icon.resolved() {
         StartIcon::Windows => bar_icon * 22 / 24,
-        StartIcon::HiddenT | StartIcon::Cube | StartIcon::Split => bar_icon,
+        StartIcon::HiddenT | StartIcon::Cube | StartIcon::Split | StartIcon::Other(_) => bar_icon,
     }
 }
 
@@ -32,7 +33,7 @@ pub fn mark_size(icon: StartIcon, bar_icon: i32) -> i32 {
 /// # Safety
 ///
 /// GDI+ must be started.
-pub unsafe fn render(icon: StartIcon, px: i32) -> Option<Logo> {
+pub unsafe fn render(icon: &StartIcon, px: i32) -> Option<Logo> {
     if !started() {
         return None;
     }
@@ -53,13 +54,20 @@ mod tests {
 
     #[test]
     fn every_icon_bundles_a_png() {
-        for icon in ALL {
+        for icon in &ALL {
             assert!(png(icon).starts_with(b"\x89PNG"), "{icon:?}");
         }
     }
 
     #[test]
     fn windows_logo_is_drawn_smaller_than_the_tessera_designs() {
-        assert_eq!(ALL.map(|i| mark_size(i, 24)), [22, 24, 24, 24]);
+        assert_eq!(ALL.iter().map(|i| mark_size(i, 24)).collect::<Vec<_>>(), [22, 24, 24, 24]);
+    }
+
+    #[test]
+    fn unknown_icon_renders_as_hidden_t() {
+        let unknown = StartIcon::Other("star".into());
+        assert_eq!(png(&unknown), png(&StartIcon::HiddenT));
+        assert_eq!(mark_size(&unknown, 24), mark_size(&StartIcon::HiddenT, 24));
     }
 }

@@ -34,16 +34,16 @@ fn preview(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<egui::TextureH
 pub fn picker(ui: &mut egui::Ui, value: &mut StartIcon) -> bool {
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        for (icon, name, png) in CHOICES {
+        for (icon, name, png) in &CHOICES {
             let button = match preview(ui.ctx(), name, png) {
                 Some(t) => {
                     let image = egui::Image::new((t.id(), egui::Vec2::splat(PREVIEW)));
-                    egui::Button::image_and_text(image, name)
+                    egui::Button::image_and_text(image, *name)
                 }
-                None => egui::Button::new(name),
+                None => egui::Button::new(*name),
             };
-            if ui.add(button.selected(*value == icon)).clicked() && *value != icon {
-                *value = icon;
+            if ui.add(button.selected(value == icon)).clicked() && value != icon {
+                *value = icon.clone();
                 changed = true;
             }
         }
@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn every_preview_decodes() {
-        for (_, name, png) in CHOICES {
+        for (_, name, png) in &CHOICES {
             let icon = eframe::icon_data::from_png_bytes(png).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(icon.width == icon.height && icon.width >= 96, "{name}");
         }

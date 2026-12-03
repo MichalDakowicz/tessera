@@ -34,7 +34,7 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
             || a.floating != b.floating
             || (b.floating && a.margin != b.margin),
         material: old.theme != new.theme || a.floating != b.floating,
-        relogo: a.start_icon != b.start_icon,
+        relogo: a.start_icon.resolved() != b.start_icon.resolved(),
     }
 }
 
@@ -120,7 +120,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     // Icon size changed (or first run): the logo and window images are stale.
     let resized = px != last_px;
     if resized || d.relogo {
-        let new_logo = logo::render(cfg.taskbar.start_icon, logo_px);
+        let new_logo = logo::render(&cfg.taskbar.start_icon, logo_px);
         let old_logo = STATE.with(|s| std::mem::replace(&mut s.borrow_mut().start_logo, new_logo));
         drop(old_logo);
     }

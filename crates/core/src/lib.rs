@@ -460,12 +460,35 @@ mod tests {
 
     #[test]
     fn start_icon_names_and_unknown_value() {
-        let names = [StartIcon::Windows, StartIcon::HiddenT, StartIcon::Cube, StartIcon::Split]
-            .map(|i| serde_json::to_string(&i).unwrap());
+        let known = [StartIcon::Windows, StartIcon::HiddenT, StartIcon::Cube, StartIcon::Split];
+        let names = known.iter().map(|i| serde_json::to_string(i).unwrap()).collect::<Vec<_>>();
         assert_eq!(names, [r#""windows""#, r#""hidden_t""#, r#""cube""#, r#""split""#]);
+        for (icon, raw) in known.iter().zip(&names) {
+            let parsed: StartIcon = serde_json::from_str(raw).unwrap();
+            assert_eq!(&parsed, icon);
+            assert_eq!(parsed.resolved(), icon);
+        }
+
+        // Missing field defaults to HiddenT cleanly.
+        let (missing, clean) = Config::load_checked(r#"{"taskbar":{"icon_size":40}}"#);
+        assert!(clean);
+        assert_eq!(missing.taskbar.start_icon, StartIcon::HiddenT);
+
+        // Unknown string is preserved through load/save and does not mark the file unclean.
         let (c, clean) = Config::load_checked(r#"{"taskbar":{"start_icon":"star","icon_size":40}}"#);
-        assert!(!clean);
-        assert_eq!((c.taskbar.start_icon, c.taskbar.icon_size), (StartIcon::HiddenT, 40));
+        assert!(clean);
+        assert_eq!(c.taskbar.start_icon, StartIcon::Other("star".into()));
+        assert_eq!(c.taskbar.start_icon.resolved(), &StartIcon::HiddenT);
+        assert_eq!(c.taskbar.icon_size, 40);
+        let serialized = c.to_json().unwrap();
+        let (roundtrip, rt_clean) = Config::load_checked(&serialized);
+        assert!(rt_clean);
+        assert_eq!(roundtrip.taskbar.start_icon, StartIcon::Other("star".into()));
+
+        // A non-string value is still rejected as unclean and falls back to HiddenT.
+        let (bad, bad_clean) = Config::load_checked(r#"{"taskbar":{"start_icon":123,"icon_size":40}}"#);
+        assert!(!bad_clean);
+        assert_eq!((bad.taskbar.start_icon, bad.taskbar.icon_size), (StartIcon::HiddenT, 40));
     }
 
     #[test]

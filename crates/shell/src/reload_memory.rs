@@ -83,7 +83,7 @@ unsafe fn install(cfg: &Config) {
         let s = s.borrow();
         (icon_px(&s), logo_px(&s))
     });
-    STATE.with(|s| s.borrow_mut().start_logo = logo::render(cfg.taskbar.start_icon, logo_px));
+    STATE.with(|s| s.borrow_mut().start_logo = logo::render(&cfg.taskbar.start_icon, logo_px));
     reimage_wins(px);
     surface::release_if_resized(surface::Slot::Bar, 1920, thickness(i32::from(cfg.taskbar.icon_size), 96));
 }

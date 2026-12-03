@@ -57,8 +57,11 @@ impl Taskbar {
 }
 
 /// The bundled pictures the Start button can show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// Unknown names (for example from a newer version) are kept in [`StartIcon::Other`] so
+/// loading and saving `config.json` preserves them; callers render [`StartIcon::HiddenT`]
+/// for any unrecognised name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum StartIcon {
     /// The Windows logo.
     Windows,
@@ -67,6 +70,48 @@ pub enum StartIcon {
     HiddenT,
     Cube,
     Split,
+    /// A picture name this version does not recognise, preserved across round trips.
+    Other(String),
+}
+
+impl StartIcon {
+    /// Serialized name of this icon choice.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Windows => "windows",
+            Self::HiddenT => "hidden_t",
+            Self::Cube => "cube",
+            Self::Split => "split",
+            Self::Other(s) => s.as_str(),
+        }
+    }
+
+    /// The bundled icon to draw for this setting (unknown names render as Hidden T).
+    pub fn resolved(&self) -> &Self {
+        match self {
+            Self::Other(_) => &Self::HiddenT,
+            known => known,
+        }
+    }
+}
+
+impl Serialize for StartIcon {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for StartIcon {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Ok(match s.as_str() {
+            "windows" => Self::Windows,
+            "hidden_t" => Self::HiddenT,
+            "cube" => Self::Cube,
+            "split" => Self::Split,
+            _ => Self::Other(s),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

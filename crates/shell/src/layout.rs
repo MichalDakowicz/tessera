@@ -30,7 +30,7 @@ pub(crate) fn icon_px(s: &State) -> i32 {
 
 /// Start logo size in px.
 pub(crate) fn logo_px(s: &State) -> i32 {
-    sc(s, logo::mark_size(s.cfg.taskbar.start_icon, s.cfg.taskbar.icon_size as i32))
+    sc(s, logo::mark_size(&s.cfg.taskbar.start_icon, s.cfg.taskbar.icon_size as i32))
 }
 
 /// Everything the button layout depends on. Sizes are px at 96 dpi.
