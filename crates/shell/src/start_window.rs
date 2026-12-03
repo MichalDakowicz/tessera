@@ -73,9 +73,9 @@ unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 }
 
 pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // Fading out: the menu is click-through and takes no more keys.
+    // Closing or fading out: the menu is click-through and takes no more keys or mouse input.
     let input = matches!(msg, WM_START_KEY | WM_MOUSEFIRST..=WM_MOUSELAST);
-    if input && popover::motion::closing(hwnd) {
+    if input && is_closing(hwnd) {
         return LRESULT(0);
     }
     match msg {

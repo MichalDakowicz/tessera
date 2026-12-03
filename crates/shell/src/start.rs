@@ -217,28 +217,57 @@ unsafe fn close_open(why: focus::Close) {
     }
 }
 
+/// Whether `hwnd` is the Start menu and is already closing (including during its close fade).
+pub(super) fn is_closing(hwnd: HWND) -> bool {
+    START.with(|st| st.borrow().as_ref().is_some_and(|st| st.win == hwnd && st.closing))
+        || popover::motion::closing(hwnd)
+}
+
+/// Whether dismissing Start for `why` should fade out. A cancel that left Start as the
+/// foreground window (nothing to hand back to) destroys immediately instead of fading.
+fn should_fade(why: focus::Close, still_fg: bool) -> bool {
+    match why {
+        focus::Close::Cancel => !still_fg,
+        focus::Close::Launch | focus::Close::Activated(_) => true,
+        focus::Close::GeometryChanged | focus::Close::Refused => false,
+    }
+}
+
 /// Close the menu for `why`. A close that launched nothing hands the foreground back to the
 /// app that had it before the menu opened (see `focus::should_restore`).
 unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
-    let prev = START.with(|st| {
+    let state = START.with(|st| {
         let mut st = st.borrow_mut();
         let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
         st.closing = true;
-        Some(st.prev)
+        st.press = None;
+        Some((st.prev, st.edit))
     });
-    // SAFETY: the menu belongs to this thread. The borrow is over and closing guards re-entry,
-    // so the WM_ACTIVATE that SetForegroundWindow sends here closes nothing twice.
-    if let Some(prev) = prev {
-        if matches!(why, focus::Close::Activated(_)) {
-            start_click::lost_activation(GetWindow(hwnd, GW_OWNER).unwrap_or_default());
-        }
-        // While the menu is still foreground, so Windows lets the hand-back through.
-        focus::hand_back(prev, why);
-        // A close the user asked for fades out; the window goes on its last frame.
-        let fade = matches!(why, focus::Close::Cancel | focus::Close::Launch | focus::Close::Activated(_));
-        if !fade || !popover::motion::close(hwnd) {
-            let _ = DestroyWindow(hwnd);
-        }
+    // SAFETY: the menu belongs to this thread. The borrow is over and `closing` guards
+    // re-entry, so messages sent by capture, focus or foreground changes close nothing twice.
+    let Some((prev, edit)) = state else { return };
+    let cap = GetCapture();
+    if cap == hwnd || cap == edit {
+        let _ = ReleaseCapture();
+    }
+    if matches!(why, focus::Close::Activated(_)) {
+        start_click::lost_activation(GetWindow(hwnd, GW_OWNER).unwrap_or_default());
+    }
+    // While the menu is still foreground, so Windows lets the hand-back through.
+    focus::hand_back(prev, why);
+    if !START.with(|st| st.borrow().as_ref().is_some_and(|st| st.win == hwnd)) {
+        return;
+    }
+    let focused = GetFocus();
+    if focused == hwnd || focused == edit {
+        let _ = SetFocus(None);
+    }
+    if !START.with(|st| st.borrow().as_ref().is_some_and(|st| st.win == hwnd)) {
+        return;
+    }
+    let still_fg = GetForegroundWindow() == hwnd;
+    if !should_fade(why, still_fg) || !popover::motion::close(hwnd) {
+        let _ = DestroyWindow(hwnd);
     }
 }
 
@@ -293,5 +322,21 @@ pub(crate) unsafe fn files_ready() {
     let win = START.with(|st| st.borrow().as_ref().filter(|st| !st.closing).map(|st| st.win));
     if let Some(win) = win {
         SendMessageW(win, WM_START_FILES, None, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_fade;
+    use crate::focus::{Close, Taker};
+
+    #[test]
+    fn cancel_destroys_immediately_when_start_stays_foreground() {
+        assert!(should_fade(Close::Cancel, false));
+        assert!(!should_fade(Close::Cancel, true));
+        assert!(should_fade(Close::Launch, true));
+        assert!(should_fade(Close::Activated(Taker::Foreign), false));
+        assert!(!should_fade(Close::GeometryChanged, false));
+        assert!(!should_fade(Close::Refused, false));
     }
 }

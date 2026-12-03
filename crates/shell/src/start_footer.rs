@@ -124,9 +124,19 @@ pub(super) unsafe fn on_move(hwnd: HWND, lparam: LPARAM) {
 pub(super) unsafe fn on_down(hwnd: HWND, lparam: LPARAM) {
     let c = client_rect(hwnd);
     let (m, acct) = geometry();
-    set(hwnd, |st| &mut st.press, Some(press_at(point(lparam), &c, &m, acct)));
-    // No borrow is held: capture changes send messages to the windows involved.
-    SetCapture(hwnd);
+    let v = Some(press_at(point(lparam), &c, &m, acct));
+    let (active, changed) = START.with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(st) = st.as_mut().filter(|st| st.win == hwnd && !st.closing) else { return (false, false) };
+        (true, std::mem::replace(&mut st.press, v) != v)
+    });
+    if changed {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+    if active {
+        // No borrow is held: capture changes send messages to the windows involved.
+        SetCapture(hwnd);
+    }
 }
 
 /// Mouse release: take the recorded press and release the capture. The caller decides with
@@ -135,7 +145,9 @@ pub(super) unsafe fn end_press(hwnd: HWND) -> Option<Press> {
     let press = START.with(|st| st.borrow_mut().as_mut().filter(|st| st.win == hwnd).and_then(|st| st.press.take()));
     let _ = InvalidateRect(Some(hwnd), None, false);
     // Sends WM_CAPTURECHANGED to this window; the press is already taken and no borrow is held.
-    let _ = ReleaseCapture();
+    if GetCapture() == hwnd {
+        let _ = ReleaseCapture();
+    }
     press
 }
 

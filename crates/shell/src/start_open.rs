@@ -172,6 +172,31 @@ unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec
     Some((win, edit, sort, paths, look, edge))
 }
 
+/// Messages the search edit ignores once Start starts closing, so typing, IME and clicks cannot
+/// land in the fading box while painting, focus loss and teardown still run.
+fn edit_drops_while_closing(msg: u32) -> bool {
+    const WM_CUT: u32 = 0x0300;
+    const WM_PASTE: u32 = 0x0302;
+    const WM_CLEAR: u32 = 0x0303;
+    const WM_UNDO: u32 = 0x0304;
+    const WM_IME_CHAR: u32 = 0x0286;
+    const WM_IME_COMPOSITION: u32 = 0x010F;
+    matches!(
+        msg,
+        WM_KEYFIRST..=WM_KEYLAST
+            | WM_MOUSEFIRST..=WM_MOUSELAST
+            | WM_IME_STARTCOMPOSITION
+            | WM_IME_ENDCOMPOSITION
+            | WM_IME_COMPOSITION
+            | WM_IME_CHAR
+            | WM_CUT
+            | WM_PASTE
+            | WM_CLEAR
+            | WM_UNDO
+            | WM_CONTEXTMENU
+    )
+}
+
 unsafe extern "system" fn edit_proc(
     hwnd: HWND,
     msg: u32,
@@ -181,6 +206,9 @@ unsafe extern "system" fn edit_proc(
     parent: usize,
 ) -> LRESULT {
     let parent = HWND(parent as *mut c_void);
+    if edit_drops_while_closing(msg) && is_closing(parent) {
+        return LRESULT(0);
+    }
     match msg {
         WM_PAINT if start_edit::wanted() => {
             start_edit::paint(hwnd);
@@ -233,5 +261,19 @@ mod tests {
         assert!(matches!(start_kind(Anchor::Center, centre), Kind::Start(Anchor::Center)));
         assert!(matches!(start_kind(Anchor::Left, centre), Kind::Start(Anchor::Left)));
         assert!(matches!(start_kind(Anchor::Center, Centre::Anchor), Kind::Flyout));
+    }
+
+    #[test]
+    fn closing_edit_drops_input_but_keeps_paint_and_teardown() {
+        assert!(edit_drops_while_closing(WM_KEYDOWN));
+        assert!(edit_drops_while_closing(WM_CHAR));
+        assert!(edit_drops_while_closing(WM_LBUTTONDOWN));
+        assert!(edit_drops_while_closing(WM_MOUSEWHEEL));
+        assert!(edit_drops_while_closing(WM_IME_STARTCOMPOSITION));
+        assert!(edit_drops_while_closing(0x0302)); // WM_PASTE
+        assert!(edit_drops_while_closing(WM_CONTEXTMENU));
+        assert!(!edit_drops_while_closing(WM_PAINT));
+        assert!(!edit_drops_while_closing(WM_KILLFOCUS));
+        assert!(!edit_drops_while_closing(WM_NCDESTROY));
     }
 }
