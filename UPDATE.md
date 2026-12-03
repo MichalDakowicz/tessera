@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Start opens in front on the first click and takes typing, even when another app holds focus
 - Uses less memory after changing taskbar settings
 - Avoids opening a stale group popup when pins change
 - Pins the intended app even if windows change while its menu is open
