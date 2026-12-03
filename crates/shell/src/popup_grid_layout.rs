@@ -70,6 +70,16 @@ impl Layout {
         rows.start * self.cols..rows.end.saturating_mul(self.cols).min(self.slots)
     }
 
+    /// The zero-based index of the first visible row.
+    pub fn top(&self) -> usize {
+        self.view.top
+    }
+
+    /// Restore the first visible row within the current scroll range.
+    pub fn set_top(&mut self, row: usize) {
+        self.view.top = row.min(self.rows.saturating_sub(self.view.shown));
+    }
+
     pub fn wheel(&mut self, delta: i16) {
         self.view = self.view.wheel(i32::from(delta), self.rows);
     }

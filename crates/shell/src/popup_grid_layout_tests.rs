@@ -95,6 +95,38 @@ fn scrolls_by_wheel_notches_and_reveals_offscreen_slots() {
 }
 
 #[test]
+fn restores_saved_top_row_in_a_new_layout() {
+    let px = metrics(96);
+    let mut original = Layout::new(&px, 2, 9, (202, 176));
+    original.wheel(-240);
+    let saved = original.top();
+    assert_eq!(saved, 2);
+
+    let mut restored = Layout::new(&px, 2, 9, (202, 176));
+    assert_eq!(restored.top(), 0);
+    restored.set_top(saved);
+    assert_eq!(restored.top(), saved);
+    assert_eq!(restored.visible_slots(), original.visible_slots());
+}
+
+#[test]
+fn clamps_top_to_the_last_scrollable_row() {
+    let px = metrics(96);
+    let mut layout = Layout::new(&px, 2, 9, (202, 176));
+    layout.set_top(usize::MAX);
+    assert_eq!(layout.top(), 3);
+    assert_eq!(layout.visible_slots(), 6..9);
+    layout.set_top(0);
+    assert_eq!(layout.visible_slots(), 0..4);
+
+    for slots in [0, 4] {
+        let mut layout = Layout::new(&px, 2, slots, (202, 176));
+        layout.set_top(1);
+        assert_eq!(layout.top(), 0);
+    }
+}
+
+#[test]
 fn gaps_padding_and_the_thumb_gutter_are_inert() {
     let px = metrics(96);
     let layout = Layout::new(&px, 2, 5, (202, 176));
