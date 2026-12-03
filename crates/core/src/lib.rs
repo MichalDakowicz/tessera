@@ -326,6 +326,7 @@ mod tests {
                 labels: Labels::Titles,
                 label_width: 200,
                 show_start: false,
+                start_icon: StartIcon::Split,
                 show_clock: false,
                 clock: Clock { hour24: false, show_date: false },
             },
@@ -351,6 +352,7 @@ mod tests {
         assert_eq!(c.taskbar.labels, Labels::Icons);
         assert_eq!(c.taskbar.label_width, 160);
         assert!(c.taskbar.show_start && c.taskbar.show_clock);
+        assert_eq!(c.taskbar.start_icon, StartIcon::HiddenT);
         assert_eq!(c.taskbar.clock, Clock { hour24: true, show_date: true });
         assert_eq!(c.grids.len(), 1);
     }
@@ -454,6 +456,16 @@ mod tests {
         let (c, clean) = Config::load_checked(r##"{"theme":{"corner_radius":300,"opacity":50,"mode":"light"}}"##);
         assert!(!clean);
         assert_eq!((c.theme.corner_radius, c.theme.opacity, c.theme.mode), (4, 50, ThemeMode::Light));
+    }
+
+    #[test]
+    fn start_icon_names_and_unknown_value() {
+        let names = [StartIcon::Windows, StartIcon::HiddenT, StartIcon::Cube, StartIcon::Split]
+            .map(|i| serde_json::to_string(&i).unwrap());
+        assert_eq!(names, [r#""windows""#, r#""hidden_t""#, r#""cube""#, r#""split""#]);
+        let (c, clean) = Config::load_checked(r#"{"taskbar":{"start_icon":"star","icon_size":40}}"#);
+        assert!(!clean);
+        assert_eq!((c.taskbar.start_icon, c.taskbar.icon_size), (StartIcon::HiddenT, 40));
     }
 
     #[test]

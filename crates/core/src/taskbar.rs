@@ -21,6 +21,8 @@ pub struct Taskbar {
     /// Button width when labels are titles, valid 80..=320.
     pub label_width: u16,
     pub show_start: bool,
+    /// Picture on the Start button.
+    pub start_icon: StartIcon,
     pub show_clock: bool,
     pub clock: Clock,
 }
@@ -38,6 +40,7 @@ impl Default for Taskbar {
             labels: Labels::Icons,
             label_width: 160,
             show_start: true,
+            start_icon: StartIcon::HiddenT,
             show_clock: true,
             clock: Clock::default(),
         }
@@ -51,6 +54,19 @@ impl Taskbar {
         self.margin = self.margin.min(32);
         self.label_width = self.label_width.clamp(80, 320);
     }
+}
+
+/// The bundled pictures the Start button can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartIcon {
+    /// The Windows logo.
+    Windows,
+    /// tessera's own app icon.
+    #[default]
+    HiddenT,
+    Cube,
+    Split,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
