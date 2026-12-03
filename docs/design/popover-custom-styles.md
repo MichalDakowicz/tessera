@@ -31,7 +31,7 @@ no flag: a `band` token with alpha 0 resolves to the surface colour.
 | | Name | Config value | Line |
 |---|---|---|---|
 | A | Compact | `compact` | Windows colours, about a fifth smaller: the same apps in less screen |
-| B | Square | `square` | Square corners, one flat surface, hairline outline, flush to the bar, instant |
+| B | Square | `square` | Square corners, one flat surface and a hairline outline; keeps the Windows gap and animation |
 | C | Soft | `soft` | Roomy and round: 12 px hovers, pill search, no bands or lines, bigger tiles |
 
 Not proposed: a high-contrast outline style. It needs a new hover-edge token, and people who need
@@ -46,7 +46,7 @@ Rows marked **new** do not exist yet (section 3); their Windows value is what is
 | `radius` (informative) / `item_radius` | 8 / 4 | 8 / 4 | 0 / 0 | 8 / 12 |
 | `field_radius` **new** | 16 | 14 | 0 | 22 |
 | `item_pad` / `user_pad` **new** | 4 / 12 | 4 / 8 | 4 / 12 | 4 / 12 |
-| `gap` | 12 | 8 | 0 | 16 |
+| `gap` | 12 | 8 | 12 | 16 |
 | `flyout_pad` | 4 | 2 | 1 | 8 |
 | `flyout_min_w` / `flyout_max_w` | 240 / 360 | 200 / 320 | 240 / 360 | 256 / 376 |
 | `start_w` / `start_h` | 642 / 726 | 516 / 560 | 626 / 726 | 608 / 720 |
@@ -123,7 +123,7 @@ Primary and secondary text stay at 5:1 contrast or better on surface and hover i
 | `dwm_shadow` | yes | yes | yes | yes |
 | `bands` | yes | yes | no | no |
 | `start_centre` / `flyout_centre` | WorkArea / Anchor | same | same | same |
-| `anim` | yes | yes | **no** | yes |
+| `anim` | yes | yes | yes | yes |
 
 `dwm_shadow` stays on everywhere: it is a class style, so a per-style value would need a second
 window class. On Square's unrounded window expect the classic rectangular shadow, not the soft
@@ -152,15 +152,14 @@ Minimal, and none changes a Windows pixel. **Compact needs only items 1 and 2.**
 3. **Three metrics (extension).** `field_radius` (today `field_h / 2` in `start_paint.rs`).
    `item_pad` for the tile label inset and the "Show all" padding (today `item_radius`, so
    radius 0 would leave no padding and radius 12 would squeeze labels). `user_pad` for the footer
-   account button (today borrows `gap`, so a flush popover would lose it).
+   account button (today borrows `gap`, coupling padding to placement).
 4. **Square means square (extension).** With `item_radius` 0, the focus ring, selection pill and
    scroll thumbs are drawn square too (today the ring adds its width to the radius, and pill and
    thumb round to half their width). The avatar stays a circle.
-5. **Honour `anim`.** Skip `motion::open` and `motion::close` when false.
-6. **Honour `dwm_round: false`.** Set `DWMWCP_DONOTROUND`, keep `WS_BORDER` off and draw a 1 px
+5. **Honour `dwm_round: false`.** Set `DWMWCP_DONOTROUND`, keep `WS_BORDER` off and draw a 1 px
    outline in `border`, after everything else (the alpha path already does this; the opaque
    paint needs one `FrameRect`). Windows 10, where DWM refuses rounding, keeps `WS_BORDER`.
-7. **No-divider styles.** When the `divider` token has alpha 0, `divider_glass` is 0 too, and with
+6. **No-divider styles.** When the `divider` token has alpha 0, `divider_glass` is 0 too, and with
    colour overrides `divider` is the surface colour.
 
 `bands`, `radius` and `flyout_centre` stay unread. Paint code still never matches on the style.
@@ -190,15 +189,13 @@ Each unit is at most about 300 changed lines and passes `cargo fmt`, `clippy`, `
 `build --release`. Shell units report idle CPU, working set (closed and each popover open), GDI
 handles and exe size before and after.
 
-| Unit | Scope | Content | Tests |
-|---|---|---|---|
-| 8a | `core` | Enum with `Other` in a new `popover_style.rs` (`popover.rs` is already past the soft cap); fix the shell's `def` calls | missing, known, unknown and non-string values; unknown round-trips and stays clean; replaces today's "glass" tests |
-| 8b | `core`, `start`, `config` | `popover_compact.rs`, close on style change, the dropdown, `UPDATE.md` bullet | fit checks; diff closes only on a resolved change; label table order; unknown preserved through an unrelated save |
-| 8c | `core`, `start`, `taskbar` | Items 3 to 7 of section 3, no new style | Windows rects and palette identical to today; radius 0 and 12 keep paddings; alpha-0 divider |
-| 8d | `core`, `config` | `popover_square.rs`, its dropdown item, `UPDATE.md` bullet | fit checks; band equals surface; Start flush at gap 0 on four edges |
-| 8e | `core`, `config` | `popover_soft.rs`, its dropdown item, `UPDATE.md` bullet | fit checks; five columns; no divider in either mode |
-
-If B or C is picked first, 8c moves ahead of it. The dropdown goes with whichever style is first.
+| Unit | Title | Route | Files | Depends on | Content and tests |
+|---|---|---|---|---|---|
+| 8a | Style enum | Logic | `crates/core/src/popover_style.rs` (new), `popover.rs`, `lib.rs`; shell `popover.rs` and other `def` callers | None | Add `Other`, preserve `windows`; test missing, known, unknown and non-string values, clean round-trip and fallback |
+| 8b | Compact and dropdown | UI | `crates/core/src/popover_compact.rs` (new), `lib.rs`, `popover.rs`; `crates/shell/src/reload.rs`; `crates/config/src/pages.rs`, `widgets.rs`; `UPDATE.md` | 8a | Add Compact, close popovers on resolved style change, add dropdown; test fit, reload diff, label order and unknown preservation |
+| 8c | Shared style extensions | Logic | `crates/core/src/popover.rs`, `popover_windows.rs`; `crates/shell/src/popover.rs`, `start_paint.rs`, `start_tiles.rs`, `start_footer_layout.rs`, `popup_paint.rs` and affected paint/layout modules | 8b | Implement section 3 items 3–6; test unchanged Windows geometry and palette, padding at radii 0 and 12, and alpha-0 divider |
+| 8d | Square | UI | `crates/core/src/popover_square.rs` (new), `lib.rs`, `popover.rs`; `crates/config/src/pages.rs`; `UPDATE.md` | 8c | Add Square and dropdown item; test fit, band equals surface, Windows 12 DIP gap on four edges and retained open slide/fade animation |
+| 8e | Soft | UI | `crates/core/src/popover_soft.rs` (new), `lib.rs`, `popover.rs`; `crates/config/src/pages.rs`; `UPDATE.md` | 8d | Add Soft and dropdown item; test fit, five columns and no divider in either mode |
 
 Fit checks, one test run over every style:
 
@@ -219,12 +216,16 @@ Cost: one `const` table per style (under 1 KB of exe each, estimated) and nothin
 Every candidate's Start window is smaller than the Windows one, so its back buffer is too
 (Compact about 38 % fewer pixels). Soft holds 40 px tile icons while Start is open. Measure.
 
-## 6. Open questions
+## 6. Decisions (2026-12-03, owner)
 
-1. Which candidates to build, and in what order? Recommended: A (a table, no new drawing), then
-   B, then C.
-2. Names: "Windows 11", "Compact", "Square", "Soft"? The config values are hard to rename once
-   released.
-3. Square flush to the bar with no animation: both wanted, or keep the gap and the slide?
-4. Is Soft enough with the outer corner fixed at 8, given that a larger one costs the DWM shadow?
-5. High contrast: leave it out here and support the Windows contrast themes later?
+1. Build all three in order: A Compact, B Square, C Soft. Windows 11 remains the default.
+2. Names and config values: Windows 11 / `windows`, Compact / `compact`, Square / `square`,
+   Soft / `soft`. The existing Windows serde value is `windows` and stays unchanged.
+3. Square keeps the Windows 12 DIP gap from the bar and the open slide/fade animation. Its
+   corners, surfaces, outline and flat look change.
+4. Soft keeps its outer corner at 8 DIPs to retain the DWM shadow.
+5. High contrast is out of scope here.
+
+## Later
+
+- Consider supporting Windows contrast themes.
