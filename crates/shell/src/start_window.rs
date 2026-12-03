@@ -105,7 +105,9 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
                         _ => {}
                     }
                 }
-                key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_TAB) => move_selection(hwnd, key),
+                key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_TAB | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) => {
+                    move_selection(hwnd, key)
+                }
                 _ => {}
             }
             LRESULT(0)
