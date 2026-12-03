@@ -30,6 +30,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
     });
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
+    let opened_at = start_fg::now_tick();
     START.with(|st| {
         *st.borrow_mut() = Some(Start {
             win,
@@ -60,12 +61,17 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             scan: Arc::clone(&scan),
             cancel: Arc::clone(&cancel),
             prev,
+            guard: start_fg::Guard::opening(opened_at, start_fg::last_input_tick()),
         });
     });
+    // Shown without activation, so the menu is never active in this thread alone: it becomes
+    // active only as the foreground window, or the open is given up.
+    let _ = ShowWindow(win, SW_SHOWNA);
+    if !start_fg::bring(win, edit) {
+        dismiss(win, focus::Close::Refused);
+        return;
+    }
     start_scan::spawn(bar, paths, recent_px, avatar, scan, cancel);
-    let _ = ShowWindow(win, SW_SHOW);
-    let _ = SetForegroundWindow(win);
-    let _ = SetFocus(Some(edit));
 }
 
 /// Where Start goes: the work area with its bar-side edge at the visible bar, and the placement

@@ -24,6 +24,8 @@ pub(crate) enum Close {
     Launch,
     /// The bar moved or its DPI changed, so the menu's geometry is stale.
     GeometryChanged,
+    /// Windows kept the foreground elsewhere, so the menu could not take it.
+    Refused,
     /// The menu lost activation to this window.
     Activated(Taker),
 }
@@ -156,6 +158,7 @@ mod tests {
     fn launch_or_switch_leaves_focus_alone() {
         assert!(!should_restore(Close::Launch, UP));
         assert!(!should_restore(Close::GeometryChanged, UP));
+        assert!(!should_restore(Close::Refused, UP));
         assert!(!should_restore(Close::Activated(Taker::Foreign), UP));
         assert!(!should_restore(Close::Activated(Taker::OwnOther), UP));
     }

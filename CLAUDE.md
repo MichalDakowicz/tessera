@@ -75,6 +75,7 @@ crates/shell   tessera.exe, the resident process.
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)
   start_keys.rs    Start menu keyboard movement over results, the home view and the footer
   start_keys_tests.rs  Start keyboard movement unit tests
+  start_fg.rs      Start menu foreground: one ask on open, one guarded retry
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down

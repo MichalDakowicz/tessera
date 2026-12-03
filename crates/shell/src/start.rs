@@ -22,6 +22,8 @@ mod start_all;
 mod start_apps;
 #[path = "start_click.rs"]
 mod start_click;
+#[path = "start_fg.rs"]
+mod start_fg;
 #[path = "start_footer.rs"]
 mod start_footer;
 #[path = "start_footer_layout.rs"]
@@ -92,6 +94,8 @@ pub(crate) const WM_START_FILES: u32 = WM_APP + 2;
 const WM_START_KEY: u32 = WM_APP + 3;
 /// Load the shell images of the tiles on screen that the cache lacks, outside `WM_PAINT`.
 const WM_START_ICONS: u32 = WM_APP + 4;
+/// Take back an activation lost right after opening to no user input (see `start_fg`).
+const WM_START_RECLAIM: u32 = WM_APP + 5;
 const WM_CTLCOLOREDIT: u32 = 0x0133;
 const EN_CHANGE: usize = 0x0300;
 const EM_SETSEL: u32 = 0x00B1;
@@ -143,6 +147,8 @@ struct Start {
     cancel: Arc<AtomicBool>,
     /// The app that was foreground when the menu opened (never tessera's own), or null.
     prev: focus::Saved,
+    /// Opening and stolen-activation state for `WM_ACTIVATE` (see `start_fg`).
+    guard: start_fg::Guard,
 }
 
 thread_local! {
