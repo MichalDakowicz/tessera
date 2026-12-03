@@ -49,6 +49,7 @@ crates/shell   tessera.exe, the resident process.
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window, scroll and input
   popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
+  popup_open_tests.rs  popup open mode, repeat-click reset and focus inheritance unit tests
   popup_prepare.rs  prepares popup style, geometry and row icons before replacing the window
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
