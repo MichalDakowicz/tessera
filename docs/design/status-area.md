@@ -49,7 +49,9 @@ Start | Next to Start | Pins and running apps + More | Next to tray | Status | C
   Apply its existing adjacent-grid fit and More rules to the space left after
   status and clock. The two features can land independently. Their integration
   changes the trailing budget used by the grid fitter. See [Grid placement
-  §2](https://github.com/MichalDakowicz/tessera/blob/ba976937c376b2db93f79d16ce24592edc6d2c54/docs/design/grid-placement.md#2-taskbar-placement).
+  §2](https://github.com/MichalDakowicz/tessera/blob/eb88fed/docs/design/grid-placement.md#2-taskbar-placement).
+  That spec keeps its 12 DIP clearance before the tray-clock reservation; here
+  that reservation is status plus clock, so both specs charge the same gap.
 
 Add a stable `Kind::Status(StatusItem)` and return its rectangles from
 `layout::compute`. Paint, hit test, hover, wheel and tooltips consume the same
@@ -64,18 +66,44 @@ status reservation out of the pin/window collections and app-group lookups.
 Own the subscriptions, snapshots and registrations on the UI thread. Seed each
 snapshot after subscribing so a concurrent change can queue another read. Apply
 updates in the bar's message handler and compare snapshots before invalidating.
-Use one private, noncolliding `WM_APP` code with the item and subscription
-generation as integer parameters. A stale message is ignored after disable,
+Use one private `WM_APP` code on the bar HWND with the item and subscription
+generation as integer parameters. The bar's wndproc already sees `WM_APP + 1`
+(app bar) and `WM_APP + 4` (`events.rs`); take the next free code and keep the
+constant beside them. A stale message is ignored after disable,
 re-enable, endpoint replacement or window teardown.
 
-Core Audio can invoke callbacks on an MTA/service callback thread. Treat every
-off-thread callback as a signal. It sets dirty bits and posts at most one pending
+Threading model. The UI thread is the existing STA (`main.rs` calls
+`CoInitializeEx(COINIT_APARTMENTTHREADED)` and today discards the result; status
+must check it and leave volume and network off if the thread is not an STA).
+Callbacks arrive as follows:
+
+| Source | Delivering thread |
+| --- | --- |
+| `IAudioEndpointVolumeCallback`, `IMMNotificationClient` | Audio service RPC threads, whatever the client apartment |
+| `INetworkListManagerEvents`, `INetworkEvents` | An RPC thread when the sink is agile (the windows-rs `#[implement]` default aggregates the free-threaded marshaler); the UI STA through the message pump with `Agile = false`, including inside modal loops |
+| `NetworkStatusChanged` (WinRT) | A thread-pool thread |
+| `WM_POWERBROADCAST` | The UI thread, as a window message |
+
+These are Windows-owned pool threads that idle between events. tessera creates
+none, which satisfies CLAUDE.md §2; the measurement still reports the process
+thread count, and it must not grow across disable/enable cycles. Every sink is
+written to be correct on any thread, so the agile choice does not change it.
+The only state a sink shares with the UI is one immutable bar HWND and three
+atomics: generation, dirty bits and the pending gate. No locks, no `RefCell`,
+no thread-local access (`STATE` is a thread local and would be a different,
+empty value on a callback thread). Treat every callback as a signal. It sets dirty bits and posts at most one pending
 `PostMessageW` per source and generation, then returns. Borrowed callback payloads
 end at callback return. The callback never queries COM, blocks, allocates a message
 payload, calls `SendMessageW`, or touches `STATE` or the UI. The UI clears the
 pending gate before draining the dirty bits, then reads the live providers, so a
-change during the read can queue another wake. If COM pumps messages during a
+change during the read can queue another wake. Provider reads that cross into
+an out-of-process service (NLM above all) can pump messages from the STA, so treat
+them like `SendMessage` under CLAUDE.md §10: no `STATE` or layout borrow across
+them. If COM pumps messages during a
 read, defer a nested refresh and check the generation again before publishing.
+A callback never registers or unregisters a callback and never releases the last
+reference to a Core Audio object (IMMNotificationClient contract); only the UI
+thread does that.
 On failed post, leave the source dirty and release the pending gate for the next
 event. Resume, re-enable and explicit interaction can also refresh the affected
 source. Keep no retry timer.
@@ -92,6 +120,10 @@ source. Keep no retry timer.
   rebind before reading volume. Retire the old endpoint generation, unregister
   its callback, then release the old interface. The device watcher stays active
   with no endpoint so a new default can restore the item state.
+- A read or `SetMasterVolumeLevelScalar` that fails with
+  `AUDCLNT_E_DEVICE_INVALIDATED` (or after an audio service restart) marks the
+  binding dirty and rebinds on the UI thread, so a lost registration recovers on
+  the next interaction without a timer.
 - Keep the button usable as a Quick Settings launcher if audio is unavailable.
   Show an unavailable glyph and tooltip and ignore wheel input until the endpoint
   is live. Use the latest scalar and mute state for the tooltip, e.g.
@@ -117,19 +149,29 @@ source. Keep no retry timer.
   link keeps its transport glyph and shows **No Internet** in its tooltip.
   [Network profile selection](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.networkinformation).
 - Read `WlanConnectionProfileDetails::GetConnectedSsid` for the selected Wi-Fi
-  name. Fall back to the profile or NLM network name. For Ethernet use the network
+  name. Microsoft's location-change page lists it as the ungated way to get the
+  SSID; still verify on screen that it raises no location prompt for unpackaged
+  tessera (Windows shows a one-time prompt to apps outside System32 that call
+  gated APIs). Fall back to the profile or NLM network name. For Ethernet use the network
   name, or **Ethernet** when absent. Bound names before putting them in the existing
   single-line tip. Use **Not connected** for known loss of connectivity and
   **Network status unavailable** if the providers fail. No requests to the network.
   [Wi-Fi data and location access](https://learn.microsoft.com/en-us/windows/win32/nativewifi/wi-fi-access-location-changes).
-- Use `NetworkInformation::NetworkStatusChanged` for preferred-profile changes
-  and as the candidate wake for `ConnectionProfile::GetSignalBars`. The latter
-  returns optional 0–5 bars. Verify signal-only transitions with the unpackaged
-  app and location access off before enabling level glyphs. The event contract
-  covers connection status and gives no guarantee for a signal-only change. Use
-  the generic Wi-Fi glyph when the signal event or value is unavailable. Native
-  Wi-Fi MSM signal notifications require the `wiFiControl` capability. Leave
-  location-sensitive queries, scans and interval reads out of this path.
+- Use `NetworkInformation::NetworkStatusChanged` for preferred-profile changes.
+  Its handler runs on a thread-pool thread and follows the same signal rule.
+  Remove the token before dropping the handler.
+- Wi-Fi signal strength has no documented, unprivileged change event. The
+  `NetworkStatusChanged` contract covers connection status only, and
+  `WlanRegisterNotification` with `WLAN_NOTIFICATION_SOURCE_MSM` (the source of
+  signal-quality changes) returns `ERROR_ACCESS_DENIED` without the `wiFiControl`
+  capability and its location consent. Ship the generic full Wi-Fi glyph (`E701`)
+  with the tooltip carrying the name and connectivity, and no strength. Unit 8 may
+  read `ConnectionProfile::GetSignalBars` (optional 0–5) on each connectivity wake
+  and switch to level glyphs only if an on-screen check shows signal-only
+  transitions raise `NetworkStatusChanged` on the target builds. Otherwise the bars
+  would go stale between connection events, which is worse than no bars. No polling,
+  scans or interval reads. Leave location-gated calls (`WlanQueryInterface` with
+  `wlan_intf_opcode_current_connection`, BSS lists, scans) out of this path.
   [Signal bar API](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.connectionprofile.getsignalbars?view=winrt-26100),
   [WLAN notification sources](https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/nf-wlanapi-wlanregisternotification).
 
@@ -157,17 +199,21 @@ source. Keep no retry timer.
 
 ### Glyph selection
 
-Use the Segoe Fluent Icons code points below with the same code points in Segoe
-MDL2 Assets. Verify the selected face and glyph coverage. If both faces cannot
-draw a glyph, draw the short label Vol, Net, Bat or N in the existing bar font.
+Use the Segoe Fluent Icons code points below, with the same code points in Segoe
+MDL2 Assets as the fallback face. All were rendered from both installed fonts on
+build 26300: each draws in Fluent, and all but `EA85` draw in MDL2 (MDL2 shows
+`EA85` as an empty box, so use `E74F` there). Check coverage at font creation
+with `GetGlyphIndicesW` (`GGI_MARK_NONEXISTING_GLYPHS`) on a stack buffer. If both
+faces cannot draw a glyph, draw the short label Vol, Net, Bat or N in the existing
+bar font.
 
 | Item | State | Glyph (Unicode hex) |
 | --- | --- | --- |
 | Volume | Muted, regardless of scalar | `E74F` Mute |
 | Volume | 0%, 1–33%, 34–66%, 67–100%, using rounded percent | `E992`, `E993`, `E994`, `E995` |
-| Volume | No endpoint | `EA85` VolumeDisabled |
-| Network | Wi-Fi, 0–1, 2–3, 4–5 bars | `E872`, `E873`, `E874` |
-| Network | Wi-Fi, strength unavailable | `E701` Wifi |
+| Volume | No endpoint | `EA85` VolumeDisabled (Fluent only; `E74F` in MDL2) |
+| Network | Wi-Fi, 0–1, 2, 3, 4–5 bars (only if unit 8 verifies a signal wake) | `E872` (dot), `E873` (one arc), `E874` (two arcs), `E701` (full) |
+| Network | Wi-Fi, strength unavailable (the shipped default) | `E701` Wifi |
 | Network | Ethernet | `E839` Ethernet |
 | Network | Disconnected or generic transport | `E774` Globe, with the tooltip carrying the connectivity state |
 | Battery | Discharging or plugged in, with level `n = floor(percent / 10)` | `E850`–`E859` for 0–9, `E83F` for 10 |
@@ -183,7 +229,7 @@ draw a glyph, draw the short label Vol, Net, Bat or N in the existing bar font.
 | Item | Left click | Right-click entries |
 | --- | --- | --- |
 | Volume | Quick Settings | Sound settings (`ms-settings:sound`), Volume mixer (`ms-settings:apps-volume`) |
-| Network | Quick Settings | Network & internet settings (`ms-settings:network`) |
+| Network | Quick Settings | Network & internet settings (`ms-settings:network-status`) |
 | Battery | Quick Settings | Existing bar context menu |
 | Notifications | Notification Center | Existing bar context menu |
 
@@ -191,9 +237,16 @@ draw a glyph, draw the short label Vol, Net, Bat or N in the existing bar font.
   the target and no parameters. Use `ms-actioncenter:controlcenter/true` for Quick
   Settings (Win+A) and `ms-actioncenter:` for Notification Center (Win+N).
   These are observed Windows shell routes and are absent from the public URI
-  contract. Verify both on supported Windows 11 builds with the actual Win32
-  call, including after Explorer restart. Windows chooses panel position and
-  focus. Check shell failure (`<= 32`) and use the corresponding Settings page
+  contract (no Microsoft page documents `ms-actioncenter:`). On build 26300 the
+  scheme is registered to the `Microsoft.Windows.ShellExperienceHost` package
+  (`HKCR\Extensions\ContractId\Windows.Protocol`); which panel each variant opens
+  is unverified. On-screen acceptance check, on 24H2 (26100) and the current
+  build, with the actual `ShellExecuteW` call from tessera: each URI opens the
+  intended panel within one click; a second click while the panel is open does
+  not stack a second panel; Esc and a click elsewhere close it; it still works
+  after Explorer restarts and with Explorer's taskbar auto-hidden; and record where
+  the panel appears with tessera on each edge (Windows anchors it to its own
+  taskbar, not to tessera). Windows chooses panel position and focus. Check shell failure (`<= 32`) and use the corresponding Settings page
   when launch fails (Sound, Network, Power via `ms-settings:powersleep`, or
   Notifications via `ms-settings:notifications`). Record a build-specific
   fallback only if the acceptance check shows a silent failure. Use no
@@ -213,9 +266,12 @@ draw a glyph, draw the short label Vol, Net, Bat or N in the existing bar font.
   `WHEEL_DELTA` per step (120). Clear the remainder on leave, hide or endpoint
   change. Read the current scalar, add 0.02 per positive detent or subtract
   0.02 per negative detent, clamp to 0–1, and use
-  `SetMasterVolumeLevelScalar`. Preserve the mute bit under the recommended
-  behavior. Read back the applied value and accept subsequent notifications.
-  Keep the bar nonactivating and respect Windows' inactive-window scroll routing.
+  `SetMasterVolumeLevelScalar`. Preserve the mute bit (provisional decision,
+  §6). Pass a tessera event-context GUID so its own `OnNotify` is
+  recognisable. Read back the applied value and accept subsequent notifications.
+  Keep the bar nonactivating and respect Windows' inactive-window scroll routing:
+  with "Scroll inactive windows" off, the wheel goes to the foreground app and the
+  bar never sees it, which is accepted.
 - Reuse pointer tracking and `TesseraTip` with text from the cached snapshots.
   Refresh a visible tooltip on a relevant snapshot change and dismiss it when
   its anchor disappears. Status uses the same tooltip placement as other bar
@@ -234,35 +290,55 @@ draw a glyph, draw the short label Vol, Net, Bat or N in the existing bar font.
 
 - In `crates/core/src/taskbar.rs`, add `Taskbar::status` with a
   `#[serde(default)]` status struct. Use four bools at `taskbar.status.volume`,
-  `.network`, `.battery` and `.notifications`. Defaults are all on (notification
-  default pending below). Missing parent and child keys use defaults. Normalize
-  `taskbar.status` through the existing lenient section reader before decoding
-  the rest of `Taskbar`, so a malformed child falls back independently of valid
-  siblings. Flag malformed or unknown keys through the existing warning path.
-  No migration is needed.
+  `.network`, `.battery` and `.notifications`. Defaults are all on (the
+  notification default is provisional, see §6). The status struct carries its
+  own container `#[serde(default)]`, so a partial object fills missing children;
+  `Taskbar`'s container default already covers a missing parent. Today
+  `lenient_section::<Taskbar>` (`core/src/lib.rs`) tries each `taskbar` key whole,
+  so one bad child would reset all four. Run `lenient_section` on
+  `taskbar.status` first and substitute its result before decoding `Taskbar`, so a
+  malformed child falls back independently of valid siblings. `strict::has_unknown_keys`
+  already recurses into nested objects, so an unknown child key marks the file
+  unclean through the existing path. No migration is needed. A config written by
+  this version gains a `status` key that older builds report as unknown; that is
+  forward compatibility only and needs no handling.
 - Add **Status area** to the config app's Taskbar page with independent
   **Volume**, **Network**, **Battery (when present)** and **Notification Center**
   toggles. Use the existing atomic save, external edit handling and live reload.
   Diff status visibility on reload and reconcile subscriptions without rebuilding
   pins, redocking or restarting. Disabling Notifications collapses its slot.
 - Reuse `main.rs`'s UI STA and pair successful COM initialization (including
-  `S_FALSE`) with `CoUninitialize` after dropping resources. Activate the optional
-  WinRT profile path with a balanced `RoInitialize(RO_INIT_SINGLETHREADED)` on the
-  same UI thread only while network uses it. Fall back to NLM if activation fails.
+  `S_FALSE`) with `CoUninitialize` after dropping resources. Do not call
+  `RoInitialize`: the thread is already a COM STA, which is all WinRT activation
+  needs, and a second initialization only adds a count to balance. Fall back to
+  NLM if `NetworkInformation` activation fails. The WinRT path adds windows-rs
+  features (`Networking_Connectivity`, `Foundation`); measure the release binary
+  in unit 7, and drop the WinRT path for NLM plus `GetIfEntry2` (`IfType` 71 Wi-Fi,
+  6 Ethernet) if it costs more than about 100 KB.
   Leave the short-lived Start scan untouched. There are zero new tessera threads,
   timers, wait handles or windows. Windows delivers callbacks and the existing
   message loop sleeps between events.
 - Create the shared glyph font when at least one status cell is visible and
-  replace it on DPI changes. Keep volume/network watchers only while enabled,
+  replace it on DPI changes. Create it with the quality of the bar's alpha font
+  (`font_aa` in `dpi.rs`) and select it in both opaque and alpha paints, so one
+  handle serves both. Paint allocates nothing: the glyph is one UTF-16 unit on
+  the stack, and tooltip strings are formatted only when the tip shows or its
+  visible snapshot changes. Keep volume/network watchers only while enabled,
   and power registrations only while enabled with a detected battery. In the
   emergency short-bar case, enabled watchers keep their snapshots for reappearance.
   Notifications has no subscription or per-item resource.
 - On disable or shutdown, invalidate the generation before unregistering audio,
   unadvising NLM, removing the WinRT token, or unregistering power handles as
   applicable. Retain the callback context through unregistration and any
-  in-flight call. Retired sinks can only send a stale scalar message. Drop COM
+  in-flight call. Retired sinks can only send a stale scalar message. Order per
+  source: bump the generation, unregister or unadvise (connection point before
+  releasing it), release the provider interfaces, then let the sink's last COM
+  reference drop wherever it falls. Unregistration runs on the UI thread, which
+  no callback ever waits on, so it cannot deadlock. Drop COM
   interfaces and stale snapshots before HWND and apartment teardown, also on
-  partial initialization failure. Release the shared font after its last user.
+  partial initialization failure. A message a late callback posts after
+  `DestroyWindow` fails or is discarded, and the generation check covers a reused
+  handle. Release the shared font after its last user.
 - Targets are 0.0% idle CPU with the menu closed, private working set under
   10 MB and release binary under 2 MB ([PERF.md](../../PERF.md)). Budget at most
   512 KiB incremental private working set after warm-up, one persistent GDI font,
@@ -270,7 +346,11 @@ draw a glyph, draw the short label Vol, Net, Bat or N in the existing bar font.
   sink cookies/tokens only. Measure before/after in release, including a settled
   desktop, a laptop, all-off and repeated disable/re-enable cycles. Report CPU,
   thread count, USER/GDI/process handles, private working set and binary bytes.
-  Verify no accumulating resources and no status wakes on a quiet bar.
+  Verify no accumulating resources and no status wakes on a quiet bar. Windows
+  pool threads that Core Audio, RPC or WinRT start in the process are allowed;
+  record their count and require it to stay flat across ten disable/enable cycles.
+  A volume slider drag fires many `OnNotify` calls; the pending gate must keep it
+  to at most one queued message and one repaint of the volume cell per wake.
 
 ## 5. Implementation units
 
@@ -279,21 +359,43 @@ stay focused. Windows checks below are for the implementation on a test desktop.
 
 | Unit | Route and dependencies | Files and checks |
 | --- | --- | --- |
-| 1. Config contract (~110) | Logic. None. | `core/src/taskbar.rs`, `lib.rs`. Test old, partial and malformed config, explicit false and round trips. |
-| 2. Layout (~220) | Logic. 1. | `shell/src/layout.rs`, `bar_layout.rs`, `main.rs`, layout/overflow tests. Test all edges, anchors, DPI, hidden clock and slots, narrow bars, More membership and grid boundary. Check docked/floating placement after 3. |
-| 3. Glyphs and tooltips (~250) | UI. 2. | `status_glyph.rs`, `paint.rs`, `dpi.rs`, `tooltip.rs`, `tip_text.rs`. Test level boundaries, mute precedence, unknowns and charger glyphs. Check theme, fallback font, DPI and alpha paint. |
-| 4. Panel activation (~230) | UI. 2–3. | `status_actions.rs`, `bar.rs`, `input.rs`, `pointer.rs`, `menu.rs`. Test press/release and URI selection. Check both panels, right-click entries, escape, focus and failure routes. |
-| 5. Event lifecycle (~220) | Logic. 1–3. | `status.rs`, `bar.rs`, `reload.rs`, `main.rs`. Test coalescing, stale generations and shutdown after partial setup. Check reloads without app-bar moves. |
-| 6. Audio (~275) | Logic. 4–5. | `status_audio.rs`, `status_wheel.rs`, `Cargo.toml`, wheel tests. Test delta accumulation, clamping and endpoint switch. Check external volume/mute changes, USB/Bluetooth switch and wheel with foreground apps. |
-| 7. Network connectivity (~275) | Logic. 5. | `status_network.rs`, `Cargo.toml`. Test adapter ranking and state mapping. Check Wi-Fi ↔ Ethernet, link loss, local-only, VPN and reload. |
-| 8. Wi-Fi profile and signal (~200) | Logic. 7. | `status_wifi.rs`, `Cargo.toml`. Test null/missing signal and name fallback. Check signal-only changes with location off and no consent prompt. |
-| 9. Power (~160) | Logic. 5. | `status_power.rs`, `bar.rs`, `events.rs`, `Cargo.toml`. Test unknown and absent flags, charge state and missing estimate. Check unplug/plug, resume, dock and desktop collapse. |
-| 10. Taskbar toggles (~100) | UI. 1, 4, 6–9. | `config/src/pages.rs`, `UPDATE.md`. Check independent live reload, all-off resource release and an unrelated external edit. Run the release budget comparison. |
+| 1. Config contract (~110) | Logic. None. | `core/src/taskbar.rs`, `core/src/lib.rs`. Test old, partial and malformed config (one bad child keeps its siblings), unknown child key marks unclean, explicit false and round trips. |
+| 2. Layout (~220) | Logic. 1. | New `shell/src/status_layout.rs` and `status_layout_tests.rs` for the trailing reservation; hooks in `layout.rs`, `bar_layout.rs`, `main.rs` (`Kind::Status`). Test all edges, anchors, DPI, hidden clock and slots, narrow bars (24 DIP shrink, leading-cell omission), More membership and grid boundary. Check docked/floating placement after 3. |
+| 3. Glyphs and tooltips (~250) | UI. 2. | New `status_glyph.rs` (pure state → code point and tip text); hooks in `paint.rs`, `dpi.rs`, `tooltip.rs`, `tip_text.rs`. Test level boundaries, mute precedence, Wi-Fi bar buckets, unknowns, charger glyphs and the MDL2 `EA85` substitution. Check theme, fallback font, DPI and alpha paint. |
+| 4. Panel activation (~230) | UI. 2–3. | New `status_actions.rs`; hooks in `bar.rs`, `input.rs`, `pointer.rs`, `menu.rs`. Test press/release and URI selection. Run the §3 on-screen URI check, right-click entries, escape, focus and failure routes. |
+| 5. Event lifecycle (~220) | Logic. 1–3. | New `status.rs` (signal atomics, generations, `WM_APP` handler, reload diff); hooks in `bar.rs`, `reload.rs`, `main.rs`. Adds windows-rs `#[implement]` support. Test coalescing, stale generations, failed post and shutdown after partial setup. Check reloads without app-bar moves. |
+| 6. Audio (~275) | Logic. 4–5. | `status_audio.rs`, `status_wheel.rs`, `shell/Cargo.toml` (`Win32_Media_Audio`, `Win32_Media_Audio_Endpoints`), wheel tests. Test delta accumulation, clamping, mute kept and endpoint switch. Check external volume/mute changes, slider drag coalescing, USB/Bluetooth switch and wheel with foreground apps. |
+| 7. Network connectivity (~275) | Logic. 5. | `status_network.rs`, `shell/Cargo.toml` (`Win32_Networking_NetworkListManager`, `Win32_NetworkManagement_IpHelper`, WinRT features if kept). Test adapter ranking and state mapping. Check Wi-Fi ↔ Ethernet, link loss, local-only, VPN, reload and the WinRT binary-size gate. |
+| 8. Wi-Fi name and signal (~200) | Logic. 7. | `status_wifi.rs`, `shell/Cargo.toml`. Test null/missing signal and name fallback. Check no location prompt from `GetConnectedSsid`, and whether signal-only changes wake `NetworkStatusChanged`; level glyphs ship only if they do. |
+| 9. Power (~160) | Logic. 5. | `status_power.rs`; hooks in `bar.rs`, `events.rs`; `shell/Cargo.toml` (`Win32_System_Power`). Test unknown and absent flags, charge state and missing estimate. Check unplug/plug, resume, dock and desktop collapse. |
+| 10. Taskbar toggles (~100) | UI. 1; checks need 4, 6–9. | `config/src/pages.rs`. Check independent live reload, all-off resource release and an unrelated external edit. Run the release budget comparison. |
 
-File paths in the table are relative to `crates/` for crate sources and to the
-owning crate for its `Cargo.toml`. Add new Rust modules under `crates/shell/src`.
+File paths in the table are relative to `crates/` for crate sources. Add new Rust
+modules under `crates/shell/src`. `reload.rs`, `pointer.rs`, `paint.rs` and
+`tooltip.rs` are already over the ~200-line cap, so new logic goes in the new
+`status_*` modules and those files get only call-site hooks. Until unit 5 lands
+the shell's effective status mask stays empty, so intermediate merges show no
+inert cells. Each unit that changes what the user sees (4, 6, 7, 9, 10) adds its
+`UPDATE.md` bullet in the same commit.
 
-## 6. Owner questions
+## 6. Owner decisions
 
-1. Should Notification Center be visible by default? A. On, with a Taskbar toggle (recommended). B. Off until enabled.
-2. What should the volume wheel do while muted? A. Adjust the saved level and keep mute (recommended). B. Unmute on a positive detent and adjust the level.
+Decided 2026-12-03: native status first, with no injection and no competing
+`Shell_TrayWnd`; tessera draws its own volume, network and battery icons and
+buttons that open Quick Settings and Notification Center; no toast restyling; the
+Notification Center button can be turned off.
+
+Provisional (low impact, recorded the same day, may change without a redesign):
+
+1. Notification Center button is on by default, with a Taskbar toggle.
+2. The volume wheel while muted adjusts the saved level and keeps mute.
+
+Review judgement calls, open for the owner to overturn:
+
+- Cluster order is Volume, Network, Battery, Notifications. Windows 11 orders
+  Network, Volume, Battery; switching is a layout-only change.
+- Status and clock are reserved before Start's fit rule, so on a pathologically
+  short bar status survives before Start, as the clock already does.
+- Sinks stay agile (thread-agnostic) instead of forcing NLM delivery onto the
+  UI STA, so no callback can reenter a modal loop.
+- Wi-Fi ships without strength bars until a signal-only wake is shown on screen.
