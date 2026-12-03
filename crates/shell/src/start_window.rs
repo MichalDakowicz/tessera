@@ -73,7 +73,19 @@ unsafe fn scroll(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 }
 
 pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Fading out: the menu is click-through and takes no more keys.
+    let input = matches!(msg, WM_START_KEY | WM_MOUSEFIRST..=WM_MOUSELAST);
+    if input && popover::motion::closing(hwnd) {
+        return LRESULT(0);
+    }
     match msg {
+        WM_TIMER if wparam.0 == popover::motion::TIMER => {
+            if popover::motion::tick(hwnd) == popover::motion::Tick::Closed {
+                // SAFETY: the fade of this thread's menu ended; no borrow is held.
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             start_paint::paint(hwnd);
             LRESULT(0)
@@ -204,6 +216,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            popover::motion::stop(hwnd);
             tooltip::hide();
             let closed = START.with(|st| st.borrow_mut().take_if(|st| st.win == hwnd));
             if let Some(st) = closed {

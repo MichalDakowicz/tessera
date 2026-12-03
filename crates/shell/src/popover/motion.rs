@@ -1,0 +1,257 @@
+//! Running a popover's open and close animation on its window.
+//!
+//! Mechanism: for the length of the animation only, the window is made layered and faded with
+//! one constant alpha (`SetLayeredWindowAttributes`), and moved with `SetWindowPos`. Neither
+//! repaints the content: DWM keeps the window's bitmap and composes it at the new place and
+//! opacity, so a frame costs two cheap calls whatever the popover draws (opaque double buffer
+//! or the per-pixel alpha frame). This is how `AnimateWindow(AW_BLEND)` fades, without its
+//! blocking loop. When an open ends the layered style comes off again, so an open popover is
+//! the same plain window as before, with its DWM rounding, shadow and backdrop.
+//!
+//! Timer: one `SetTimer` on the animated window, set when an animation starts and killed when
+//! it ends or the window is destroyed. Nothing runs at idle. With the Windows setting
+//! "Animation effects" off (`SPI_GETCLIENTAREAANIMATION`) nothing animates.
+//!
+//! Input: while opening, the window takes input as usual; the content moves with the window,
+//! so a click lands on what is drawn under the pointer. While closing, the window is
+//! `WS_EX_TRANSPARENT`: clicks fall through to what is below, and the owner ignores keys.
+
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::time::Instant;
+
+use tessera_core::Edge;
+use windows::core::BOOL;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use super::animation::{frame, Phase};
+
+/// Timer id on an animated popover; Start and the popup use no other timer.
+pub(crate) const TIMER: usize = 0x7E55;
+/// Requested tick; the system timer resolution (about 15.6 ms) rounds it up.
+const TICK_MS: u32 = 10;
+
+struct Run {
+    hwnd: HWND,
+    phase: Phase,
+    /// The placed top-left in screen coordinates; open frames are offsets from it.
+    home: POINT,
+    /// Set on the first tick, which comes after the first paint (`WM_TIMER` is the lowest
+    /// priority message), so the slide never starts before there is something to show.
+    t0: Option<Instant>,
+    alpha: u8,
+}
+
+thread_local! {
+    /// At most Start and one popup animate at a time.
+    static RUNS: RefCell<[Option<Run>; 2]> = const { RefCell::new([None, None]) };
+}
+
+/// What a tick did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tick {
+    /// No animation for this window (a stray timer was killed).
+    Idle,
+    Running,
+    Opened,
+    /// The close fade ended; the owner destroys the window now.
+    Closed,
+}
+
+/// Whether Windows wants client-area animations ("Animation effects" in Settings).
+pub(crate) fn enabled() -> bool {
+    let mut on = BOOL(0);
+    // SAFETY: `on` is a live BOOL, the size SPI_GETCLIENTAREAANIMATION writes.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(std::ptr::from_mut(&mut on).cast::<c_void>()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_ok() && on.as_bool()
+}
+
+fn with_run<R>(hwnd: HWND, f: impl FnOnce(&mut Option<Run>) -> R) -> Option<R> {
+    RUNS.with(|r| {
+        let mut r = r.borrow_mut();
+        let slot = r.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.hwnd == hwnd))?;
+        Some(f(slot))
+    })
+}
+
+/// Whether `hwnd` is fading out.
+pub(crate) fn closing(hwnd: HWND) -> bool {
+    with_run(hwnd, |s| s.as_ref().is_some_and(|s| matches!(s.phase, Phase::Close { .. }))).unwrap_or(false)
+}
+
+/// Make `hwnd` layered (plus click-through), or plain again.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window of this thread, with no state borrow held: the style change
+/// sends `WM_STYLECHANGING` and `WM_STYLECHANGED`.
+unsafe fn layered(hwnd: HWND, on: bool, through: bool) {
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    let bits = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+    let want = if on { WS_EX_LAYERED.0 as isize } else { 0 } | if through { WS_EX_TRANSPARENT.0 as isize } else { 0 };
+    if ex & bits != want {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex & !bits) | want);
+    }
+}
+
+/// # Safety
+///
+/// `hwnd` must be a live layered window of this thread.
+unsafe fn set_alpha(hwnd: HWND, alpha: u8) {
+    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+}
+
+/// # Safety
+///
+/// `hwnd` must be a live window of this thread, with no state borrow held (it sends
+/// `WM_WINDOWPOSCHANGED`).
+unsafe fn move_to(hwnd: HWND, p: POINT) {
+    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+    let _ = SetWindowPos(hwnd, None, p.x, p.y, 0, 0, flags);
+}
+
+/// Repaint `hwnd` now, after its layered style changed. Our popovers paint into a double
+/// buffer, so this shows no partial frame.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window of this thread, with no state borrow held (it sends `WM_PAINT`).
+unsafe fn repaint(hwnd: HWND) {
+    let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
+
+fn store(run: Run) -> bool {
+    RUNS.with(|r| {
+        let mut r = r.borrow_mut();
+        let mine = r.iter().position(|s| s.as_ref().is_some_and(|s| s.hwnd == run.hwnd));
+        let Some(i) = mine.or_else(|| r.iter().position(Option::is_none)) else { return false };
+        r[i] = Some(run);
+        true
+    })
+}
+
+/// Prepare the hidden, placed popover `hwnd` to open with a slide from the bar on `edge` over
+/// `travel` px and a fade. Call before showing it. False when animations are off or the
+/// timer could not be made; the window is then left as it was, to show at once.
+///
+/// # Safety
+///
+/// `hwnd` must be a live, hidden window of this thread, with no state borrow held.
+pub(crate) unsafe fn open(hwnd: HWND, edge: Edge, travel: i32) -> bool {
+    let mut r = RECT::default();
+    if !enabled() || GetWindowRect(hwnd, &mut r).is_err() {
+        return false;
+    }
+    let home = POINT { x: r.left, y: r.top };
+    let phase = Phase::Open { edge, travel };
+    let first = frame(phase, 0);
+    if !store(Run { hwnd, phase, home, t0: None, alpha: first.alpha }) {
+        return false;
+    }
+    if SetTimer(Some(hwnd), TIMER, TICK_MS, None) == 0 {
+        with_run(hwnd, Option::take);
+        return false;
+    }
+    layered(hwnd, true, false);
+    set_alpha(hwnd, first.alpha);
+    move_to(hwnd, POINT { x: home.x + first.offset.x, y: home.y + first.offset.y });
+    true
+}
+
+/// Start fading `hwnd` out, from where an open left off if one is running. True when the
+/// fade runs (or already runs): the owner destroys the window on `Tick::Closed`. False when
+/// animations are off or the timer could not be made: the owner destroys it now.
+///
+/// # Safety
+///
+/// `hwnd` must be a live, shown window of this thread, with no state borrow held.
+pub(crate) unsafe fn close(hwnd: HWND) -> bool {
+    let current = with_run(hwnd, |s| s.as_ref().map(|s| (s.phase, s.alpha))).flatten();
+    if let Some((Phase::Close { .. }, _)) = current {
+        return true;
+    }
+    if !enabled() {
+        return false;
+    }
+    let from = current.map_or(255, |(_, a)| a);
+    let run = Run { hwnd, phase: Phase::Close { from }, home: POINT::default(), t0: Some(Instant::now()), alpha: from };
+    if !store(run) {
+        return false;
+    }
+    if SetTimer(Some(hwnd), TIMER, TICK_MS, None) == 0 {
+        with_run(hwnd, Option::take);
+        return false;
+    }
+    let was_layered = current.is_some();
+    layered(hwnd, true, true);
+    set_alpha(hwnd, from);
+    if !was_layered {
+        // The layered bitmap starts empty; fill it before the first frame is composed.
+        repaint(hwnd);
+    }
+    true
+}
+
+/// Advance `hwnd`'s animation on its `TIMER`.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window of this thread, with no state borrow held.
+pub(crate) unsafe fn tick(hwnd: HWND) -> Tick {
+    let now = Instant::now();
+    let step = with_run(hwnd, |slot| {
+        let run = slot.as_mut()?;
+        let t0 = *run.t0.get_or_insert(now);
+        let f = frame(run.phase, now.duration_since(t0).as_millis() as u64);
+        run.alpha = f.alpha;
+        let open = matches!(run.phase, Phase::Open { .. });
+        let at = POINT { x: run.home.x + f.offset.x, y: run.home.y + f.offset.y };
+        if f.done {
+            *slot = None;
+        }
+        Some((f, open, at))
+    })
+    .flatten();
+    let Some((f, open, at)) = step else {
+        let _ = KillTimer(Some(hwnd), TIMER);
+        return Tick::Idle;
+    };
+    set_alpha(hwnd, f.alpha);
+    if open {
+        move_to(hwnd, at);
+    }
+    if !f.done {
+        return Tick::Running;
+    }
+    let _ = KillTimer(Some(hwnd), TIMER);
+    if !open {
+        return Tick::Closed;
+    }
+    layered(hwnd, false, false);
+    repaint(hwnd);
+    Tick::Opened
+}
+
+/// Forget `hwnd`'s animation; call from `WM_DESTROY`.
+///
+/// # Safety
+///
+/// `hwnd` must be the window being destroyed, on this thread.
+pub(crate) unsafe fn stop(hwnd: HWND) {
+    if with_run(hwnd, Option::take).is_some() {
+        let _ = KillTimer(Some(hwnd), TIMER);
+    }
+}
+
+#[cfg(test)]
+#[path = "motion_profile.rs"]
+mod motion_profile;

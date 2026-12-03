@@ -9,7 +9,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let c = client_rect(hwnd);
-    let Some(edit) = menu_edit(hwnd) else {
+    let Some(edit) = paint_edit(hwnd) else {
         let _ = EndPaint(hwnd, &ps);
         return;
     };
@@ -23,9 +23,13 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         let pins = s.start_tiles.len();
         START.with(|st| {
             let mut st = st.borrow_mut();
-            let st = st.as_mut().filter(|st| st.win == hwnd && !st.closing)?;
+            // Painted also while fading out (the layered bitmap is filled again), without
+            // asking for icons then.
+            let st = st.as_mut().filter(|st| st.win == hwnd)?;
             let h = start_home::of(st, pins, &c, &m);
-            let missing = if searching {
+            let missing = if st.closing {
+                false
+            } else if searching {
                 start_icon_load::rows_missing(st, rows_shown, m.row_icon)
             } else {
                 start_icon_load::home_missing(st, &s, &h)
@@ -38,7 +42,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     });
     let mut subtitle =
         START.with(|st| st.borrow_mut().as_mut().map(|st| std::mem::take(&mut st.row_subtitle)).unwrap_or_default());
-    let (Some(home), Some(edit_now)) = (home, menu_edit(hwnd)) else {
+    let (Some(home), Some(edit_now)) = (home, paint_edit(hwnd)) else {
         let _ = EndPaint(hwnd, &ps);
         return;
     };

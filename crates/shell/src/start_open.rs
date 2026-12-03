@@ -9,24 +9,26 @@ const EC_LEFTMARGIN: usize = 0x0001;
 const EC_RIGHTMARGIN: usize = 0x0002;
 
 pub(super) unsafe fn show(bar: HWND, button: RECT) {
-    if is_open() {
+    // A menu still fading out goes now; the click that got here asked for a new one.
+    finish_fade();
+    if START.with(|st| st.borrow().is_some()) {
         return;
     }
     // The tip sits above the topmost band; it would cover the menu. No borrow is held.
     crate::pointer::hide_tip();
     // Before the menu exists, so the remembered window is the app the user was in.
     let prev = focus::remember();
-    let Some((win, edit, sort, paths, look)) = create(bar, button) else { return };
+    let Some((win, edit, sort, paths, look, edge)) = create(bar, button) else { return };
     // The account for the footer, unless hidden: a name lookup, no messages pumped. The scan
     // thread reads its picture for an avatar `px` wide.
     // One registry value; the scan thread reads no recent files when Windows hides them.
     let recent_on = start_recent::tracking();
-    let (account, avatar, recent_px) = STATE.with(|s| {
+    let (account, avatar, recent_px, travel) = STATE.with(|s| {
         let s = s.borrow();
         let shown = s.cfg.start.show_account;
         let account = shown.then(|| start_user::load(pick(look.fonts.caption, s.font)));
         let m = metrics(&s);
-        (account, shown.then_some(m.avatar), recent_on.then_some(m.row_icon))
+        (account, shown.then_some(m.avatar), recent_on.then_some(m.row_icon), popover::animation::travel_px(s.dpi))
     });
     let scan = Arc::new(Mutex::new(Vec::new()));
     let cancel = Arc::new(AtomicBool::new(false));
@@ -64,6 +66,8 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             guard: start_fg::Guard::opening(opened_at, start_fg::last_input_tick()),
         });
     });
+    // Slide and fade in from the bar, unless Windows animations are off. No borrow is held.
+    popover::motion::open(win, edge, travel);
     // Shown without activation, so the menu is never active in this thread alone: it becomes
     // active only as the foreground window, or the open is given up.
     let _ = ShowWindow(win, SW_SHOWNA);
@@ -97,7 +101,7 @@ fn start_kind(anchor: Anchor, centre: Centre) -> Kind {
 
 /// The bar is a live owner on the UI thread. The window is made hidden, framed by the style
 /// (DWM rounding, border colour, material), then the edit goes into the search pill.
-unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, StartLook)> {
+unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec<String>, StartLook, Edge)> {
     let (mut look, sort, paths, (kind, edge, work)) = STATE.with(|s| {
         let s = s.borrow();
         let look = StartLook::new(&s);
@@ -165,7 +169,7 @@ unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec
     let _ = SetWindowSubclass(edit, Some(edit_proc), 1, win.0 as usize);
     start_edit::init();
 
-    Some((win, edit, sort, paths, look))
+    Some((win, edit, sort, paths, look, edge))
 }
 
 unsafe extern "system" fn edit_proc(

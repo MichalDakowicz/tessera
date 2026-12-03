@@ -9,7 +9,7 @@ Goal: lowest possible CPU and RAM. Resident shell component, so idle cost is the
 - Release binary: < 2 MB
 
 ## Rules
-1. Event-driven only. Use change notifications, shell hook events and `WM_*` messages, never polling or sleep loops. One exception: a single 60 s-aligned timer for the clock.
+1. Event-driven only. Use change notifications, shell hook events and `WM_*` messages, never polling or sleep loops. Exceptions: a single 60 s-aligned timer for the clock, and a popover animation timer that exists only for the ~167 ms open or ~100 ms close of Start or a popup.
 2. Allocate UI (swap chains, bitmaps, icon caches) on show, free on hide.
 3. Icons and indexes load lazily and live in a bounded LRU cache.
 4. No async runtime, no web view, no GC runtime. Native Win32 + Direct2D/DirectComposition.

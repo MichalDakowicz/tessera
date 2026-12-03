@@ -173,8 +173,19 @@ pub fn register(hinst: HINSTANCE) -> Result<()> {
     Ok(())
 }
 
+/// The menu is open and not on its way out: a Start click now closes it. A menu fading out
+/// counts as closed, so a click during the fade opens a new one.
 pub fn is_open() -> bool {
-    START.with(|s| s.borrow().is_some())
+    START.with(|s| s.borrow().as_ref().is_some_and(|st| !st.closing))
+}
+
+/// End a close fade now: the menu window still fading out is destroyed. No borrow is held
+/// across `DestroyWindow`.
+unsafe fn finish_fade() {
+    let fading = START.with(|st| st.borrow().as_ref().filter(|st| st.closing).map(|st| st.win));
+    if let Some(win) = fading {
+        let _ = DestroyWindow(win);
+    }
 }
 
 pub(crate) use start_click::{
@@ -194,6 +205,7 @@ pub unsafe fn close_menu() {
 
 /// Close a menu whose anchor or fonts are changing, without transferring focus.
 pub(crate) unsafe fn close_for_geometry() {
+    finish_fade();
     close_open(focus::Close::GeometryChanged);
 }
 
@@ -222,8 +234,17 @@ unsafe fn dismiss(hwnd: HWND, why: focus::Close) {
         }
         // While the menu is still foreground, so Windows lets the hand-back through.
         focus::hand_back(prev, why);
-        let _ = DestroyWindow(hwnd);
+        // A close the user asked for fades out; the window goes on its last frame.
+        let fade = matches!(why, focus::Close::Cancel | focus::Close::Launch | focus::Close::Activated(_));
+        if !fade || !popover::motion::close(hwnd) {
+            let _ = DestroyWindow(hwnd);
+        }
     }
+}
+
+/// The menu's edit for painting, also while the menu fades out.
+fn paint_edit(hwnd: HWND) -> Option<HWND> {
+    START.with(|st| st.borrow().as_ref().filter(|st| st.win == hwnd).map(|st| st.edit))
 }
 
 fn menu_edit(hwnd: HWND) -> Option<HWND> {
