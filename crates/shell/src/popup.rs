@@ -16,9 +16,17 @@ fn claim_close(hwnd: HWND) -> bool {
     CLOSING.replace(hwnd) != hwnd
 }
 
+/// Release only this popup's capture, with no STATE borrow held: this sends WM_CAPTURECHANGED.
+unsafe fn release_capture(hwnd: HWND) {
+    if GetCapture() == hwnd {
+        let _ = ReleaseCapture();
+    }
+}
+
 /// Close `hwnd` unless another path already does: fade it out, or destroy it at once when
 /// animations are off. Call with no STATE borrow held.
 unsafe fn close_once(hwnd: HWND) {
+    release_capture(hwnd);
     if claim_close(hwnd) && !popover::motion::close(hwnd) {
         let _ = DestroyWindow(hwnd);
     }
@@ -38,6 +46,7 @@ pub(crate) unsafe fn repaint() {
 pub(crate) unsafe fn close() {
     let h = STATE.with(|s| s.borrow().popup_hwnd);
     if !h.0.is_null() && (claim_close(h) || popover::motion::closing(h)) {
+        release_capture(h);
         let _ = DestroyWindow(h);
     }
 }
@@ -132,14 +141,18 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_LBUTTONDOWN => {
             let (p, w) = (point(lparam), client_rect(hwnd).right);
-            STATE.with(|s| {
+            let row = STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 let row = hit_row(&s, p, w);
                 if let Some((pin, _)) = s.popup {
                     s.popup = Some((pin, row));
                 }
                 s.popup_down = row;
+                row
             });
+            if row.is_some() {
+                SetCapture(hwnd);
+            }
             let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
@@ -185,6 +198,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
                     Some((s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None, active, overflow))
                 }
             });
+            release_capture(hwnd);
             let Some((win, target, pin_row, active, overflow)) = chosen else {
                 let _ = InvalidateRect(Some(hwnd), None, false);
                 return LRESULT(0);
@@ -208,7 +222,18 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            let changed = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.popup_hwnd == hwnd && s.popup_down.take().is_some()
+            });
+            if changed {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+            release_capture(hwnd);
             if claim_close(hwnd) {
                 let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
                 focus::hand_back(prev, focus::Close::Cancel);
@@ -224,6 +249,7 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_DESTROY => {
+            release_capture(hwnd);
             popover::motion::stop(hwnd);
             if CLOSING.get() == hwnd {
                 CLOSING.set(HWND::default());
