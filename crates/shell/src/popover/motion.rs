@@ -16,7 +16,7 @@
 //! so a click lands on what is drawn under the pointer. While closing, the window is
 //! `WS_EX_TRANSPARENT`: clicks fall through to what is below, and the owner ignores keys.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::time::Instant;
 
@@ -35,6 +35,8 @@ const TICK_MS: u32 = 10;
 
 struct Run {
     hwnd: HWND,
+    /// Monotonic generation so a finishing tick never cleans up a newer run created re-entrantly.
+    id: u64,
     phase: Phase,
     /// The placed top-left in screen coordinates; open frames are offsets from it.
     home: POINT,
@@ -47,6 +49,15 @@ struct Run {
 thread_local! {
     /// At most Start and one popup animate at a time.
     static RUNS: RefCell<[Option<Run>; 2]> = const { RefCell::new([None, None]) };
+    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
+}
+
+fn next_id() -> u64 {
+    NEXT_ID.with(|n| {
+        let id = n.get().wrapping_add(1);
+        n.set(id);
+        id
+    })
 }
 
 /// What a tick did.
@@ -129,14 +140,36 @@ unsafe fn repaint(hwnd: HWND) {
     let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
-fn store(run: Run) -> bool {
-    RUNS.with(|r| {
-        let mut r = r.borrow_mut();
-        let mine = r.iter().position(|s| s.as_ref().is_some_and(|s| s.hwnd == run.hwnd));
-        let Some(i) = mine.or_else(|| r.iter().position(Option::is_none)) else { return false };
-        r[i] = Some(run);
+fn store_in(slots: &mut [Option<Run>; 2], run: Run) -> bool {
+    let mine = slots.iter().position(|s| s.as_ref().is_some_and(|s| s.hwnd == run.hwnd));
+    let Some(i) = mine.or_else(|| slots.iter().position(Option::is_none)) else { return false };
+    slots[i] = Some(run);
+    true
+}
+
+/// Remove `hwnd`'s run from `slots` only if its generation still matches `id`.
+fn finish_in(slots: &mut [Option<Run>; 2], hwnd: HWND, id: u64) -> bool {
+    let Some(slot) = slots.iter_mut().find(|s| s.as_ref().is_some_and(|r| r.hwnd == hwnd)) else {
+        return false;
+    };
+    if slot.as_ref().is_some_and(|r| r.id == id) {
+        *slot = None;
         true
-    })
+    } else {
+        false
+    }
+}
+
+fn store(run: Run) -> bool {
+    RUNS.with(|r| store_in(&mut r.borrow_mut(), run))
+}
+
+fn finish(hwnd: HWND, id: u64) -> bool {
+    RUNS.with(|r| finish_in(&mut r.borrow_mut(), hwnd, id))
+}
+
+fn is_id(hwnd: HWND, id: u64) -> bool {
+    with_run(hwnd, |s| s.as_ref().is_some_and(|r| r.id == id)).unwrap_or(false)
 }
 
 /// Prepare the hidden, placed popover `hwnd` to open with a slide from the bar on `edge` over
@@ -154,17 +187,21 @@ pub(crate) unsafe fn open(hwnd: HWND, edge: Edge, travel: i32) -> bool {
     let home = POINT { x: r.left, y: r.top };
     let phase = Phase::Open { edge, travel };
     let first = frame(phase, 0);
-    if !store(Run { hwnd, phase, home, t0: None, alpha: first.alpha }) {
+    let id = next_id();
+    if !store(Run { hwnd, id, phase, home, t0: None, alpha: first.alpha }) {
         return false;
     }
     if SetTimer(Some(hwnd), TIMER, TICK_MS, None) == 0 {
-        with_run(hwnd, Option::take);
+        finish(hwnd, id);
         return false;
     }
     layered(hwnd, true, false);
+    if !is_id(hwnd, id) {
+        return false;
+    }
     set_alpha(hwnd, first.alpha);
     move_to(hwnd, POINT { x: home.x + first.offset.x, y: home.y + first.offset.y });
-    true
+    is_id(hwnd, id)
 }
 
 /// Start fading `hwnd` out, from where an open left off if one is running. True when the
@@ -183,18 +220,23 @@ pub(crate) unsafe fn close(hwnd: HWND) -> bool {
         return false;
     }
     let from = current.map_or(255, |(_, a)| a);
-    let run = Run { hwnd, phase: Phase::Close { from }, home: POINT::default(), t0: Some(Instant::now()), alpha: from };
+    let id = next_id();
+    let run =
+        Run { hwnd, id, phase: Phase::Close { from }, home: POINT::default(), t0: Some(Instant::now()), alpha: from };
     if !store(run) {
         return false;
     }
     if SetTimer(Some(hwnd), TIMER, TICK_MS, None) == 0 {
-        with_run(hwnd, Option::take);
+        finish(hwnd, id);
         return false;
     }
     let was_layered = current.is_some();
     layered(hwnd, true, true);
+    if !is_id(hwnd, id) {
+        return true;
+    }
     set_alpha(hwnd, from);
-    if !was_layered {
+    if !was_layered && is_id(hwnd, id) {
         // The layered bitmap starts empty; fill it before the first frame is composed.
         repaint(hwnd);
     }
@@ -215,13 +257,10 @@ pub(crate) unsafe fn tick(hwnd: HWND) -> Tick {
         run.alpha = f.alpha;
         let open = matches!(run.phase, Phase::Open { .. });
         let at = POINT { x: run.home.x + f.offset.x, y: run.home.y + f.offset.y };
-        if f.done {
-            *slot = None;
-        }
-        Some((f, open, at))
+        Some((run.id, f, open, at))
     })
     .flatten();
-    let Some((f, open, at)) = step else {
+    let Some((id, f, open, at)) = step else {
         let _ = KillTimer(Some(hwnd), TIMER);
         return Tick::Idle;
     };
@@ -232,12 +271,19 @@ pub(crate) unsafe fn tick(hwnd: HWND) -> Tick {
     if !f.done {
         return Tick::Running;
     }
+    // Re-check generation after the synchronous Win32 calls above: a re-entrant close or
+    // destroy may have replaced or removed this run under the same timer id.
+    if !finish(hwnd, id) {
+        return Tick::Idle;
+    }
     let _ = KillTimer(Some(hwnd), TIMER);
     if !open {
         return Tick::Closed;
     }
     layered(hwnd, false, false);
-    repaint(hwnd);
+    if with_run(hwnd, |_| ()).is_none() && IsWindow(Some(hwnd)).as_bool() {
+        repaint(hwnd);
+    }
     Tick::Opened
 }
 
@@ -255,3 +301,33 @@ pub(crate) unsafe fn stop(hwnd: HWND) {
 #[cfg(test)]
 #[path = "motion_profile.rs"]
 mod motion_profile;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(hwnd: HWND, id: u64, phase: Phase) -> Run {
+        Run { hwnd, id, phase, home: POINT::default(), t0: None, alpha: 255 }
+    }
+
+    #[test]
+    fn finish_clears_only_the_matching_run_generation() {
+        let a = HWND(0x10 as *mut c_void);
+        let b = HWND(0x20 as *mut c_void);
+        let open = Phase::Open { edge: Edge::Bottom, travel: 40 };
+        let close = Phase::Close { from: 255 };
+        let mut slots = [None, None];
+        assert!(store_in(&mut slots, run(a, 1, open)));
+        assert!(store_in(&mut slots, run(b, 2, open)));
+        // Re-entrant dismissal replaces `a`'s open run with a newer close run.
+        assert!(store_in(&mut slots, run(a, 3, close)));
+        // The finishing open tick (id 1) must not clear the close run (id 3).
+        assert!(!finish_in(&mut slots, a, 1));
+        assert!(slots[0].as_ref().is_some_and(|r| r.hwnd == a && r.id == 3));
+        // The close run itself finishes cleanly, leaving `b` untouched.
+        assert!(finish_in(&mut slots, a, 3));
+        assert!(!finish_in(&mut slots, a, 3));
+        assert!(slots[1].as_ref().is_some_and(|r| r.hwnd == b && r.id == 2));
+        assert!(finish_in(&mut slots, b, 2));
+    }
+}
