@@ -20,6 +20,7 @@ crates/shell   tessera.exe, the resident process.
   fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
   reload.rs      config diffing and partial reload (pins, palette, material, fonts)
+  reload_tests.rs  config reload diff unit tests
   theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
@@ -42,6 +43,7 @@ crates/shell   tessera.exe, the resident process.
   focus.rs       restores focus to the previous app when a tessera menu closes
   menu.rs        bar context menu
   popover.rs     shared popover style resolver and DWM frame
+  popover_tests.rs  popover style resolver unit tests
   popover/fonts.rs      on-open GDI font handles owned by a popover
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha

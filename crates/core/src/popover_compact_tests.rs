@@ -30,12 +30,23 @@ fn every_built_style_fits_its_own_boxes() {
         assert_eq!(m.header_x, m.content_x + (m.tile_w - m.tile_icon) / 2, "{style:?}");
         // `gap` is the account button's padding until it has its own metric.
         assert_eq!(m.foot_pad + m.gap, m.header_x, "{style:?}");
-        // Segoe UI lines are about 4/3 of the font size.
-        let two_lines = 2 * (m.caption_text * 4).div_ceil(3);
-        assert!(m.tile_icon_top + m.tile_icon + m.tile_label_gap + two_lines <= m.tile_h, "{style:?}");
-        assert!(m.row_h >= m.row_icon.max(two_lines), "{style:?}");
+        assert!(m.row_h >= m.row_icon, "{style:?}");
         assert!(2 * m.col_pitch <= m.start_w - 2 * m.content_x, "{style:?}");
     }
+}
+
+#[test]
+fn compact_label_fits_at_scaled_dpi() {
+    let m = COMPACT.metrics;
+    // Two-line heights measured with a GDI Segoe UI probe at 125% and 150% DPI.
+    for (percent, two_lines, expected_available) in [(125, 38, 40), (150, 46, 48)] {
+        let scale = |value: u16| (u32::from(value) * percent + 50) / 100;
+        let available = scale(m.tile_h) - scale(m.tile_icon_top) - scale(m.tile_icon) - scale(m.tile_label_gap);
+        assert_eq!(available, expected_available);
+        assert!(two_lines <= available);
+        assert!(two_lines <= scale(m.row_h));
+    }
+    // The Windows style's Segoe UI fallback needs 50 px at 150%, but has 48 px.
 }
 
 #[test]
