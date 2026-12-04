@@ -60,7 +60,8 @@ crates/shell   tessera.exe, the resident process.
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
-  start_click.rs   Start button click toggle decision from press-start state
+  start_click.rs   Start button click toggle decision from press-start state, press-close debounce
+  start_click_tests.rs  Start button click decision unit tests
   start_layout.rs  Start menu geometry from the popover style: band, pill, tile parts and row rects
   start_layout_tests.rs  Start menu geometry unit tests against the Windows popover style
   start_home.rs    Start home view layout: Pinned, Recommended and All sections, flat slot numbers

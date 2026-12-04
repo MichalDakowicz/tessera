@@ -5,13 +5,16 @@
 //! before or after `WM_LBUTTONDOWN` depending on timing (an injected down and up 0 ms apart
 //! often lands it after). Deciding at the release from the live state then saw a closed menu
 //! and opened a new one.
+//!
+//! A press that closed the menu is also remembered: a second click within `PRESS_CLOSE_MS`
+//! of it, during the close fade or just after, does nothing, so one close stays closed.
 
 use std::cell::Cell;
 
 use super::*;
 
 /// A press counts as the one that took the activation from the menu when it arrives within
-/// this long of that close.
+/// this long of that close, and a later press this soon after a press-close is swallowed.
 const PRESS_CLOSE_MS: u64 = 250;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,12 +37,41 @@ impl Act {
     }
 }
 
+/// Whether a stamp taken at `t` is still fresh. Stamps are read from the live clock, so one
+/// taken a tick later than `now` (clock granularity) saturates to 0 and still counts.
+fn fresh(t: Option<u64>, now: u64) -> bool {
+    t.is_some_and(|t| now.saturating_sub(t) < PRESS_CLOSE_MS)
+}
+
+/// What the press on the Start button will do if it is released there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Press {
+    Open,
+    Close,
+    /// Too soon after a press-close: neither opens nor extends the debounce.
+    Swallow,
+}
+
+/// Decide a press on the Start button from the state when it began: `open` when the menu is
+/// open, `lost` when it just lost the activation to this press, `closed` when a press closed
+/// it moments ago.
+fn on_press(open: bool, lost: bool, closed: bool) -> Press {
+    if open || lost {
+        Press::Close
+    } else if closed {
+        Press::Swallow
+    } else {
+        Press::Open
+    }
+}
+
 /// The press on the Start button between its down and up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Click {
-    /// While the Start button is held: whether the menu was open when the press began (or
-    /// had just lost the activation to it).
-    pressed: Option<bool>,
+    /// While the Start button is held: what its release there will do.
+    pressed: Option<Press>,
+    /// `GetTickCount64` of the last press-close, for the debounce.
+    closed: Option<u64>,
     /// `GetTickCount64` when the menu lost activation with the pointer on the Start button and
     /// no press seen yet: the press that caused it is still on its way to the bar.
     armed: Option<u64>,
@@ -50,10 +82,14 @@ struct Click {
 
 impl Click {
     fn down(&mut self, on_start: bool, open: bool, now: u64) {
-        // Both stamps are read from the live clock; a close stamped a tick after the press
-        // (clock granularity) saturates to 0 and still counts.
-        let lost = self.armed.take().is_some_and(|t| now.saturating_sub(t) < PRESS_CLOSE_MS);
-        self.pressed = on_start.then_some(open || lost);
+        let lost = fresh(self.armed.take(), now);
+        let act = on_press(open, lost, fresh(self.closed, now));
+        // A press on an open menu starts a new close, and a press elsewhere ends the last
+        // one: either way the older stamp goes.
+        if open || !on_start {
+            self.closed = None;
+        }
+        self.pressed = on_start.then_some(act);
         self.left_activate = None;
     }
 
@@ -66,9 +102,13 @@ impl Click {
     /// seen yet arms anything; Alt+Tab, a right click or a click elsewhere leaves the next
     /// press alone. `left_held` is the live state of the left button.
     fn lost_activation(&mut self, now: u64, on_start: bool, left_held: bool) {
-        let left = self.left_activate.take().is_some_and(|t| now.saturating_sub(t) < PRESS_CLOSE_MS) || left_held;
-        if self.pressed.is_none() && on_start && left {
-            self.armed = Some(now);
+        let left = fresh(self.left_activate.take(), now) || left_held;
+        if on_start && left {
+            // The menu closes now, whether or not the bar has seen the press yet.
+            self.closed = Some(now);
+            if self.pressed.is_none() {
+                self.armed = Some(now);
+            }
         }
     }
 
@@ -77,10 +117,16 @@ impl Click {
         self.pressed = None;
     }
 
-    fn up(&mut self, on_start: bool) -> Act {
+    fn up(&mut self, on_start: bool, now: u64) -> Act {
         match (self.pressed.take(), on_start) {
-            (Some(true), true) => Act::Close,
-            (Some(false), true) => Act::Open,
+            (Some(Press::Close), true) => {
+                // Already stamped when the activation loss closed the menu at the press.
+                if !fresh(self.closed, now) {
+                    self.closed = Some(now);
+                }
+                Act::Close
+            }
+            (Some(Press::Open), true) => Act::Open,
             // Released elsewhere, or a release whose press began off the button (a drag).
             _ => Act::Nothing,
         }
@@ -88,7 +134,7 @@ impl Click {
 }
 
 thread_local! {
-    static CLICK: Cell<Click> = const { Cell::new(Click { pressed: None, armed: None, left_activate: None }) };
+    static CLICK: Cell<Click> = const { Cell::new(Click { pressed: None, closed: None, armed: None, left_activate: None }) };
 }
 
 fn with(f: impl FnOnce(&mut Click) -> Act) -> Act {
@@ -112,7 +158,9 @@ pub(crate) unsafe fn press(on_start: bool) {
 
 /// The bar saw the left release; what the Start button should do now.
 pub(crate) fn release(on_start: bool) -> Act {
-    with(|c| c.up(on_start))
+    // SAFETY: a plain read of the system clock.
+    let now = unsafe { GetTickCount64() };
+    with(|c| c.up(on_start, now))
 }
 
 /// The bar lost the mouse capture or had its mode cancelled: forget the Start press, so a
@@ -169,131 +217,5 @@ unsafe fn cursor_on_start(bar: HWND) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The bar is not activated: the menu stays open through the press, down and up 0 ms apart.
-    #[test]
-    fn instant_click_on_open_menu_closes() {
-        let mut c = Click::default();
-        c.down(true, true, 1_000);
-        assert_eq!(c.up(true), Act::Close);
-    }
-
-    /// The press reaches the bar first and the activation loss closes the menu before the up.
-    #[test]
-    fn close_between_down_and_up_never_reopens() {
-        let mut c = Click::default();
-        c.down(true, true, 1_000);
-        c.lost_activation(1_002, true, true);
-        assert_eq!(c.up(true), Act::Close);
-        // Nothing was armed by it: the next click opens the menu.
-        c.down(true, false, 1_050);
-        assert_eq!(c.up(true), Act::Open);
-    }
-
-    /// The activation loss is delivered a few ms before the bar sees the press.
-    #[test]
-    fn close_just_before_down_counts_as_this_press() {
-        let mut c = Click::default();
-        c.lost_activation(1_000, true, true);
-        c.down(true, false, 1_003);
-        assert_eq!(c.up(true), Act::Close);
-        // A close stamped a tick after the press still counts.
-        c.lost_activation(2_016, true, true);
-        c.down(true, false, 2_000);
-        assert_eq!(c.up(true), Act::Close);
-    }
-
-    #[test]
-    fn alt_tab_then_quick_click_opens() {
-        let mut c = Click::default();
-        c.lost_activation(1_000, false, false);
-        c.down(true, false, 1_050);
-        assert_eq!(c.up(true), Act::Open);
-    }
-
-    #[test]
-    fn old_close_does_not_swallow_a_later_press() {
-        let mut c = Click::default();
-        c.lost_activation(1_000, true, true);
-        c.down(true, false, 1_250);
-        assert_eq!(c.up(true), Act::Open);
-    }
-
-    #[test]
-    fn closed_menu_opens_and_open_menu_closes() {
-        let mut c = Click::default();
-        c.down(true, false, 0);
-        assert_eq!(c.up(true), Act::Open);
-        c.down(true, true, 500);
-        assert_eq!(c.up(true), Act::Close);
-    }
-
-    #[test]
-    fn release_off_the_button_or_without_its_press_does_nothing() {
-        let mut c = Click::default();
-        c.down(true, true, 0);
-        assert_eq!(c.up(false), Act::Nothing);
-        // A drag from a pin released on Start.
-        c.down(false, false, 10);
-        assert_eq!(c.up(true), Act::Nothing);
-        assert_eq!(c.up(true), Act::Nothing, "a stray release has no press");
-    }
-
-    /// A press elsewhere consumes an armed close, so it cannot leak into a later Start press.
-    #[test]
-    fn press_elsewhere_clears_the_armed_close() {
-        let mut c = Click::default();
-        c.lost_activation(1_000, true, true);
-        c.down(false, false, 1_010);
-        assert_eq!(c.up(false), Act::Nothing);
-        c.down(true, false, 1_100);
-        assert_eq!(c.up(true), Act::Open);
-    }
-
-    /// A press released outside the bar ends with the capture; a later stray release over
-    /// Start must not act on it.
-    #[test]
-    fn cancelled_press_does_not_act_on_a_stray_release() {
-        let mut c = Click::default();
-        c.down(true, false, 0);
-        c.cancel();
-        assert_eq!(c.up(true), Act::Nothing);
-        c.down(true, true, 100);
-        c.cancel();
-        assert_eq!(c.up(true), Act::Nothing);
-    }
-
-    /// Right-click activation or Alt+Tab with the pointer resting on Start arms nothing.
-    #[test]
-    fn only_a_left_press_arms_the_close() {
-        let mut c = Click::default();
-        c.mouse_activate(false, 990);
-        c.lost_activation(1_000, true, false);
-        c.down(true, false, 1_050);
-        assert_eq!(c.up(true), Act::Open, "right click");
-        c.lost_activation(2_000, true, false);
-        c.down(true, false, 2_050);
-        assert_eq!(c.up(true), Act::Open, "keyboard switch");
-        // The bar's own record of a left press counts when the button is already up again.
-        c.mouse_activate(true, 2_990);
-        c.lost_activation(3_000, true, false);
-        c.down(true, false, 3_003);
-        assert_eq!(c.up(true), Act::Close, "injected left click");
-        // A stale left record does not count.
-        c.mouse_activate(true, 4_000);
-        c.lost_activation(4_300, true, false);
-        c.down(true, false, 4_310);
-        assert_eq!(c.up(true), Act::Open, "stale record");
-    }
-
-    #[test]
-    fn shift_hands_start_to_windows() {
-        assert_eq!(Act::Open.with_shift(true), Act::System);
-        assert_eq!(Act::Close.with_shift(true), Act::System);
-        assert_eq!(Act::Nothing.with_shift(true), Act::Nothing);
-        assert_eq!(Act::Open.with_shift(false), Act::Open);
-        assert_eq!(Act::Close.with_shift(false), Act::Close);
-    }
-}
+#[path = "start_click_tests.rs"]
+mod tests;
