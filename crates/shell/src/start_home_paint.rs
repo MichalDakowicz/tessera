@@ -34,8 +34,9 @@ pub(super) unsafe fn more_widths(p: &Px, caption: HFONT, chevron: HFONT) -> [i32
     [w(0), w(1)]
 }
 
-/// The scroll thumb's rectangle, when the content scrolls.
-fn thumb_rect(h: &Home, scroll: i32) -> Option<RECT> {
+/// The scroll thumb's rectangle, when the content scrolls. It keeps clear of an outline
+/// covering `line` px of the client's edge.
+fn thumb_rect(h: &Home, scroll: i32, line: i32) -> Option<RECT> {
     let m = &h.m;
     let track = (h.view_top + m.thumb_inset, h.view_bottom - m.thumb_inset);
     let (top, bottom) = start_scroll::thumb(
@@ -46,12 +47,13 @@ fn thumb_rect(h: &Home, scroll: i32) -> Option<RECT> {
         track,
         m.tile_h / 4,
     )?;
-    let right = h.view_right() - m.thumb_inset;
+    let right = h.view_right() - m.thumb_inset.max(line);
     Some(RECT { left: right - m.thumb_w, top, right, bottom })
 }
 
 /// Item fills on screen: pressed under a press in the content, hover under the mouse and on the
-/// selection, the focus ring once the keyboard moved it (`Start::keyed`); then the thumb.
+/// selection, the focus ring once the keyboard moved it (`Start::keyed`); then the thumb, inside
+/// the `line` px outline.
 pub(super) unsafe fn fills(
     g: &mut Option<logo::Round>,
     mem: HDC,
@@ -59,6 +61,7 @@ pub(super) unsafe fn fills(
     scroll: i32,
     st: &Start,
     sel: Option<usize>,
+    line: i32,
 ) {
     let k = &st.look.st.c;
     let pressing = st.press == Some(Press::Content);
@@ -80,7 +83,7 @@ pub(super) unsafe fn fills(
         let r = if ring.is_some() { fit_ring(r, h.view_top, h.view_bottom, &h.m) } else { r };
         item(g, mem, &r, colour.map(rgb), ring, &h.m);
     }
-    if let Some(r) = thumb_rect(h, scroll) {
+    if let Some(r) = thumb_rect(h, scroll, line) {
         rfill(g, mem, &r, rgb(k.scroll_thumb), None, corners::cap(h.m.radius, h.m.thumb_w));
     }
 }
@@ -205,3 +208,7 @@ unsafe fn extent(hdc: HDC, s: &str) -> i32 {
     let _ = GetTextExtentPoint32W(hdc, &buf[..n], &mut size);
     size.cx
 }
+
+#[cfg(test)]
+#[path = "start_square_tests.rs"]
+mod square_tests;
