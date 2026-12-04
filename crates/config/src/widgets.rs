@@ -24,8 +24,12 @@ pub const PLACEMENTS: &[(Placement, &str)] =
     &[(Placement::InTaskbar, "In the taskbar"), (Placement::StartMenu, "In the Start menu")];
 
 /// Popover styles the shell can draw today, in dropdown order.
-pub const POPOVER_STYLES: &[(PopoverStyle, &str)] =
-    &[(PopoverStyle::Windows, "Windows 11"), (PopoverStyle::Compact, "Compact"), (PopoverStyle::Square, "Square")];
+pub const POPOVER_STYLES: &[(PopoverStyle, &str)] = &[
+    (PopoverStyle::Windows, "Windows 11"),
+    (PopoverStyle::Compact, "Compact"),
+    (PopoverStyle::Square, "Square"),
+    (PopoverStyle::Soft, "Soft"),
+];
 
 fn name_of<T: PartialEq>(value: &T, table: &[(T, &'static str)]) -> &'static str {
     table.iter().find(|(v, _)| v == value).map_or("", |(_, n)| n)
@@ -140,11 +144,12 @@ mod tests {
     #[test]
     fn popover_styles_list_in_order_and_unknown_values_survive() {
         let names: Vec<_> = POPOVER_STYLES.iter().map(|(_, n)| *n).collect();
-        assert_eq!(names, ["Windows 11", "Compact", "Square"]);
+        assert_eq!(names, ["Windows 11", "Compact", "Square", "Soft"]);
         assert_eq!(popover_shown(&Theme::default().popover_style), "Windows 11");
         assert_eq!(popover_shown(&PopoverStyle::Compact), "Compact");
         assert_eq!(popover_shown(&PopoverStyle::Square), "Square");
-        assert_eq!(popover_shown(&PopoverStyle::Soft), "Unknown (soft)");
+        assert_eq!(popover_shown(&PopoverStyle::Soft), "Soft");
+        assert_eq!(popover_shown(&PopoverStyle::Other("Soft".into())), "Unknown (Soft)");
 
         let (mut cfg, clean) = Config::load_checked(r#"{"theme":{"popover_style":"glass"}}"#);
         assert!(clean);
@@ -156,7 +161,7 @@ mod tests {
         assert_eq!(back.theme.popover_style, PopoverStyle::Other("glass".into()));
         // The listed values are written under their config names.
         let written: Vec<_> = POPOVER_STYLES.iter().map(|(v, _)| v.name()).collect();
-        assert_eq!(written, ["windows", "compact", "square"]);
+        assert_eq!(written, ["windows", "compact", "square", "soft"]);
     }
 
     #[test]
