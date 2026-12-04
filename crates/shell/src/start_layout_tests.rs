@@ -1,5 +1,6 @@
 //! Start menu geometry tests, against the Windows popover style.
 
+use super::super::start_home::{Counts, Home, Slot};
 use super::*;
 use tessera_core::WINDOWS;
 
@@ -45,6 +46,20 @@ fn padding_does_not_follow_the_corner_radius() {
         let m = Metrics::new(&Px::new(&style, 96));
         assert_eq!((m.radius, m.item_pad), (i32::from(item_radius), 4));
         assert_eq!(tile_label_rect(&tile, &m), rect(36, 180, 124, 212));
+    }
+}
+
+#[test]
+fn show_all_padding_does_not_follow_the_corner_radius() {
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..tessera_core::WINDOWS.metrics };
+        let m = Metrics::new(&crate::popover::Px::new(&style, 96));
+        let h = Home::new(
+            &CLIENT,
+            &m,
+            Counts { pins: 20, expanded: false, recent: 5, lines: 10, more_w: 80, rec_on: true },
+        );
+        assert_eq!(h.rect(Slot::More, 0), rect(506, 89, 586, 117), "radius {item_radius}");
     }
 }
 
