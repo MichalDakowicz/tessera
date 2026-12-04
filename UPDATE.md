@@ -5,6 +5,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Shows taskbar and Start context menus in dark mode when the theme is dark
+- Returns focus to the previous app when a blank taskbar or clock click closes a popup
 - Keeps the Start menu slide smooth while app icons and search results load
 - Keeps taskbar popups from flashing when you click the same or another group
 - Start and taskbar popups slide in from the bar and fade out, unless Windows animations are off
