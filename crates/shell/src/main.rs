@@ -40,6 +40,7 @@ mod dpi;
 mod events;
 mod focus;
 mod fullscreen;
+mod grid_projection;
 mod groups;
 mod hicon;
 mod input;
@@ -147,6 +148,8 @@ struct State {
     pal: Palette,
     pins: Vec<Pin>,
     pins_generation: u64,
+    adjacent_grids: grid_projection::GridProjection,
+    grid_icon: Option<grid_projection::GridIcon>,
     /// Tiles of the Start menu grids, with groups flattened.
     start_tiles: Vec<Pin>,
     wins: Vec<Win>,
@@ -227,6 +230,8 @@ thread_local! {
         pal: tessera_core::palette(&Config::default().theme, true, None),
         pins: vec![],
         pins_generation: 0,
+        adjacent_grids: grid_projection::GridProjection::default(),
+        grid_icon: None,
         start_tiles: vec![],
         wins: vec![],
         active: HWND::default(),
@@ -343,6 +348,7 @@ fn main() -> Result<()> {
         surface::release(surface::Slot::Bar);
         drop(STATE.with(|s| s.borrow_mut().start_logo.take()));
         logo::clear_cache();
+        drop(STATE.with(|s| s.borrow_mut().grid_icon.take()));
         logo::shutdown();
     }
     Ok(())

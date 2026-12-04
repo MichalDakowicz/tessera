@@ -1,13 +1,14 @@
 //! Pure decisions for applying a changed config.
 
-use tessera_core::{def, Config};
+use crate::pins::grids_at;
+use tessera_core::{def, Config, Placement};
 
 /// What differs between two configs, and so what applying the new one must redo.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Diff {
     /// Any difference at all; false means there is nothing to do.
     pub changed: bool,
-    /// Pins and Start tiles must be rebuilt (grids, Windows pin sync, icon size).
+    /// Pins and Start tiles must be rebuilt (bar and Start grids, Windows pin sync, icon size).
     pub rebuild_pins: bool,
     /// The bar must be docked again (edge or thickness).
     pub redock: bool,
@@ -27,9 +28,11 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
     let (a, b) = (&old.taskbar, &new.taskbar);
     Diff {
         changed: true,
-        rebuild_pins: old.grids != new.grids
-            || a.sync_windows_pins != b.sync_windows_pins
-            || a.icon_size != b.icon_size,
+        rebuild_pins: a.sync_windows_pins != b.sync_windows_pins
+            || a.icon_size != b.icon_size
+            || [Placement::InTaskbar, Placement::StartMenu]
+                .into_iter()
+                .any(|placement| !grids_at(old, placement).eq(grids_at(new, placement))),
         redock: a.position != b.position
             || a.icon_size != b.icon_size
             || a.floating != b.floating
