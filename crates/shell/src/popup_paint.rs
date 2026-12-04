@@ -43,7 +43,16 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             let bar_font = if frame.alpha() { s.font_aa } else { s.font };
             if let Some(grid) = s.popup_grid.as_ref() {
                 fill(hdc, &c, frame.bg(pass, rgb(look.st.c.flyout)));
-                popup_grid_paint::pass(hdc, &c, grid, &look.st, look.caption(bar_font));
+                popup_grid_paint::pass(
+                    hdc,
+                    &c,
+                    grid,
+                    &look.st,
+                    look.caption(bar_font),
+                    look.outline.width(frame.alpha()),
+                );
+                // Last, over the tiles and thumb, so a square popup always has its outline.
+                look.outline.draw(hdc, &c, rgb(look.st.c.border), frame.alpha());
                 return;
             }
             let Some((pin, hover)) = s.popup else { return };

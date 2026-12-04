@@ -3,6 +3,7 @@
 //! loads nothing and creates one source DC per pass, none per tile.
 
 use super::*;
+use crate::popover::corners;
 use popup_grid::GridPopup;
 use popup_grid_layout::Tile;
 
@@ -17,19 +18,20 @@ fn grow(r: &RECT, by: i32) -> RECT {
     RECT { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by }
 }
 
-/// Draw the open page into `hdc`, `client` wide, with `font` for the labels.
+/// Draw the open page into `hdc`, `client` wide, with `font` for the labels. `line` is the width of
+/// the window outline the client carries on each edge (0 when it lies outside the client).
 ///
 /// # Safety
 ///
 /// `hdc` must be a live DC with its target bitmap selected, `font` a live font and GDI+ started.
-pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popover::Style, font: HFONT) {
+pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popover::Style, font: HFONT, line: i32) {
     let (m, c, layout) = (&st.m, &st.c, &grid.layout);
     let focus = grid.model.page().and_then(|p| match p.focus {
         Some(popup_grid_model::Focus::Tile(i)) if grid.ring => Some(i),
         _ => None,
     });
     let shown = layout.visible_slots();
-    let thumb = layout.thumb(m);
+    let thumb = layout.thumb(m, line);
     // The rounded fills first, through one GDI+ graphics deleted before any GDI drawing.
     let filled = |i: &usize| grid.items.get(*i).is_some_and(|item| item.is_some());
     let lit = |i: &usize| face(grid, st, *i).is_some() || focus == Some(*i);
@@ -41,14 +43,19 @@ pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popove
                     // The ring lies outside the face, within the cell. Only its outline is drawn,
                     // so the backdrop shows through the gap and the face stays as it is.
                     let ring = m.focus_outer + m.focus_inner;
-                    g.ring(&grow(&tile.face, ring), rgb(c.focus_outer).0, m.focus_outer, m.item_radius + ring);
+                    g.ring(
+                        &grow(&tile.face, ring),
+                        rgb(c.focus_outer).0,
+                        m.focus_outer,
+                        corners::ring(m.item_radius, ring),
+                    );
                 }
                 if let Some(colour) = face(grid, st, i) {
                     g.fill(&tile.face, rgb(colour).0, None, m.item_radius);
                 }
             }
             if let Some(t) = thumb {
-                g.fill(&t, rgb(c.scroll_thumb).0, None, m.thumb_w / 2);
+                g.fill(&t, rgb(c.scroll_thumb).0, None, corners::cap(m.item_radius, m.thumb_w));
             }
         }
     }

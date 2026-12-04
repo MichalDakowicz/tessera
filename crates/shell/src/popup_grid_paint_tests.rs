@@ -1,5 +1,5 @@
 //! Offscreen grid popup paint: background, holes, hover and pressed faces, focus ring, scroll
-//! thumb, icons and labels, in both popover styles and at 100 % and 150 %.
+//! thumb, icons and labels, in the three popover styles and at 100 % and 150 %.
 
 use super::*;
 use tessera_core::PopoverStyle;
@@ -67,7 +67,13 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         logo::startup();
-        for (style, dpi) in [(PopoverStyle::Windows, 96), (PopoverStyle::Windows, 144), (PopoverStyle::Compact, 96)] {
+        let runs = [
+            (PopoverStyle::Windows, 96),
+            (PopoverStyle::Windows, 144),
+            (PopoverStyle::Compact, 96),
+            (PopoverStyle::Square, 96),
+        ];
+        for (style, dpi) in runs {
             let cfg = config(style);
             let look = STATE.with(|s| {
                 let mut s = s.borrow_mut();
@@ -76,6 +82,8 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
                 Look::new(&s)
             });
             let (st, m) = (look.st, look.st.m);
+            // The 1 px outline a square popup's client carries; the rounded styles' lies outside.
+            let line = i32::from(cfg.theme.popover_style == PopoverStyle::Square);
             let font = look.caption(HFONT::default());
             let mut grid = GridPopup::new(0, &cfg.grids[0], &m, (2000, 2000));
             grid.icons.load_fallbacks(m.tile_icon);
@@ -86,7 +94,7 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
             let bg = rgb(st.c.flyout);
             let paint = |grid: &GridPopup| {
                 fill(canvas.dc, &client, bg);
-                pass(canvas.dc, &client, grid, &st, font);
+                pass(canvas.dc, &client, grid, &st, font, line);
             };
             let [first, hole, long] = [0, 1, 2].map(|i| grid.layout.tile(&m, i).unwrap());
             // Just inside the face, left of the icon and above the label.
@@ -129,7 +137,7 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
             // Only an outline: the gap inside it and the face keep what is behind, as on glass.
             let behind = COLORREF(0x0080_4020);
             fill(canvas.dc, &client, behind);
-            pass(canvas.dc, &client, &grid, &st, font);
+            pass(canvas.dc, &client, &grid, &st, font, line);
             assert_eq!(ring_at(&first.face), rgb(st.c.focus_outer));
             assert_eq!(face_at(&first.face), behind);
             let mid = (first.face.left + first.face.right) / 2;
@@ -138,13 +146,15 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
             // Room for one row only: a thumb in the gutter.
             let mut short = GridPopup::new(0, &cfg.grids[0], &m, (2000, m.tile_h + 2 * m.flyout_pad));
             short.icons.load_fallbacks(m.tile_icon);
-            let thumb = short.layout.thumb(&m).unwrap();
+            let thumb = short.layout.thumb(&m, line).unwrap();
             let (w, h) = short.layout.size;
             let small = Canvas::new(w, h);
             let client = RECT { right: w, bottom: h, ..Default::default() };
             fill(small.dc, &client, bg);
-            pass(small.dc, &client, &short, &st, font);
+            pass(small.dc, &client, &short, &st, font, line);
             assert!(small.drawn(&thumb, bg), "scroll thumb");
+            // The thumb stays clear of the outline column.
+            assert!(thumb.right <= w - line);
         }
         CoUninitialize();
     }
