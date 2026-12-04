@@ -160,6 +160,12 @@ pub fn clear_cache() {
     CACHE.with(|c| *c.borrow_mut() = HashMap::new());
 }
 
+/// How many scaled icons this thread's draw cache holds.
+#[cfg(test)]
+pub fn cached() -> usize {
+    CACHE.with(|c| c.borrow().len())
+}
+
 /// `icon` scaled to `px`, moved out of the draw cache when a paint already scaled it, so it is
 /// never scaled twice; scaled fresh otherwise. The caller owns the result.
 ///

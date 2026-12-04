@@ -215,7 +215,7 @@ unsafe fn paint(hwnd: HWND) {
 }
 
 /// The text for `kind` into `out`, NUL terminated, or just the NUL when it has none.
-unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind, client: RECT) {
+pub(crate) unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind, client: RECT) {
     if kind == Kind::Clock {
         clock_date(out);
         return;
@@ -229,7 +229,8 @@ unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind, client: RECT) {
             Kind::Overflow => Tip::Overflow,
             Kind::Pin(i) => Tip::Button { title, count: n, name: s.pins.get(i).map_or("", |p| p.label.as_str()) },
             Kind::Win(_) => Tip::Button { title, count: n, name: "" },
-            Kind::Clock | Kind::Grid(_) => Tip::Text(""),
+            Kind::Grid(i) => Tip::Grid(s.cfg.grids.get(i).map_or("", |g| g.name.as_str())),
+            Kind::Clock => Tip::Text(""),
         };
         write(out, tip);
     });

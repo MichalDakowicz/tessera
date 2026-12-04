@@ -12,7 +12,8 @@ pub(crate) struct BarLayout {
 impl BarLayout {
     fn compute(client: RECT, s: &State) -> Self {
         let groups = Groups::of(s);
-        let buttons = layout_for(&client, s, &groups);
+        let grids = &s.adjacent_grids;
+        let buttons = compute_adjacent(&layout_input(&client, s, &groups), &grids.leading, &grids.trailing);
         Self { client, groups, buttons }
     }
 
@@ -97,7 +98,7 @@ mod tests {
         with_bar_layout(CLIENT, |s, cached| {
             BarLayout::with(resized, s, |fresh| {
                 assert_eq!(fresh.client, resized);
-                assert_eq!(fresh.buttons, layout_for(&resized, s, &fresh.groups));
+                assert_eq!(fresh.buttons, BarLayout::compute(resized, s).buttons);
             });
             BarLayout::with(CLIENT, s, |layout| assert!(std::ptr::eq(layout, cached)));
         });
@@ -154,7 +155,7 @@ mod tests {
                 let groups = Groups::of(s);
                 assert_eq!(cached.groups.grp, groups.grp);
                 assert_eq!(cached.groups.pins, groups.pins);
-                assert_eq!(cached.buttons, layout_for(&client, s, &groups));
+                assert_eq!(cached.buttons, BarLayout::compute(client, s).buttons);
                 cached.buttons.iter().find(|b| b.kind == Kind::Pin(0)).map(|b| b.r)
             })
         };
