@@ -5,19 +5,25 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
 
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::{
     FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, FIND_FIRST_EX_FLAGS, INVALID_FILE_ATTRIBUTES, WIN32_FIND_DATAW,
+    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, FIND_FIRST_EX_ON_DISK_ENTRIES_ONLY, INVALID_FILE_ATTRIBUTES,
+    WIN32_FIND_DATAW,
 };
 use windows::Win32::UI::Shell::StrCmpLogicalW;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+use self::path::{checked, local_data};
 use crate::cfg::{attrs_of, path_probe::is_direct_fixed, wide};
-use crate::start::start_recent_path::folder::{checked, local_data};
 
+#[path = "folder_list/path.rs"]
+mod path;
+
+/// WPARAM holds the low 32 bits of the page token and LPARAM holds the high 32 bits.
 pub(crate) const WM_FOLDER_LIST: u32 = WM_APP + 6;
 const LIMIT: usize = 256;
 const DOT: u16 = b'.' as u16;
@@ -34,32 +40,43 @@ pub(crate) enum Outcome {
 
 /// The UI owns one scan per page. Drop it on close, page change or reload to cancel.
 pub(crate) struct Scan {
-    token: usize,
+    token: u64,
     cancel: Arc<AtomicBool>,
     result: mpsc::Receiver<Outcome>,
 }
 
 impl Scan {
     /// Call with the UI destination and a fresh page token. A spawn error means unavailable.
-    pub(crate) fn spawn(window: HWND, token: usize, path: String) -> std::io::Result<Self> {
+    pub(crate) fn spawn(window: HWND, token: u64, path: String) -> std::io::Result<Self> {
+        Self::spawn_worker(window, token, path).map(|(scan, _worker)| scan)
+    }
+
+    fn spawn_worker(window: HWND, token: u64, path: String) -> std::io::Result<(Self, JoinHandle<()>)> {
         let window = window.0 as isize;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let (send, result) = mpsc::channel();
-        std::thread::Builder::new().spawn(move || {
+        let worker = std::thread::Builder::new().spawn(move || {
             let cancelled = || worker_cancel.load(Ordering::Relaxed);
             let Some(outcome) = read(&path, &cancelled) else { return };
             if !cancelled() && send.send(outcome).is_ok() && !cancelled() {
                 // SAFETY: this is a pointer-free notice. The page owns its result and
                 // ignores late notices with a stale token, including a race with close.
-                let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_FOLDER_LIST, WPARAM(token), LPARAM(0)) };
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(HWND(window as *mut _)),
+                        WM_FOLDER_LIST,
+                        WPARAM(token as u32 as usize),
+                        LPARAM((token >> 32) as isize),
+                    )
+                };
             }
         })?;
-        Ok(Self { token, cancel, result })
+        Ok((Self { token, cancel, result }, worker))
     }
 
     /// Take the result for a matching notice without waiting for the worker.
-    pub(crate) fn take(&self, token: usize) -> Option<Outcome> {
+    pub(crate) fn take(&self, token: u64) -> Option<Outcome> {
         (self.token == token).then(|| self.result.try_recv().ok()).flatten()
     }
 }
@@ -99,7 +116,10 @@ fn collect(
     while !cancelled() {
         let Some(data) = raw.next() else { break };
         let Ok(data) = data else { return (!cancelled()).then_some(Outcome::Unavailable) };
-        let name = &data.cFileName[..data.cFileName.iter().position(|&c| c == 0)?];
+        let Some(end) = data.cFileName.iter().position(|&c| c == 0) else {
+            return (!cancelled()).then_some(Outcome::Unavailable);
+        };
+        let name = &data.cFileName[..end];
         if matches!(name, [DOT] | [DOT, DOT]) {
             continue;
         }
@@ -156,7 +176,7 @@ impl Search {
                 std::ptr::from_mut(&mut data).cast(),
                 FindExSearchNameMatch,
                 None,
-                FIND_FIRST_EX_FLAGS(0),
+                FIND_FIRST_EX_ON_DISK_ENTRIES_ONLY,
             )
         }?;
         Ok((Self(handle), data))

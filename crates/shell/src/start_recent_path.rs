@@ -10,9 +10,6 @@ use std::path::Path;
 use super::cfg::path_probe::{file_chain, is_fixed, is_plain_drive_path};
 use super::cfg::{attrs_of, tag_of};
 
-#[path = "folder_list/path.rs"]
-pub(crate) mod folder;
-
 /// `IO_REPARSE_TAG_CLOUD`; `IO_REPARSE_TAG_CLOUD_1` to `_F` set bits 12 to 15 of it.
 const TAG_CLOUD: u32 = 0x9000_001A;
 /// Clears the cloud tag's sub-type bits (`IO_REPARSE_TAG_CLOUD_MASK` is `0x0000F000`).

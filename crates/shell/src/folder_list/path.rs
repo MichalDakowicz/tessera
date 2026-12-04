@@ -3,10 +3,11 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
 };
 
-use super::{is_plain_drive_path, Path};
-use crate::cfg::path_probe::prefixes;
+use std::path::Path;
 
-pub(crate) fn local_data(attrs: u32) -> bool {
+use crate::cfg::path_probe::{is_plain_drive_path, prefixes};
+
+pub(super) fn local_data(attrs: u32) -> bool {
     let excluded = FILE_ATTRIBUTE_DEVICE
         | FILE_ATTRIBUTE_REPARSE_POINT
         | FILE_ATTRIBUTE_OFFLINE
@@ -17,7 +18,7 @@ pub(crate) fn local_data(attrs: u32) -> bool {
 
 /// Validate the entire spelling before any probe, then walk directories from the root down.
 /// The metadata reader must inspect each entry itself without following a reparse point.
-pub(crate) fn checked<'a>(
+pub(super) fn checked<'a>(
     path: &'a str,
     fixed: impl FnOnce(&str) -> bool,
     mut attrs: impl FnMut(&str) -> u32,

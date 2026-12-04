@@ -63,7 +63,7 @@ mod start_recent_icon;
 #[path = "start_recent_link.rs"]
 mod start_recent_link;
 #[path = "start_recent_path.rs"]
-pub(crate) mod start_recent_path;
+mod start_recent_path;
 #[path = "start_scan.rs"]
 mod start_scan;
 #[path = "start_scroll.rs"]

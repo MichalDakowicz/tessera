@@ -118,3 +118,55 @@ fn lists_a_real_local_directory_and_treats_files_as_unavailable() {
     assert!(entries.iter().any(|e| e.name == "Cargo.toml" && !e.is_folder));
     assert!(matches!(read(concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml"), &|| false), Some(Outcome::Unavailable)));
 }
+
+#[test]
+fn unterminated_entry_is_unavailable() {
+    let mut entry = raw("broken", FILE);
+    entry.cFileName.fill(u16::from(b'x'));
+    let raw = std::iter::once(Ok(entry));
+    assert!(matches!(collect(Path::new(r"C:\"), raw, &|| false), Some(Outcome::Unavailable)));
+}
+
+#[test]
+fn worker_posts_the_page_token_and_exits() {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, PeekMessageW, HWND_MESSAGE, MSG, PM_REMOVE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    };
+
+    // SAFETY: STATIC is a system class. The message-only window belongs to this test thread.
+    let window = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("STATIC"),
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+
+    let token = 0x89ab_cdef_fedc_ba98;
+    let spawned = Scan::spawn_worker(window, token, env!("CARGO_MANIFEST_DIR").to_owned());
+    let finished = spawned.map(|(scan, worker)| (scan, worker.join()));
+    let mut notice = MSG::default();
+    // SAFETY: notice is writable and the window stays live until after the queue read.
+    let posted = unsafe { PeekMessageW(&mut notice, Some(window), WM_FOLDER_LIST, WM_FOLDER_LIST, PM_REMOVE) };
+    // SAFETY: this test thread owns the live message-only window.
+    unsafe { DestroyWindow(window) }.unwrap();
+
+    let (scan, joined) = finished.unwrap();
+    joined.unwrap();
+    assert!(posted.as_bool());
+    assert_eq!(notice.wParam.0, 0xfedc_ba98);
+    assert_eq!(notice.lParam.0 as u32, 0x89ab_cdef);
+    let received = (u64::from(notice.lParam.0 as u32) << 32) | u64::from(notice.wParam.0 as u32);
+    assert!(matches!(scan.take(received), Some(Outcome::Listed { .. })));
+}
