@@ -65,6 +65,7 @@ mod popup_paint;
 mod popup_prepare;
 mod popup_rows;
 mod popup_swap;
+mod popup_window;
 mod reload;
 mod reload_diff;
 #[cfg(test)]

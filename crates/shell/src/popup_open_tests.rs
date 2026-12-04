@@ -3,6 +3,7 @@
 
 use super::*;
 use popup_swap::{steps, Step};
+use popup_window::inherit_focus;
 
 #[test]
 fn repeat_click_resets_only_the_same_group_at_the_same_anchor() {
