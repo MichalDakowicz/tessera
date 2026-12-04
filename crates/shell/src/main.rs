@@ -78,7 +78,7 @@ mod winpins;
 mod wins;
 
 use bar::*;
-use bar_layout::{with_bar_layout, BarLayout};
+use bar_layout::with_bar_layout;
 use cfg::*;
 use groups::*;
 use input::*;

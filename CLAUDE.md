@@ -67,7 +67,9 @@ crates/shell   tessera.exe, the resident process.
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
-  start_click.rs   Start button click toggle decision from press-start state
+  start_click.rs   Start button click wiring: what the bar and menu saw, fed to the decision
+  start_click_state.rs  pure click toggle decision from press-start state, press-close debounce
+  start_click_tests.rs  Start button click decision unit tests
   start_layout.rs  Start menu geometry from the popover style: band, pill, tile parts and row rects
   start_layout_tests.rs  Start menu geometry unit tests against the Windows popover style
   start_home.rs    Start home view layout: Pinned, Recommended and All sections, flat slot numbers
@@ -86,11 +88,13 @@ crates/shell   tessera.exe, the resident process.
   start_window.rs  Start menu wndproc: keys, mouse, scan notices, teardown, hit testing
   start_activate.rs  Start results recompute and item activation (launch, Show all)
   start_paint.rs   Start menu painting: content, then bands, search pill and glyph, footer
+  start_tile_face.rs  pinned tile icon or neutral placeholder until its shell image loads
   start_tiles.rs   Start menu rounded item fills and focus ring, search result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)
   start_keys.rs    Start menu keyboard movement over results, the home view and the footer
   start_keys_tests.rs  Start keyboard movement unit tests
+  start_enter.rs   Enter on Start, held until the open slide settles
   start_fg.rs      Start menu foreground: one ask on open, one guarded retry
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
