@@ -60,7 +60,12 @@ impl GridIcon {
             Some(img) => {
                 logo::draw(hdc, img, r.left + (r.right - r.left - img.px) / 2, r.top + (r.bottom - r.top - img.px) / 2)
             }
-            None => draw_icon(hdc, self.icon, r, px, None),
+            // Straight from the owned HICON: `draw_icon` would fill the lazy icon cache here.
+            None => {
+                let x = r.left + (r.right - r.left - px) / 2;
+                let y = r.top + (r.bottom - r.top - px) / 2;
+                let _ = DrawIconEx(hdc, x, y, self.icon, px, px, 0, None, DI_NORMAL);
+            }
         }
     }
 }
@@ -80,19 +85,30 @@ impl Drop for GridIcon {
 ///
 /// Call on the COM-initialized UI thread without a STATE borrow. The shell query can dispatch messages.
 pub(crate) unsafe fn sync_icon(rebuild: bool) {
-    let (load, old, px) = STATE.with(|s| {
+    // SAFETY: SIID_FOLDER is a valid stock icon ID, and `sync_icon_with` holds no borrow here.
+    unsafe { sync_icon_with(rebuild, || stock_icon(SIID_FOLDER)) }
+}
+
+/// `sync_icon` with the icon query passed in.
+///
+/// # Safety
+///
+/// As `sync_icon`; `query` returns an `HICON` that the caller of `query` owns, or null.
+unsafe fn sync_icon_with(rebuild: bool, query: impl FnOnce() -> HICON) {
+    let (load, old) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let wanted = !s.adjacent_grids.is_empty();
         if wanted && !rebuild && s.grid_icon.is_some() {
-            return (false, None, 0);
+            return (false, None);
         }
         // Icon size and DPI changes rebuild the pins, which replaces this image with them.
-        (wanted, s.grid_icon.take(), icon_px(&s))
+        (wanted, s.grid_icon.take())
     });
     if load {
-        // SAFETY: SIID_FOLDER is a valid stock icon ID and no STATE borrow is held.
-        let icon = unsafe { stock_icon(SIID_FOLDER) };
+        let icon = query();
         if !icon.is_invalid() {
+            // Read after the query: it can dispatch a resize or DPI rebuild, and the newest size wins.
+            let px = STATE.with(|s| icon_px(&s.borrow()));
             // SAFETY: The stock icon is a fresh handle owned by the wrapper from here on.
             let icon = unsafe { GridIcon::new(icon, px) };
             STATE.with(|s| {
@@ -112,3 +128,7 @@ pub(crate) unsafe fn sync_icon(rebuild: bool) {
 #[cfg(test)]
 #[path = "grid_projection_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "grid_icon_tests.rs"]
+mod icon_tests;
