@@ -34,8 +34,9 @@ pub(crate) unsafe fn release_capture(hwnd: HWND) {
 pub(crate) unsafe fn close_once(hwnd: HWND) {
     release_capture(hwnd);
     if claim_close(hwnd) {
-        // A pending icon wake must not outlive the start of the close.
+        // A pending icon wake and a tile's tip must not outlive the start of the close fade.
         popup_grid_load::stop(hwnd);
+        tooltip::hide();
         if !popover::motion::close(hwnd) {
             let _ = DestroyWindow(hwnd);
         }
@@ -53,6 +54,7 @@ pub(crate) unsafe fn cancel(hwnd: HWND) {
     release_capture(hwnd);
     if claim_close(hwnd) {
         popup_grid_load::stop(hwnd);
+        tooltip::hide();
         let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
         focus::hand_back(prev, focus::Close::Cancel);
         // Handing focus back pumps messages, which may have destroyed the popup.
@@ -200,8 +202,6 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-            // A tile's tip must not outlive the popup's close fade.
-            tooltip::hide();
             cancel(hwnd);
             LRESULT(0)
         }

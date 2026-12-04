@@ -124,7 +124,7 @@ unsafe fn released(hwnd: HWND, p: POINT) {
 /// handed back. Call with no STATE borrow held.
 unsafe fn launch(hwnd: HWND, slot: &Slot) {
     let Some(path) = launch_path(slot) else { return };
-    tooltip::hide();
+    // Closing hides the tile's tip before the fade starts.
     popup::close_once(hwnd);
     shell_open(None, path);
 }
