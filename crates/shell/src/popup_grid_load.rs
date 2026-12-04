@@ -7,8 +7,9 @@ use super::*;
 use popup_grid::{GridPopup, Source};
 use popup_grid_icons::load;
 
-/// Posted to the grid popup to load its next missing icon.
-pub(crate) const WM_GRID_ICONS: u32 = WM_APP + 6;
+/// Posted to the grid popup to load its next missing icon. Not `WM_APP + 6`: that is
+/// `folder_list::WM_FOLDER_LIST`, which is posted to this window too.
+pub(crate) const WM_GRID_ICONS: u32 = WM_APP + 7;
 /// One-shot timer id on the grid popup (the animation uses `popover::motion::TIMER`).
 pub(crate) const TIMER: usize = 0x7E56;
 
