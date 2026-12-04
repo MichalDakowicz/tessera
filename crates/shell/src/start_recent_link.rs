@@ -32,9 +32,10 @@ pub(super) unsafe fn targets<'a>(
     cancel: &'a AtomicBool,
 ) -> impl Iterator<Item = (i64, String)> + 'a {
     let link: Option<IShellLinkW> = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok();
+    let file: Option<IPersistFile> = link.as_ref().and_then(|link| link.cast().ok());
     links.iter().take_while(move |_| !cancel.load(Ordering::Relaxed)).filter_map(move |(t, p)| {
         // SAFETY: COM is live per the contract; the path buffers outlive each call.
-        let target = unsafe { target(link.as_ref()?, p)? };
+        let target = unsafe { target(link.as_ref()?, file.as_ref()?, p)? };
         Some((*t, target))
     })
 }
@@ -47,8 +48,7 @@ pub(super) unsafe fn targets<'a>(
 /// `Resolve` runs with `SLR_NOSEARCH | SLR_NOTRACK`, so a target that moved is not looked for:
 /// its shortcut is dropped rather than recovered. Searching or link tracking could walk other
 /// drives or ask the tracking service about a share, which the scan never does.
-unsafe fn target(link: &IShellLinkW, lnk: &Path) -> Option<String> {
-    let file: IPersistFile = link.cast().ok()?;
+unsafe fn target(link: &IShellLinkW, file: &IPersistFile, lnk: &Path) -> Option<String> {
     let path = wide(&lnk.to_string_lossy());
     {
         #[cfg(test)]
