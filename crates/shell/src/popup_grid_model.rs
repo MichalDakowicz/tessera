@@ -1,3 +1,5 @@
+//! Grid popup pages, activation, and navigation state.
+
 use tessera_core::{Grid, Slot};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,11 +112,13 @@ impl Model {
     }
 
     /// Open a folder page either from the current page or as a new root.
-    pub fn open_folder(&mut self, label: String, path: String, with_back: bool) -> u64 {
+    pub fn open_folder(&mut self, label: String, path: String, with_back: bool, source_index: Option<usize>) -> u64 {
         self.next_folder_token = self.next_folder_token.checked_add(1).expect("folder token exhausted");
         let token = self.next_folder_token;
         if !with_back {
             self.close();
+        } else if let (Some(parent), Some(index)) = (self.page_mut(), source_index) {
+            parent.focus = Some(Focus::Tile(index));
         }
         let mut page = Page {
             label,
@@ -169,7 +173,7 @@ impl Model {
             let mut child = Page {
                 label,
                 kind: PageKind::Group,
-                columns: 4,
+                columns: items.len().clamp(1, 4),
                 rows: 1,
                 slots: items,
                 focus: None,
