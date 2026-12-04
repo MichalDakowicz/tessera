@@ -21,6 +21,27 @@ pub(crate) fn load_config() -> Option<Config> {
     }
 }
 
+pub(crate) struct StartupLocked;
+
+/// Startup uses defaults for malformed or missing config. Preserve the OS error
+/// from the read so only a sharing or lock violation requests another attempt.
+pub(crate) fn startup_config() -> std::result::Result<Config, StartupLocked> {
+    match std::fs::read(config_path()) {
+        Ok(bytes) => {
+            Ok(tessera_core::decode_config_bytes(&bytes).map(|text| Config::load_lenient(&text)).unwrap_or_default())
+        }
+        Err(e)
+            if matches!(
+                e.raw_os_error().map(|code| WIN32_ERROR(code as u32)),
+                Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+            ) =>
+        {
+            Err(StartupLocked)
+        }
+        Err(_) => Ok(Config::default()),
+    }
+}
+
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }

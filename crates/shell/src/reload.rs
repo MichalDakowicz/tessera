@@ -60,29 +60,28 @@ fn logo_op(show_start: bool, has_logo: bool, resized: bool, relogo: bool) -> Log
     }
 }
 
-/// The config file changed: apply it if it is different from the current one.
-/// A file that exists but cannot be read keeps the current config.
+/// Apply changes from disk and refresh Windows pins when their source changed.
+/// Returns whether the startup config retry can be cancelled.
 ///
 /// # Safety
 ///
 /// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
-pub(crate) unsafe fn reload(hwnd: HWND) {
+pub(crate) unsafe fn reload(hwnd: HWND, pins_changed: bool) -> bool {
     if let Some(cfg) = load_config() {
-        apply_config(hwnd, cfg, false);
-    }
-}
-
-/// The Windows pins changed: with pin sync on they must be rebuilt even if config.json did
-/// not; with it off they are not shown, so this is an ordinary reload.
-///
-/// # Safety
-///
-/// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
-pub(crate) unsafe fn reload_pins(hwnd: HWND) {
-    if let Some(cfg) = load_config() {
-        let force = cfg.taskbar.sync_windows_pins;
+        let force = pins_changed && cfg.taskbar.sync_windows_pins;
         apply_config(hwnd, cfg, force);
+        return true;
     }
+    if pins_changed {
+        let cfg = STATE.with(|s| {
+            let s = s.borrow();
+            s.cfg.taskbar.sync_windows_pins.then(|| s.cfg.clone())
+        });
+        if let Some(cfg) = cfg {
+            apply_config(hwnd, cfg, true);
+        }
+    }
+    false
 }
 
 fn next_generation(generation: u64) -> u64 {
