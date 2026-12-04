@@ -63,6 +63,32 @@ fn fill_uses_each_requested_color() {
     assert_eq!(colors, [rgb(0x010203), rgb(0xABCDEF)]);
 }
 
+/// One adjacent grid on each side with the real shared icon, the first one hovered.
+///
+/// # Safety
+///
+/// Call on the thread that started GDI+, with no STATE borrow held.
+unsafe fn add_grid_cells() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let grid = |placement| Grid {
+        name: "Bench".into(),
+        placement,
+        columns: 1,
+        rows: 1,
+        slots: vec![Slot::App { path: "bench.exe".into(), label: None }],
+    };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let mut cfg = s.cfg.clone();
+        cfg.grids = vec![grid(Placement::NextToStart), grid(Placement::NextToTray)];
+        reload::install_config(&mut s, &cfg, true);
+        s.pointer.hover = Some(Kind::Grid(0));
+    });
+    grid_projection::sync_icon(true);
+    assert!(STATE.with(|s| s.borrow().grid_icon.is_some()));
+}
+
 #[test]
 #[ignore = "manual offscreen release benchmark"]
 fn bar_paint() {
@@ -101,26 +127,32 @@ fn bar_paint() {
         assert!(!dc.is_invalid() && !bitmap.is_invalid());
         let old = SelectObject(dc, bitmap.into());
 
-        for _ in 0..20 {
-            paint_frame(dc, client);
-        }
-        let _ = GdiFlush();
-        let start = Instant::now();
-        ALLOCATIONS.set(Some(0));
-        for _ in 0..FRAMES {
-            paint_frame(dc, client);
-        }
-        let _ = GdiFlush();
-        let allocations = ALLOCATIONS.replace(None).unwrap();
-        println!(
-            "{FRAMES} paints, {:.2} µs/paint, {:.2} Rust allocations/paint",
-            start.elapsed().as_secs_f64() * 1e6 / FRAMES as f64,
-            allocations as f64 / FRAMES as f64
-        );
+        let run = |name: &str| {
+            for _ in 0..20 {
+                paint_frame(dc, client);
+            }
+            let _ = GdiFlush();
+            let start = Instant::now();
+            ALLOCATIONS.set(Some(0));
+            for _ in 0..FRAMES {
+                paint_frame(dc, client);
+            }
+            let _ = GdiFlush();
+            let allocations = ALLOCATIONS.replace(None).unwrap();
+            println!(
+                "{name}: {FRAMES} paints, {:.2} µs/paint, {:.2} Rust allocations/paint",
+                start.elapsed().as_secs_f64() * 1e6 / FRAMES as f64,
+                allocations as f64 / FRAMES as f64
+            );
+        };
+        run("windows only");
+        add_grid_cells();
+        run("with two grid cells, one hovered");
 
         SelectObject(dc, old);
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(dc);
+        drop(STATE.with(|s| s.borrow_mut().grid_icon.take()));
         logo::shutdown();
     }
 }

@@ -35,6 +35,10 @@ crates/shell   tessera.exe, the resident process.
   path_probe/classify.rs  classifies paths using a DOS drive lookup
   path_probe_tests.rs  path probe unit tests
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
+  grid_projection.rs  adjacent grid identities and shared stock icon lifetime
+  grid_projection_tests.rs  adjacent grid projection, reload and icon lifetime tests
+  grid_icon_tests.rs  shared grid icon size and unscaled fallback paint tests
+  grid_cells_tests.rs  offscreen paint, tooltip and mouse-button tests for adjacent grid cells
   wins.rs        open-window tracking, rescans, redraws
   groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
