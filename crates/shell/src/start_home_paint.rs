@@ -191,5 +191,8 @@ unsafe fn extent(hdc: HDC, s: &str) -> i32 {
 }
 
 #[cfg(test)]
+#[path = "start_soft_tests.rs"]
+mod soft_tests;
+#[cfg(test)]
 #[path = "start_square_tests.rs"]
 mod square_tests;

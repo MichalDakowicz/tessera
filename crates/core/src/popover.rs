@@ -1,4 +1,5 @@
 use crate::popover_compact::COMPACT;
+use crate::popover_soft::SOFT;
 use crate::popover_square::SQUARE;
 pub use crate::popover_windows::WINDOWS;
 use crate::PopoverStyle;
@@ -113,6 +114,7 @@ pub fn def(style: &PopoverStyle) -> &'static PopoverDef {
     match style {
         PopoverStyle::Compact => &COMPACT,
         PopoverStyle::Square => &SQUARE,
-        PopoverStyle::Windows | PopoverStyle::Soft | PopoverStyle::Other(_) => &WINDOWS,
+        PopoverStyle::Soft => &SOFT,
+        PopoverStyle::Windows | PopoverStyle::Other(_) => &WINDOWS,
     }
 }
