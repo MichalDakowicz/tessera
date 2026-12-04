@@ -2,6 +2,7 @@
 //! nothing costs nothing and a colour tweak does not rebuild every pin.
 
 use super::*;
+use tessera_core::def;
 
 /// What differs between two configs, and so what applying the new one must redo.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub(crate) struct Diff {
     pub material: bool,
     /// The Start button picture needs to be rendered (icon changed while visible, or Start shown).
     pub relogo: bool,
+    /// The popover style resolves differently: open popovers keep their size, so they close.
+    pub restyle: bool,
 }
 
 pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
@@ -35,6 +38,7 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
             || (b.floating && a.margin != b.margin),
         material: old.theme != new.theme || a.floating != b.floating,
         relogo: b.show_start && (!a.show_start || a.start_icon.resolved() != b.start_icon.resolved()),
+        restyle: def(&old.theme.popover_style) != def(&new.theme.popover_style),
     }
 }
 
@@ -102,7 +106,8 @@ fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Ve
 /// # Safety
 ///
 /// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow
-/// held across `popup::close`, `ReleaseCapture`, `material::apply_all`, or `start::retheme`.
+/// held across `popup::close`, `start::close_for_geometry`, `ReleaseCapture`,
+/// `material::apply_all`, or `start::retheme`.
 pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     let d = STATE.with(|s| diff(&s.borrow().cfg, &cfg));
     if !d.changed && !force_pins {
@@ -110,6 +115,11 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     }
     // The buttons may move or change; the tip would point at the old one.
     tooltip::hide();
+    if d.restyle {
+        // Before the new config is in: nothing may lay out an old window with new metrics.
+        popup::close();
+        start::close_for_geometry();
+    }
     let rebuild = force_pins || d.rebuild_pins;
     if rebuild {
         // Popup rows index the pin list that is about to be replaced.
@@ -232,8 +242,24 @@ mod tests {
         b.theme.corner_radius = a.theme.corner_radius.wrapping_add(1);
         assert_eq!(
             diff(&a, &b),
-            Diff { changed: true, rebuild_pins: false, redock: false, material: true, relogo: false }
+            Diff { changed: true, rebuild_pins: false, redock: false, material: true, relogo: false, restyle: false }
         );
+    }
+
+    #[test]
+    fn a_new_popover_style_closes_popovers_only_when_it_draws_differently() {
+        use tessera_core::PopoverStyle;
+        let a = Config::default();
+        let mut b = a.clone();
+        b.theme.popover_style = PopoverStyle::Compact;
+        let d = diff(&a, &b);
+        assert!(d.restyle && d.material && !d.rebuild_pins && !d.redock);
+        assert!(diff(&b, &a).restyle);
+        // An unknown value draws as Windows, so nothing has to close.
+        let mut c = a.clone();
+        c.theme.popover_style = PopoverStyle::Other("glass".into());
+        assert!(!diff(&a, &c).restyle);
+        assert!(diff(&b, &c).restyle);
     }
 
     #[test]
@@ -243,7 +269,7 @@ mod tests {
         b.taskbar.icon_size = a.taskbar.icon_size.wrapping_add(8);
         assert_eq!(
             diff(&a, &b),
-            Diff { changed: true, rebuild_pins: true, redock: true, material: false, relogo: false }
+            Diff { changed: true, rebuild_pins: true, redock: true, material: false, relogo: false, restyle: false }
         );
     }
 
@@ -254,7 +280,7 @@ mod tests {
         b.taskbar.position = if a.taskbar.position == Edge::Top { Edge::Left } else { Edge::Top };
         assert_eq!(
             diff(&a, &b),
-            Diff { changed: true, rebuild_pins: false, redock: true, material: false, relogo: false }
+            Diff { changed: true, rebuild_pins: false, redock: true, material: false, relogo: false, restyle: false }
         );
     }
 
@@ -264,7 +290,10 @@ mod tests {
         let mut b = a.clone();
         b.taskbar.start_icon = tessera_core::StartIcon::Windows;
         let d = diff(&a, &b);
-        assert_eq!(d, Diff { changed: true, rebuild_pins: false, redock: false, material: false, relogo: true });
+        assert_eq!(
+            d,
+            Diff { changed: true, rebuild_pins: false, redock: false, material: false, relogo: true, restyle: false }
+        );
 
         // Unknown icon names render as HiddenT, so switching between them needs no relogo.
         let mut unknown = a.clone();
@@ -310,7 +339,7 @@ mod tests {
         });
         assert_eq!(
             diff(&a, &b),
-            Diff { changed: true, rebuild_pins: true, redock: false, material: false, relogo: false }
+            Diff { changed: true, rebuild_pins: true, redock: false, material: false, relogo: false, restyle: false }
         );
         let mut c = a.clone();
         c.taskbar.sync_windows_pins = !a.taskbar.sync_windows_pins;
@@ -324,7 +353,7 @@ mod tests {
         b.theme.opacity = 60;
         assert_eq!(
             diff(&a, &b),
-            Diff { changed: true, rebuild_pins: false, redock: false, material: true, relogo: false }
+            Diff { changed: true, rebuild_pins: false, redock: false, material: true, relogo: false, restyle: false }
         );
         let mut c = a.clone();
         c.theme.backdrop = tessera_core::Backdrop::Mica;
@@ -343,7 +372,7 @@ mod tests {
         f.taskbar.floating = true;
         assert_eq!(
             diff(&a, &f),
-            Diff { changed: true, rebuild_pins: false, redock: true, material: true, relogo: false }
+            Diff { changed: true, rebuild_pins: false, redock: true, material: true, relogo: false, restyle: false }
         );
         // Margin matters only while floating.
         let mut m = a.clone();
@@ -353,7 +382,7 @@ mod tests {
         m2.taskbar.margin = f.taskbar.margin + 4;
         assert_eq!(
             diff(&f, &m2),
-            Diff { changed: true, rebuild_pins: false, redock: true, material: false, relogo: false }
+            Diff { changed: true, rebuild_pins: false, redock: true, material: false, relogo: false, restyle: false }
         );
     }
 }

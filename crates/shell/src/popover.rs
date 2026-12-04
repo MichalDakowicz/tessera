@@ -182,6 +182,28 @@ mod tests {
     }
 
     #[test]
+    fn resolves_the_compact_style() {
+        crate::STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.cfg.theme.popover_style = tessera_core::PopoverStyle::Compact;
+            s.dpi = 120;
+            let style = resolve(&s);
+            assert_eq!((style.m.start_w, style.m.start_h, style.m.gap, style.m.list_row), (645, 700, 10, 38));
+            assert_eq!(style.f, tessera_core::COMPACT.flags);
+        });
+    }
+
+    #[test]
+    fn pinned_columns_hold_at_every_dpi() {
+        for d in [&WINDOWS, &tessera_core::COMPACT] {
+            for dpi in 96..=480 {
+                let m = Px::new(&d.metrics, dpi);
+                assert_eq!((m.start_w - 2 * m.content_x) / m.tile_w, 6, "width {} at {dpi}", d.metrics.start_w);
+            }
+        }
+    }
+
+    #[test]
     fn resolves_the_current_mode_and_accent() {
         crate::STATE.with(|s| {
             let mut s = s.borrow_mut();
