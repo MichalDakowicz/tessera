@@ -11,15 +11,22 @@ pub enum PopoverStyle {
     Other(String),
 }
 
-impl Serialize for PopoverStyle {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(match self {
+impl PopoverStyle {
+    /// The value as written in `config.json`.
+    pub fn name(&self) -> &str {
+        match self {
             Self::Windows => "windows",
             Self::Compact => "compact",
             Self::Square => "square",
             Self::Soft => "soft",
             Self::Other(name) => name,
-        })
+        }
+    }
+}
+
+impl Serialize for PopoverStyle {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
     }
 }
 
@@ -94,10 +101,8 @@ mod tests {
     }
 
     #[test]
-    fn custom_and_unknown_styles_use_the_windows_definition() {
-        for style in
-            [PopoverStyle::Compact, PopoverStyle::Square, PopoverStyle::Soft, PopoverStyle::Other("glass".into())]
-        {
+    fn unbuilt_and_unknown_styles_use_the_windows_definition() {
+        for style in [PopoverStyle::Square, PopoverStyle::Soft, PopoverStyle::Other("glass".into())] {
             let resolved = def(&style);
             assert_eq!(resolved.metrics, WINDOWS.metrics, "{style:?}");
             assert_eq!(resolved.dark, WINDOWS.dark, "{style:?}");

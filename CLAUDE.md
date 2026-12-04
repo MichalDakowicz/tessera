@@ -22,7 +22,9 @@ crates/shell   tessera.exe, the resident process.
   watch.rs       config folder and optional Windows pin watches on the main loop
   watch/folder.rs  directory notifications and replacement detection
   watch_retry.rs  watch backoff and one-shot retries for locked startup settings
-  reload.rs      config diffing and partial reload (pins, palette, material, fonts)
+  reload.rs      partial config reload (pins, palette, material, fonts)
+  reload_diff.rs  config diff and cached Start logo decisions
+  reload_tests.rs  config reload diff unit tests
   reload_memory.rs  headless measurement of resources used by a bar reload and repaint
   theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
@@ -49,6 +51,7 @@ crates/shell   tessera.exe, the resident process.
   focus.rs       restores focus to the previous app when a tessera menu closes
   menu.rs        bar context menu
   popover.rs     shared popover style resolver and DWM frame
+  popover_tests.rs  popover style resolver unit tests
   popover/fonts.rs      on-open GDI font handles owned by a popover
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha

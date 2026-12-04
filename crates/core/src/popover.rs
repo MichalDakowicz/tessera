@@ -1,3 +1,4 @@
+use crate::popover_compact::COMPACT;
 pub use crate::popover_windows::WINDOWS;
 use crate::{contrast, mix, palette, PopoverStyle, Theme};
 
@@ -93,6 +94,7 @@ pub struct PopoverFlags {
     pub anim: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct PopoverDef {
     pub metrics: PopoverMetrics,
     pub dark: PopoverTokens,
@@ -102,11 +104,8 @@ pub struct PopoverDef {
 
 pub fn def(style: &PopoverStyle) -> &'static PopoverDef {
     match style {
-        PopoverStyle::Windows
-        | PopoverStyle::Compact
-        | PopoverStyle::Square
-        | PopoverStyle::Soft
-        | PopoverStyle::Other(_) => &WINDOWS,
+        PopoverStyle::Compact => &COMPACT,
+        PopoverStyle::Windows | PopoverStyle::Square | PopoverStyle::Soft | PopoverStyle::Other(_) => &WINDOWS,
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

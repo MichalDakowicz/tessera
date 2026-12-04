@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Settings picks a popover style: Windows 11, or Compact for a smaller Start menu and popups
 - Restores settings and Windows pin sync after interruptions and retries startup locks
 - Opens the settings window centred and fully clear of the taskbar
 - Keeps app alias icons and local SUBST drives working while skipping network paths
