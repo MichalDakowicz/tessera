@@ -33,7 +33,8 @@ pub(crate) enum PopupBarPress {
 
 fn popup_bar_press_action(hit: Option<Kind>, is_group_pin: bool, win_count: usize) -> PopupBarPress {
     match hit {
-        None | Some(Kind::Clock) => PopupBarPress::CancelAndRestore,
+        // Grid cells do nothing on click yet, so they count as blank bar too.
+        None | Some(Kind::Clock | Kind::Grid(_)) => PopupBarPress::CancelAndRestore,
         // An empty More has nothing to list, so it counts as blank bar.
         Some(Kind::Overflow) if win_count == 0 => PopupBarPress::CancelAndRestore,
         Some(Kind::Start) => PopupBarPress::StartButton,

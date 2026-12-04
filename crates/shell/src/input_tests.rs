@@ -7,6 +7,7 @@ fn popup_press_routes_each_bar_target() {
     use PopupBarPress::*;
     assert_eq!(popup_bar_press_action(None, false, 0), CancelAndRestore);
     assert_eq!(popup_bar_press_action(Some(Kind::Clock), false, 0), CancelAndRestore);
+    assert_eq!(popup_bar_press_action(Some(Kind::Grid(0)), false, 0), CancelAndRestore);
     assert_eq!(popup_bar_press_action(Some(Kind::Pin(1)), true, 0), Swap);
     assert_eq!(popup_bar_press_action(Some(Kind::Start), false, 0), StartButton);
     assert_eq!(popup_bar_press_action(Some(Kind::Win(0)), false, 1), PassThrough);
