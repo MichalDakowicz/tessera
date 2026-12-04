@@ -11,12 +11,12 @@ fn popup_press_routes_each_bar_target() {
     assert_eq!(popup_bar_press_action(Some(Kind::Start), false, 0), StartButton);
     assert_eq!(popup_bar_press_action(Some(Kind::Win(0)), false, 1), PassThrough);
     assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, 1), Swap);
-    assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, 0), PassThrough);
+    assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, 0), CancelAndRestore);
 }
 
 #[test]
 fn button_opens_popup_matches_only_popup_opening_slots() {
-    assert!(!button_opens_popup(Kind::Overflow, false, 0), "empty More acts like a plain button");
+    assert!(!button_opens_popup(Kind::Overflow, false, 0), "empty More opens nothing");
     assert!(button_opens_popup(Kind::Overflow, false, 1));
     assert!(button_opens_popup(Kind::Pin(0), true, 0), "group pin always opens a popup");
     assert!(!button_opens_popup(Kind::Pin(0), false, 0), "unopened app pin launches");
@@ -45,7 +45,7 @@ fn more_has_no_popup_rows_when_only_adjacent_grids_overflow() {
         assert!(layout.buttons.iter().any(|b| b.kind == Kind::Overflow));
         assert!(hidden(s, layout).is_none());
         let count = popup_count(s, layout, Kind::Overflow);
-        assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, count), PopupBarPress::PassThrough);
+        assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, count), PopupBarPress::CancelAndRestore);
     });
 }
 

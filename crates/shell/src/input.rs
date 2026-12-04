@@ -34,6 +34,8 @@ pub(crate) enum PopupBarPress {
 fn popup_bar_press_action(hit: Option<Kind>, is_group_pin: bool, win_count: usize) -> PopupBarPress {
     match hit {
         None | Some(Kind::Clock) => PopupBarPress::CancelAndRestore,
+        // An empty More has nothing to list, so it counts as blank bar.
+        Some(Kind::Overflow) if win_count == 0 => PopupBarPress::CancelAndRestore,
         Some(Kind::Start) => PopupBarPress::StartButton,
         Some(k) if button_opens_popup(k, is_group_pin, win_count) => PopupBarPress::Swap,
         Some(_) => PopupBarPress::PassThrough,
