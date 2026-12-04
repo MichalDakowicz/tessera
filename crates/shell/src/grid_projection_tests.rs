@@ -138,35 +138,36 @@ fn moving_between_pin_and_adjacent_placements_rebuilds_pins() {
 
 #[test]
 fn rebuilds_the_shared_icon_with_pins_and_releases_it_with_the_last_grid() {
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-
     let mut cfg = Config {
         grids: vec![grid(Placement::NextToStart, "First"), grid(Placement::NextToTray, "Second")],
         ..Default::default()
     };
-    // SAFETY: This test owns its COM initialization and uses the icon only on this thread.
+    // SAFETY: The test holds no STATE borrow and supplies owned icons on this thread.
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         install(&cfg);
-        sync_icon(false);
+        sync_icon_with(false, owned_test_icon);
         let icon = STATE.with(|s| s.borrow().grid_icon.as_ref().unwrap().handle());
         cfg.grids.pop();
         install(&cfg);
-        sync_icon(false);
+        sync_icon_with(false, || panic!("the icon query should not run"));
         assert_eq!(STATE.with(|s| s.borrow().grid_icon.as_ref().unwrap().handle()), icon);
 
-        sync_icon(true);
+        sync_icon_with(true, owned_test_icon);
         let rebuilt = STATE.with(|s| s.borrow().grid_icon.as_ref().unwrap().handle());
         assert_ne!(rebuilt, icon);
         assert_icon_destroyed(icon);
 
         cfg.grids.clear();
         install(&cfg);
-        sync_icon(false);
+        sync_icon_with(false, || panic!("the icon query should not run"));
         assert!(STATE.with(|s| s.borrow().grid_icon.is_none()));
         assert_icon_destroyed(rebuilt);
-        CoUninitialize();
     }
+}
+
+fn owned_test_icon() -> HICON {
+    // SAFETY: LoadIconW returns a shared system icon. CopyIcon returns an owned copy.
+    unsafe { CopyIcon(LoadIconW(None, IDI_APPLICATION).unwrap()).unwrap() }
 }
 
 fn assert_icon_destroyed(icon: HICON) {
