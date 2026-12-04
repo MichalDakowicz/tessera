@@ -50,6 +50,12 @@ impl Outline {
         self == Outline::Own && !alpha
     }
 
+    /// Px of each client edge the 1 px outline covers: drawn by the opaque paint, or carried by
+    /// the alpha frame. DWM's outline and `WS_BORDER` lie outside the client.
+    pub(crate) fn width(self, alpha: bool) -> i32 {
+        i32::from(self.painted(alpha) || (alpha && self.alpha_round().is_some()))
+    }
+
     /// The opaque path's own 1 px outline just inside `r`; call it after everything else.
     /// Uses the stock DC brush, so it does not allocate.
     ///
@@ -122,6 +128,22 @@ mod tests {
         assert_eq!((ring(0, 3), cap(0, 3), cap(0, 2)), (0, 0, 0));
         assert_eq!((ring(4, 3), ring(4, 1), cap(4, 3), cap(4, 2)), (7, 5, 1, 1));
         assert_eq!((ring(12, 3), cap(12, 4)), (15, 2));
+    }
+
+    #[test]
+    fn the_scroll_thumb_stays_inside_a_client_outline() {
+        use crate::popup_rows::{Rows, View};
+        use Outline::*;
+        assert_eq!([System, Dwm, Own].map(|o| o.width(false)), [0, 0, 1]);
+        assert_eq!([System, Dwm, Own].map(|o| o.width(true)), [1, 0, 1]);
+        let windows = Rows::new(&super::super::Px::new(&tessera_core::WINDOWS.metrics, 96));
+        let flush = Rows { thumb_inset: 0, ..windows };
+        let view = View::new(8, 4 * flush.row, flush.row);
+        let right = |r: Rows, line| r.thumb(view, 8, 300, r.height(4), line).map(|t| (t.left, t.right));
+        // A flush thumb gives up the outline's column and keeps its width.
+        assert_eq!((right(flush, 0), right(flush, 1)), (Some((298, 300)), Some((297, 299))));
+        // An inset that already clears the outline does not move.
+        assert_eq!(right(windows, 1), right(windows, 0));
     }
 
     #[test]

@@ -56,7 +56,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
             // All of this pass's rounded fills go first, through one GDI+ graphics that is
             // deleted before any GDI icon or text is drawn, so GDI+ cannot paint over them later.
             let hovered = hover.filter(|i| shown.contains(i) && *i < len).map(|i| rows.rect(view, i, c.right));
-            let thumb = rows.thumb(view, len, c.right, c.bottom);
+            let thumb = rows.thumb(view, len, c.right, c.bottom, look.outline.width(frame.alpha()));
             if hovered.is_some() || thumb.is_some() {
                 if let Some(mut g) = logo::Round::new(hdc) {
                     if let Some(r) = hovered {
