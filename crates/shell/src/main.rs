@@ -54,6 +54,8 @@ mod pins;
 mod pointer;
 mod popover;
 mod popup;
+#[allow(dead_code)] // Unit 7 wires tile geometry into the open popup.
+mod popup_grid_layout;
 mod popup_look;
 mod popup_open;
 mod popup_paint;
