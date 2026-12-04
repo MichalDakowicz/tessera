@@ -19,7 +19,7 @@ impl Held {
         !sliding
     }
 
-    /// Newer input (typing, another key, a click) replaces a waiting Enter.
+    /// Newer input replaces a waiting Enter.
     fn supersede(&mut self) {
         self.waiting = false;
     }
@@ -37,13 +37,20 @@ impl Held {
     }
 }
 
-/// Whether the search box message `msg` is newer input that drops a waiting Enter: a mouse
-/// press (it moves the caret) or any key but Enter, whether or not it changes the text.
+/// Whether input in the search box drops a waiting Enter: a mouse press, a key other than
+/// Enter, or the start of IME composition.
 pub(super) fn cancels(msg: u32, wparam: WPARAM) -> bool {
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN => wparam.0 != VK_RETURN.0 as usize,
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK
-        | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => true,
+        WM_LBUTTONDOWN
+        | WM_LBUTTONDBLCLK
+        | WM_RBUTTONDOWN
+        | WM_RBUTTONDBLCLK
+        | WM_MBUTTONDOWN
+        | WM_MBUTTONDBLCLK
+        | WM_XBUTTONDOWN
+        | WM_XBUTTONDBLCLK
+        | WM_IME_STARTCOMPOSITION => true,
         _ => false,
     }
 }
@@ -133,12 +140,12 @@ mod tests {
     }
 
     #[test]
-    fn caret_keys_and_clicks_in_the_search_box_drop_a_waiting_enter() {
+    fn newer_search_box_input_drops_a_waiting_enter() {
         for key in [VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_DELETE, VK_SHIFT, VK_DOWN, VK_ESCAPE] {
             assert!(cancels(WM_KEYDOWN, WPARAM(key.0 as usize)), "{key:?}");
         }
         assert!(cancels(WM_SYSKEYDOWN, WPARAM(VK_LEFT.0 as usize)));
-        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN] {
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_IME_STARTCOMPOSITION] {
             assert!(cancels(msg, WPARAM(0)), "{msg}");
         }
         assert!(!cancels(WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize)), "Enter itself keeps waiting");

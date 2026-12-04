@@ -50,10 +50,9 @@ pub(super) struct Click {
     pressed: Option<Press>,
     /// When the last press-close happened, for the debounce.
     closed: Option<u64>,
-    /// When the menu lost activation to a press on the Start button that the bar has not seen
-    /// as a button message yet.
+    /// When a left press took activation from the menu, pending the button-down hit test.
     armed: Option<u64>,
-    /// When a left press on the Start button asked to activate the bar (`WM_MOUSEACTIVATE`),
+    /// When a left press asked to activate the bar (`WM_MOUSEACTIVATE`),
     /// the bar's record that the activation loss that follows comes from it.
     left_activate: Option<u64>,
 }
@@ -62,21 +61,25 @@ impl Click {
     pub(super) const IDLE: Click = Click { pressed: None, closed: None, armed: None, left_activate: None };
 
     pub(super) fn down(&mut self, on_start: bool, open: bool, now: u64) {
-        let lost = fresh(self.armed.take(), now);
+        let armed = self.armed.take();
+        let lost = fresh(armed, now);
         let act = on_press(open, lost, fresh(self.closed, now));
         // A press on an open menu starts a new close, and a press elsewhere ends the last
         // one: either way the older stamp goes.
         if open || !on_start {
             self.closed = None;
+        } else if lost {
+            // The button message confirms it was Start. Debounce from the actual close.
+            self.closed = armed;
         }
         self.pressed = on_start.then_some(act);
         self.left_activate = None;
     }
 
-    /// A press is about to activate the bar; `left_on_start` when it is the left button on the
-    /// Start button. Any other press comes between two Start clicks.
-    pub(super) fn mouse_activate(&mut self, left_on_start: bool, now: u64) {
-        if left_on_start {
+    /// A left press is about to activate the bar. Its location comes with the button message.
+    /// Any other mouse button comes between two Start clicks.
+    pub(super) fn mouse_activate(&mut self, left: bool, now: u64) {
+        if left {
             self.left_activate = Some(now);
         } else {
             self.reset();
@@ -90,17 +93,14 @@ impl Click {
         self.left_activate = None;
     }
 
-    /// The menu lost activation; `to_bar` when the bar took it. Only a left press on the Start
-    /// button that the bar recorded makes this a press-close; Alt+Tab, a right click, a click
-    /// on another app or elsewhere on the bar does not.
+    /// The menu lost activation; `to_bar` when the bar took it. A known Start press counts
+    /// immediately. An activating left press still needs its button-down hit test.
     pub(super) fn lost_activation(&mut self, now: u64, to_bar: bool) {
-        let recorded = fresh(self.left_activate.take(), now) || self.pressed.is_some();
-        if to_bar && recorded {
-            // The menu closes now, whether or not the bar has seen the press yet.
+        let activating_press = fresh(self.left_activate.take(), now);
+        if to_bar && self.pressed.is_some() {
             self.closed = Some(now);
-            if self.pressed.is_none() {
-                self.armed = Some(now);
-            }
+        } else if to_bar && activating_press {
+            self.armed = Some(now);
         } else {
             self.reset();
         }

@@ -4,6 +4,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Keeps Start closed when the pointer moves before the closing click is processed
+- Cancels a waiting Enter in Start search when IME composition begins
 - A quick second click on the Start button no longer reopens the menu you just closed
 - Pressing Enter while Start is still sliding in opens the result once the menu is ready
 - Pinned tiles in Start show a placeholder until their icon is ready

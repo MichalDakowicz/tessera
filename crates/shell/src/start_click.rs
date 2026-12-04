@@ -61,30 +61,14 @@ pub(crate) fn reset() {
     with(Click::reset);
 }
 
-/// The bar got `WM_MOUSEACTIVATE`; `left` when a left press caused it.
-pub(crate) unsafe fn mouse_activate(bar: HWND, left: bool) {
-    let (on_start, now) = (left && cursor_on_start(bar), now());
-    with(|c| c.mouse_activate(on_start, now));
+/// The bar got `WM_MOUSEACTIVATE` before it could hit-test the `WM_LBUTTONDOWN` point.
+pub(crate) fn mouse_activate(left: bool) {
+    let now = now();
+    with(|c| c.mouse_activate(left, now));
 }
 
 /// The menu lost activation; `to_bar` when its bar took it.
 pub(super) fn lost_activation(to_bar: bool) {
     let now = now();
     with(|c| c.lost_activation(now, to_bar));
-}
-
-/// Whether the pointer is over the bar's Start button now. The bar state may be borrowed
-/// further up the stack of a sent message: only a free borrow is read.
-unsafe fn cursor_on_start(bar: HWND) -> bool {
-    let mut p = POINT::default();
-    // SAFETY: plain reads of the cursor and a window of this thread; a null bar fails both.
-    if bar.0.is_null() || GetCursorPos(&mut p).is_err() || !ScreenToClient(bar, &mut p).as_bool() {
-        return false;
-    }
-    let c = client_rect(bar);
-    STATE.with(|s| {
-        s.try_borrow().is_ok_and(|s| {
-            BarLayout::with(c, &s, |layout| layout.buttons.iter().any(|b| b.kind == Kind::Start && contains(&b.r, p)))
-        })
-    })
 }
