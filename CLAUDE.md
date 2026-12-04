@@ -32,6 +32,7 @@ crates/shell   tessera.exe, the resident process.
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
   alpha.rs       per-pixel alpha recovery from black/white GDI passes
   path_probe.rs  local fixed-drive path checks for shell probes
+  path_probe/classify.rs  classifies paths using a DOS drive lookup
   path_probe_tests.rs  path probe unit tests
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
   grid_projection.rs  adjacent grid identities and shared stock icon lifetime
@@ -73,6 +74,9 @@ crates/shell   tessera.exe, the resident process.
   popup_prepare.rs  prepares popup style, geometry and row icons before replacing the window
   popup_swap.rs  shows and paints a popup, destroying the one it replaces only afterwards
   popup_grid_model.rs  pure grid popup pages and navigation
+  folder_list.rs  one-shot folder preview enumeration and result notices
+  folder_list/path.rs  checks folder paths and metadata before enumeration
+  folder_list/tests.rs  folder listing and worker delivery tests
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_grid_layout.rs  pure flyout tile geometry, reflow, scrolling and hit testing
   popup_grid_layout_tests.rs  flyout tile geometry unit tests
@@ -214,8 +218,8 @@ bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk s
   The clock ticks every 60 s. The animation timer runs only while a popover animates.
   The one-shot watch retry timer is armed only while a watch is down or the startup config
   is locked.
-- The one extra thread is the Start menu folder scan: short lived, posts its result back,
-  ends. Do not add resident threads.
+- The Start menu scan and the folder listing use two short-lived threads that post their
+  results and exit. There are no extra resident threads.
 - Allocate UI resources when something opens and free them when it closes (Start menu,
   popups, search index, icon caches).
 - Measure before and after anything that touches the resident shell: working set, CPU idle,
