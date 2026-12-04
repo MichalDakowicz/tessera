@@ -26,6 +26,13 @@ unsafe fn setting_name(lparam: LPARAM) -> Option<String> {
     PCWSTR(lparam.0 as *const u16).to_string().ok()
 }
 
+/// Whether `msg` means the palette and material must be rechecked (see `theme::changed`).
+/// `lparam` is read only for `WM_SETTINGCHANGE`, where `setting_name`'s contract holds.
+unsafe fn theme_message(msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    let name = if msg == WM_SETTINGCHANGE { setting_name(lparam) } else { None };
+    theme::changed(msg, wparam.0, name.as_deref())
+}
+
 pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if events::handle_message(hwnd, msg, wparam, lparam) {
         return LRESULT(0);
@@ -77,16 +84,9 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             LRESULT(0)
         }
-        // Windows theme or accent changed.
-        WM_DWMCOLORIZATIONCOLORCHANGED => {
-            retheme(hwnd);
-            LRESULT(0)
-        }
-        // Theme, accent or transparency effects changed, or high contrast was turned on or off.
-        WM_SETTINGCHANGE
-            if wparam.0 as u32 == SPI_SETHIGHCONTRAST.0
-                || setting_name(lparam).as_deref() == Some("ImmersiveColorSet") =>
-        {
+        // Theme, accent, transparency effects, system colours or high contrast changed: the bar
+        // rechecks its palette and material first, then the open popup and Start follow it.
+        m if theme_message(m, wparam, lparam) => {
             retheme(hwnd);
             LRESULT(0)
         }
