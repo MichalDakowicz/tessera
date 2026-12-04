@@ -61,15 +61,17 @@ unsafe fn painted(c: RECT, cell: RECT) -> (COLORREF, bool) {
 
 #[test]
 fn cells_draw_the_icon_with_hover_and_pressed_faces_on_every_edge() {
-    // SAFETY: The icon is a copy owned by the wrapper and used on this thread. GDI+ is left
-    // running, as shutting it down could pull it from under another test.
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+    // SAFETY: The test owns its COM initialisation and uses the icon only on this thread. GDI+ is
+    // left running, as shutting it down could pull it from under another test.
     unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         logo::startup();
-        // A system icon stands in for the folder: the shell's stock icon query can fail while
-        // other test threads use the shell.
-        let icon = CopyIcon(LoadIconW(None, IDI_APPLICATION).unwrap()).unwrap();
-        let icon = grid_projection::GridIcon::new(icon, STATE.with(|s| icon_px(&s.borrow())));
-        STATE.with(|s| s.borrow_mut().grid_icon = Some(icon));
+        // The shell's own load. Its stock icon query can fail while other test threads use the
+        // shell, and then gives the generic application icon.
+        install(Edge::Bottom);
+        grid_projection::sync_icon(true);
         for edge in EDGES {
             install(edge);
             let c = client(edge);
@@ -92,6 +94,7 @@ fn cells_draw_the_icon_with_hover_and_pressed_faces_on_every_edge() {
         // Freed while GDI+ is up, as at exit.
         logo::clear_cache();
         drop(STATE.with(|s| s.borrow_mut().grid_icon.take()));
+        CoUninitialize();
     }
 }
 
