@@ -109,6 +109,18 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     }
 }
 
+/// Open `path` with its default verb, parented to `owner` if given.
+///
+/// # Safety
+///
+/// `owner` must be `None` or a live window handle, and no `STATE` borrow may be held: the shell
+/// pumps messages during the call.
+pub(crate) unsafe fn shell_open(owner: Option<HWND>, path: &str) {
+    let t = wide(path);
+    // SAFETY: `t` is terminated and outlives the call.
+    ShellExecuteW(owner, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+}
+
 /// Launch tessera-config.exe from tessera.exe's folder. Call with no state borrow held.
 ///
 /// # Safety

@@ -162,8 +162,7 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
         open_pin(bar, i, Kind::Overflow);
     }
     if let Some(t) = target {
-        let t = wide(&t);
-        ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+        shell_open(None, &t);
     }
     if reopens && STATE.with(|s| s.borrow().popup_hwnd == hwnd) && !is_closing(hwnd) {
         close_once(hwnd);

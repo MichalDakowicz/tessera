@@ -126,8 +126,7 @@ unsafe fn launch(hwnd: HWND, slot: &Slot) {
     let Some(path) = launch_path(slot) else { return };
     tooltip::hide();
     popup::close_once(hwnd);
-    let path = wide(path);
-    ShellExecuteW(None, w!("open"), PCWSTR(path.as_ptr()), None, None, SW_SHOWNORMAL);
+    shell_open(None, path);
 }
 
 /// WM_MOUSEHOVER: the full label of the tile under the pointer, if its caption is clipped.

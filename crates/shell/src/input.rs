@@ -147,8 +147,7 @@ pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
     } else if let Some(w) = wins.first().copied() {
         toggle(w, active);
     } else if let Some(t) = target {
-        let t = wide(&t);
-        ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+        shell_open(Some(hwnd), &t);
     }
 }
 
