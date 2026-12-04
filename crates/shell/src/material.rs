@@ -12,7 +12,7 @@
 //! Acrylic does not use the system backdrop: DWM keeps that in its solid inactive fallback for a
 //! window that is never active, like the bar. The accent policy (`set_accent`) blurs anyway.
 //! When the system cannot apply the chosen backdrop, or Windows would only draw its opaque
-//! fallback (transparency effects off, high contrast, opaque DWM blend; see `system.rs`), `apply`
+//! fallback (transparency effects off or high contrast; see `system.rs`), `apply`
 //! falls back to Solid at the configured opacity and records that in `State::effective_backdrop`.
 //! Each popover paints with the backdrop its own window got.
 
