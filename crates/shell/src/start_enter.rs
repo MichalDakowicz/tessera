@@ -5,25 +5,46 @@
 use super::start_activate::activate;
 use super::*;
 
-/// An Enter waiting for the open slide to end.
+/// An Enter waiting for the open slide to end, and whether this open already launched.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Held(bool);
+pub(super) struct Held {
+    waiting: bool,
+    launched: bool,
+}
 
 impl Held {
     /// Enter was pressed: true when it acts now, false when it waits for the slide.
     fn press(&mut self, sliding: bool) -> bool {
-        self.0 = sliding;
+        self.waiting = sliding;
         !sliding
     }
 
     /// Newer input (typing, another key, a click) replaces a waiting Enter.
     fn supersede(&mut self) {
-        self.0 = false;
+        self.waiting = false;
     }
 
     /// The slide ended: whether an Enter was waiting. It acts only once.
     fn take(&mut self) -> bool {
-        std::mem::take(&mut self.0)
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// Something is about to launch: true for the first only, so nothing else launches while
+    /// `ShellExecuteW` pumps messages before the menu is dismissed.
+    fn claim(&mut self) -> bool {
+        self.waiting = false;
+        !std::mem::replace(&mut self.launched, true)
+    }
+}
+
+/// Whether the search box message `msg` is newer input that drops a waiting Enter: a mouse
+/// press (it moves the caret) or any key but Enter, whether or not it changes the text.
+pub(super) fn cancels(msg: u32, wparam: WPARAM) -> bool {
+    match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN => wparam.0 != VK_RETURN.0 as usize,
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK
+        | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => true,
+        _ => false,
     }
 }
 
@@ -55,6 +76,11 @@ pub(super) unsafe fn press(hwnd: HWND) {
 /// Forget a waiting Enter.
 pub(super) fn supersede(hwnd: HWND) {
     held(hwnd, Held::supersede);
+}
+
+/// Claim the one launch of the open menu `hwnd`; false when it already launched or is closing.
+pub(super) fn claim(hwnd: HWND) -> bool {
+    held(hwnd, Held::claim) == Some(true)
 }
 
 /// The open slide of `hwnd` ended and its queued batches are applied. No state borrow may be
@@ -104,6 +130,31 @@ mod tests {
         h.press(true);
         h.supersede();
         assert!(!h.take());
+    }
+
+    #[test]
+    fn caret_keys_and_clicks_in_the_search_box_drop_a_waiting_enter() {
+        for key in [VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_DELETE, VK_SHIFT, VK_DOWN, VK_ESCAPE] {
+            assert!(cancels(WM_KEYDOWN, WPARAM(key.0 as usize)), "{key:?}");
+        }
+        assert!(cancels(WM_SYSKEYDOWN, WPARAM(VK_LEFT.0 as usize)));
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN] {
+            assert!(cancels(msg, WPARAM(0)), "{msg}");
+        }
+        assert!(!cancels(WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize)), "Enter itself keeps waiting");
+        for msg in [WM_KEYUP, WM_CHAR, WM_MOUSEMOVE, WM_LBUTTONUP, WM_PAINT] {
+            assert!(!cancels(msg, WPARAM(0)), "{msg}");
+        }
+    }
+
+    #[test]
+    fn one_open_launches_once_and_drops_the_waiting_enter() {
+        let mut h = Held::default();
+        h.press(true);
+        assert!(h.claim());
+        assert!(!h.take(), "the slide ending during the launch finds nothing waiting");
+        assert!(h.press(false));
+        assert!(!h.claim(), "a second activation does not launch");
     }
 
     #[test]

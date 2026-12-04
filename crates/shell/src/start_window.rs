@@ -168,6 +168,8 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            // This release acts now; an Enter still waiting must not act after it.
+            start_enter::supersede(hwnd);
             let press = start_footer::end_press(hwnd);
             match release(press, start_footer::at(hwnd, lparam), hit(hwnd, point(lparam))) {
                 Release::Foot(f) => start_footer::activate(hwnd, f),
