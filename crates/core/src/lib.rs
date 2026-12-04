@@ -161,14 +161,25 @@ impl Config {
             clean &= serde_json::from_value::<PopoverStyle>(value.clone()).is_ok();
         }
         let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
-        let mut taskbar_value = root.get("taskbar").cloned();
-        if let Some(serde_json::Value::Object(taskbar)) = &mut taskbar_value {
-            if let Some(status) = taskbar.get("status") {
-                let status = lenient_section::<Status>(Some(status), &mut clean);
-                taskbar.insert("status".into(), serde_json::to_value(status).unwrap());
-            }
+        let mut taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
+        if let Some(status) = root.get("taskbar").and_then(|v| v.get("status")).and_then(|v| v.as_object()) {
+            let mut toggle = |key: &str| {
+                status.get(key).is_none_or(|value| {
+                    if let Some(value) = value.as_bool() {
+                        value
+                    } else {
+                        clean = false;
+                        true
+                    }
+                })
+            };
+            taskbar.status = Status {
+                volume: toggle("volume"),
+                network: toggle("network"),
+                battery: toggle("battery"),
+                notifications: toggle("notifications"),
+            };
         }
-        let taskbar = lenient_section::<Taskbar>(taskbar_value.as_ref(), &mut clean);
         let search = lenient_section::<Search>(root.get("search"), &mut clean);
         let start = lenient_section::<Start>(root.get("start"), &mut clean);
         let grids = lenient_grids(root.get("grids"), &mut clean);
