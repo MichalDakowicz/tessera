@@ -4,6 +4,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Keeps app alias icons and local SUBST drives working while skipping network paths
+- Uses generic icons for unavailable drives and network shares to keep pins and Start responsive
 - Shows taskbar and Start context menus in dark mode when the theme is dark
 - Returns focus to the previous app when a blank taskbar or clock click closes a popup
 - Keeps the Start menu slide smooth while app icons and search results load
