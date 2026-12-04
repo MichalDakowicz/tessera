@@ -10,29 +10,22 @@
 //! keeps them in order of first appearance.
 
 mod blob;
-mod watch;
+pub(crate) mod watch;
 
 use blob::{parse_favorites, Found};
-pub use watch::Watch;
 
 use std::path::{Path, PathBuf};
 
 use tessera_core::Slot;
 use windows::core::{w, Interface, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Storage::FileSystem::{
-    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-};
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
 const TASKBAND: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
 
-fn pinned_dir() -> PathBuf {
+pub(crate) fn pinned_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
         .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
 }
