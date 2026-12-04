@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 mod file;
+mod folder_open;
 mod palette;
 mod pins;
 mod popover;
@@ -17,6 +18,7 @@ mod taskbar;
 mod theme;
 
 pub use file::*;
+pub use folder_open::FolderOpen;
 pub use palette::*;
 pub use pins::*;
 pub use popover::*;
@@ -66,7 +68,11 @@ pub enum Slot {
     Folder {
         path: String,
         label: Option<String>,
-        #[serde(default, deserialize_with = "deserialize_folder_open", skip_serializing_if = "FolderOpen::is_default")]
+        #[serde(
+            default,
+            deserialize_with = "folder_open::deserialize",
+            skip_serializing_if = "FolderOpen::is_default"
+        )]
         open: FolderOpen,
     },
     /// One slot that opens a popup of several items.
@@ -74,25 +80,6 @@ pub enum Slot {
         label: String,
         items: Vec<Slot>,
     },
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FolderOpen {
-    #[default]
-    Explorer,
-    Contents,
-}
-
-impl FolderOpen {
-    fn is_default(&self) -> bool {
-        *self == Self::Explorer
-    }
-}
-
-fn deserialize_folder_open<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FolderOpen, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -558,34 +545,6 @@ mod tests {
     fn garbage_is_unclean_default() {
         assert_eq!(Config::load_checked("{ nope"), (Config::default(), false));
         assert!(!Config::load_checked("[]").1);
-    }
-
-    #[test]
-    fn folder_open_contract() {
-        let old = r#"{"kind":"folder","path":"C:/files","label":null}"#;
-        let slot: Slot = serde_json::from_str(old).unwrap();
-        assert_eq!(serde_json::to_string(&slot).unwrap(), old);
-        for (raw, expected) in [("explorer", FolderOpen::Explorer), ("contents", FolderOpen::Contents)] {
-            let json = format!(r#"{{"kind":"folder","path":"p","label":null,"open":"{raw}"}}"#);
-            let slot: Slot = serde_json::from_str(&json).unwrap();
-            assert!(matches!(slot, Slot::Folder { open, .. } if open == expected));
-            let again: Slot = serde_json::from_str(&serde_json::to_string(&slot).unwrap()).unwrap();
-            assert_eq!(slot, again);
-        }
-        for raw in [r#""future""#, "42", "null", "{}"] {
-            let json = format!(
-                r#"{{"grids":[{{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[{{"kind":"folder","path":"p","label":null,"open":{raw}}}]}}]}}"#
-            );
-            let (config, clean) = Config::load_checked(&json);
-            assert!(!clean);
-            assert!(matches!(config.grids[0].slots[0], Slot::Folder { open: FolderOpen::Explorer, .. }));
-        }
-        for raw in ["explorer", "contents"] {
-            let json = format!(
-                r#"{{"grids":[{{"name":"g","placement":"in_taskbar","columns":1,"rows":1,"slots":[{{"kind":"folder","path":"p","label":null,"open":"{raw}"}}]}}]}}"#
-            );
-            assert!(Config::load_checked(&json).1);
-        }
     }
 
     #[test]
