@@ -14,9 +14,10 @@ pub(crate) const CMD_RIGHT: usize = 7;
 /// # Safety
 ///
 /// `hwnd` must be the live bar window on the UI thread with no `STATE` borrow held across
-/// `SetForegroundWindow`, `TrackPopupMenuEx`, `open_settings`, or `DestroyWindow`; `menu` is
-/// destroyed immediately after `TrackPopupMenuEx`.
+/// `dark_menu::sync`, `SetForegroundWindow`, `TrackPopupMenuEx`, `open_settings`, or
+/// `DestroyWindow`; `menu` is destroyed immediately after `TrackPopupMenuEx`.
 pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
+    dark_menu::sync(STATE.with(|s| s.borrow().pal.dark));
     let Ok(menu) = CreatePopupMenu() else { return };
     // What this button can do depends on what it is.
     let wins = button_windows(target);
