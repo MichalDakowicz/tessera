@@ -136,7 +136,7 @@ impl Layout {
             return None;
         }
         let right = (self.size.0 - px.thumb_inset).max(self.viewport.right + width);
-        let fraction = |span: i32, part: usize, total: usize| (span as u128 * part as u128 / total as u128) as i32;
+        let fraction = |span: i32, part: usize, total: usize| (i64::from(span) * part as i64 / total as i64) as i32;
         let height = fraction(track, self.view.shown, self.rows).clamp((px.thumb_w * 4).min(track), track);
         let top = self.viewport.top + fraction(track - height, self.view.top, self.rows - self.view.shown);
         Some(RECT { left: right - width, top, right, bottom: top + height })
