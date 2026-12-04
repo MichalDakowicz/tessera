@@ -1,25 +1,25 @@
 # Orchestration: handoff
 
-_Updated 2026-11-27_
+_Updated 2026-12-03_
 
 **State.**
-- `main` is at `1cbbf58` with PRs `#9`–`#23` merged (including `#17` unsafe invariants, `#18` goal evidence, `#19` Start open cost, `#20` Start row paint/deferred icons, `#21` bar tooltips and hover/pressed states, `#22` Windows 11 popover style base and group/overflow popups, `#23` Start search caret fix).
+- `main` is at `31ebf15` with PRs `#9`–`#37` merged.
 - Open branches / PRs:
-  - `fix/popup-stale-pin` — PR `#25` open (pins generation counter and reentrancy guard for popup open).
-  - `fix/audit-minors` — in progress.
-  - `fix/heap-retention` — PR `#24` open, investigating memory retention (~18 MB after heavy config + Start use).
-  - `feat/popover-start` — popover unit 4 in progress.
+  - `docs/round-items` — PR `#38` open (`docs/TASKS.md` open items), needs owner OK.
+- Memory on `main`: fresh ~25–27 MB WS / ~5.5 MB private / ~342 handles; after Start use ~40 MB / ~10–12 MB private / ~437–495 handles, plateaus over 20 cycles; idle CPU 0 %; `tessera.exe` 643,584 B, `tessera-config.exe` 3,507,200 B. (local measurements by the orchestrator, 2026-12-03; PR #37 recorded ~36.4 MB / 9.0 MB private / 430 handles after 10 cycles)
+- Last smoke test of `31ebf15` is incomplete: Start vanished ~1.2 s after opening (cause unknown, re-run in progress).
 
-**Goal.** Taskbar and Start menu usable daily and restyleable live; tessera can start with Windows: 21/28 bars met, status active. Acrylic/Mica blur is blocked on this PC (Windows blur is off system-wide). Remaining for the goal:
-- Popover units 4–7: Start menu restyle, account footer + `show_account` toggle in `tessera-config`, Recommended/All sections, and slide animation.
-- Solid 100 % and 60 % opacity screenshots for the backdrop/opacity bar.
-- Memory retention fix (`fix/heap-retention`).
-- A second final audit (`Hold up` + `Shipped` bars).
+**Goal.** Taskbar and Start menu usable daily and restyleable live; tessera can start with Windows: 21/28 bars met, status active (wrapping up). Next work streams chosen by the owner (a new goal will be agreed for them):
+1. Grid placements `next_to_start` / `next_to_tray` (spec first).
+2. Popover unit 8 config dropdown + first custom styles (spec with owner).
+3. Open-items cleanup from `docs/TASKS.md` Later list.
+4. Tray / notification area research, then design, then owner decision.
 
 **Approvals & environment.**
 - The user pre-approved testing actions (running the shell, live theme/DPI/config tests, screenshots).
 - Acrylic/Mica blur cannot be verified on this PC (Windows blur off system-wide; falls back to flat tint).
 - Testers must set `"sync_windows_pins": false`, never click running-window buttons or power actions, delete `config.json*` and stop `tessera.exe` afterwards.
 - Windows App Control blocks build scripts in new target dirs; use the default `target`.
+- Provider note: Antigravity Claude quota exhausted until ~2026-12-08.
 
 **Brief.** Project linked to this folder; Brief backlog items belong to the next goal (none claimed for this goal).
