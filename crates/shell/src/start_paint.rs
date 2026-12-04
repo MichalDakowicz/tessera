@@ -91,7 +91,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 if searching {
                     start_tiles::fills(&mut g, mem, &c, &m, st, sel, rows_view(st.results.len(), &c, &m));
                 } else {
-                    start_home_paint::fills(&mut g, mem, &home, scroll, st, sel);
+                    let line = look.outline.width(frame.alpha());
+                    start_home_paint::fills(&mut g, mem, &home, scroll, st, sel, line);
                     start_tile_face::placeholders(&mut g, mem, &home, scroll, &s, st);
                 }
                 drop(g);

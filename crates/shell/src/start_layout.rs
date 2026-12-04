@@ -204,10 +204,12 @@ pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
     RECT { left: m.x, top: y, right: c.right - m.x, bottom: y + m.row }
 }
 
-/// The selected row's accent pill, at the row's left edge and centred on it.
+/// The selected row's accent pill, at the row's left edge and centred on it, never taller than
+/// it: a full-height pill follows a row the focus ring has inset.
 pub(super) fn pill_rect(r: &RECT, m: &Metrics) -> RECT {
-    let top = r.top + (r.bottom - r.top - m.pill_h) / 2;
-    RECT { left: r.left, top, right: r.left + m.pill_w, bottom: top + m.pill_h }
+    let h = m.pill_h.min(r.bottom - r.top);
+    let top = r.top + (r.bottom - r.top - h) / 2;
+    RECT { left: r.left, top, right: r.left + m.pill_w, bottom: top + h }
 }
 
 #[cfg(test)]

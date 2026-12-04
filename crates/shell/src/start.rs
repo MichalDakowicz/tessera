@@ -36,6 +36,8 @@ mod start_home;
 mod start_home_keys;
 #[path = "start_home_paint.rs"]
 mod start_home_paint;
+#[path = "start_home_thumb.rs"]
+mod start_home_thumb;
 #[path = "start_home_view.rs"]
 mod start_home_view;
 #[path = "start_icon_load.rs"]

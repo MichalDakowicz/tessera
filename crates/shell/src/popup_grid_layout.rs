@@ -128,14 +128,15 @@ impl Layout {
         (index < self.slots && contains(face(px, self.cell(index)), p) && occupied(index)).then_some(index)
     }
 
-    pub fn thumb(&self, px: &Px) -> Option<RECT> {
+    /// The scroll thumb, clear of an outline covering `line` px of the client's edge.
+    pub fn thumb(&self, px: &Px, line: i32) -> Option<RECT> {
         let track = self.viewport.bottom - self.viewport.top;
         let gutter = self.size.0 - self.viewport.right - self.viewport.left;
         let width = px.thumb_w.min(gutter);
         if self.rows <= self.view.shown || track == 0 || width == 0 {
             return None;
         }
-        let right = (self.size.0 - px.thumb_inset).max(self.viewport.right + width);
+        let right = (self.size.0 - px.thumb_inset.max(line)).max(self.viewport.right + width);
         let fraction = |span: i32, part: usize, total: usize| (span as u128 * part as u128 / total as u128) as i32;
         let height = fraction(track, self.view.shown, self.rows).clamp((px.thumb_w * 4).min(track), track);
         let top = self.viewport.top + fraction(track - height, self.view.top, self.rows - self.view.shown);
