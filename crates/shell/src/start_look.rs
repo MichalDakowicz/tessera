@@ -2,15 +2,15 @@
 //! control's brush and the DWM frame, and reapplying them when the theme or config changes.
 
 use super::*;
-use crate::popover::{self, fonts::Fonts, Style};
+use crate::popover::{self, corners::Outline, fonts::Fonts, Style};
 
 /// Made at open, refreshed on a theme or config change, dropped (fonts and brush freed) at
 /// close.
 pub(super) struct StartLook {
     pub(super) st: Style,
     pub(super) fonts: Fonts,
-    /// DWM rounds and outlines the window.
-    pub(super) framed: bool,
+    /// Who outlines the window.
+    pub(super) outline: Outline,
     /// Line height of the caption font, for the two stacked lines of a result row.
     pub(super) caption_h: i32,
     /// The edit control's background, in the style's field colour.
@@ -28,7 +28,14 @@ impl StartLook {
         let fonts = Fonts::new(&st.m, material::alpha_on(s, false));
         let caption_h = line_height(pick(fonts.caption, s.font));
         let more_w = start_home_paint::more_widths(&st.m, pick(fonts.caption, s.font), pick(fonts.chevron, s.font));
-        StartLook { st, fonts, framed: false, caption_h, brush: CreateSolidBrush(rgb(st.c.field)), more_w }
+        StartLook {
+            st,
+            fonts,
+            outline: Outline::default(),
+            caption_h,
+            brush: CreateSolidBrush(rgb(st.c.field)),
+            more_w,
+        }
     }
 
     /// The same look in new colours: a fresh brush, the same fonts and frame.
@@ -65,7 +72,7 @@ pub(crate) fn field_colours() -> (u32, u32) {
 pub(crate) unsafe fn apply_material() {
     let Some(win) = START.with(|st| st.borrow().as_ref().map(|st| st.win)) else { return };
     let mut look = STATE.with(|s| StartLook::new(&s.borrow()));
-    look.framed = material::apply_popover(win, &look.st, look.st.c.surface);
+    look.outline = material::apply_popover(win, &look.st, look.st.c.surface);
     let font = STATE.with(|s| pick(look.fonts.body, s.borrow().font));
     // The frame change sends messages; a menu closed meanwhile drops the new look here.
     let (edit, old) = START.with(|st| match st.borrow_mut().as_mut().filter(|st| st.win == win) {

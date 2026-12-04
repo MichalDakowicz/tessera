@@ -29,6 +29,24 @@ fn follows_the_labeled_tile_tokens_at_each_dpi() {
 }
 
 #[test]
+fn label_padding_follows_item_pad_not_the_corner_radius() {
+    let inset = |px: &Px| {
+        let tile = Layout::new(px, 2, 4, (1000, 1000)).tile(px, 0).unwrap();
+        (tile.label.left - tile.cell.left, tile.cell.right - tile.label.right)
+    };
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..WINDOWS.metrics };
+        assert_eq!(inset(&Px::new(&style, 96)), (4, 4), "radius {item_radius}");
+    }
+    // The built styles keep the pixels they had when the inset was the corner radius.
+    for d in [&WINDOWS, &tessera_core::COMPACT] {
+        for (dpi, want) in [(96, 4), (120, 5), (144, 6)] {
+            assert_eq!(inset(&Px::new(&d.metrics, dpi)), (want, want), "{dpi}");
+        }
+    }
+}
+
+#[test]
 fn empty_and_single_slot_grids_have_no_empty_trailing_rows() {
     let px = metrics(96);
     let empty = Layout::new(&px, 12, 0, (2000, 1000));

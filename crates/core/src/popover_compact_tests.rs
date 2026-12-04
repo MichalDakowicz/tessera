@@ -8,6 +8,7 @@ const BUILT: [PopoverStyle; 2] = [PopoverStyle::Windows, PopoverStyle::Compact];
 fn compact_matches_the_design_table() {
     let m = COMPACT.metrics;
     assert_eq!((m.radius, m.item_radius, m.gap, m.flyout_pad), (8, 4, 8, 2));
+    assert_eq!((m.field_radius, m.item_pad, m.user_pad), (14, 4, 8));
     assert_eq!((m.flyout_min_w, m.flyout_max_w, m.start_w, m.start_h), (200, 320, 516, 560));
     assert_eq!((m.band_h, m.footer_h, m.content_x), (48, 48, 16));
     assert_eq!((m.field_h, m.field_x, m.field_glyph, m.field_text_x), (28, 16, 10, 34));
@@ -28,8 +29,7 @@ fn every_built_style_fits_its_own_boxes() {
     for style in BUILT {
         let m = def(&style).metrics;
         assert_eq!(m.header_x, m.content_x + (m.tile_w - m.tile_icon) / 2, "{style:?}");
-        // `gap` is the account button's padding until it has its own metric.
-        assert_eq!(m.foot_pad + m.gap, m.header_x, "{style:?}");
+        assert_eq!(m.foot_pad + m.user_pad, m.header_x, "{style:?}");
         // GDI Segoe UI at 96 DPI: 12 px Windows = 30 px; 11 px Compact = 26 px.
         let two_lines = match style {
             PopoverStyle::Windows => 30,

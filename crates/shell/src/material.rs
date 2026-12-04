@@ -14,6 +14,7 @@
 //! When the system cannot apply the chosen backdrop, `apply` falls back to Solid at the
 //! configured opacity and records that in `State::effective_backdrop`.
 
+use super::popover::corners::Outline;
 use super::surface::Spec;
 use super::*;
 use std::cell::Cell;
@@ -89,10 +90,10 @@ pub(crate) fn spec(s: &State, bar: bool) -> Option<Spec> {
 }
 
 /// The alpha-path description for a popover drawn in `st`: its fill `bg` (the flyout fill, or
-/// Start's surface) under the content, and the square 1 px outline only when DWM does not round
-/// and outline the window (`framed`).
-pub(crate) fn popover_spec(s: &State, st: &popover::Style, framed: bool, bg: u32) -> Option<Spec> {
-    spec(s, false).map(|sp| Spec { bg, border: st.c.border, round: if framed { None } else { Some(0) }, ..sp })
+/// Start's surface) under the content, and the square 1 px outline unless DWM rounds and
+/// outlines the window.
+pub(crate) fn popover_spec(s: &State, st: &popover::Style, outline: Outline, bg: u32) -> Option<Spec> {
+    spec(s, false).map(|sp| Spec { bg, border: st.c.border, round: outline.alpha_round(), ..sp })
 }
 
 /// Corner radius of the floating bar in px. With a backdrop the DWM clips the material to its
@@ -273,21 +274,22 @@ pub(crate) unsafe fn apply(hwnd: HWND, bar: bool) -> Backdrop {
 }
 
 /// A popover window: the material tinted with `tint` (the style's flyout fill, or Start's
-/// surface), then the style's DWM
-/// frame. A window DWM rounds gets its outline from DWM, so `WS_BORDER` comes off (it would
-/// draw square inside the rounded clip); without rounding the opaque path keeps `WS_BORDER`.
-/// Returns whether DWM rounds the window. No STATE borrow is held across the DWM calls.
+/// surface), then the style's DWM corners. A window DWM rounds gets its outline from DWM, so
+/// `WS_BORDER` comes off (it would draw square inside the rounded clip); a square style draws
+/// its own outline when painting; when DWM refuses the corner preference the opaque path keeps
+/// `WS_BORDER`.
+/// Returns who outlines the window. No STATE borrow is held across the DWM calls.
 ///
 /// # Safety
 ///
 /// `hwnd` must be a live popup owned by this thread, with no `STATE` borrow held.
-pub(crate) unsafe fn apply_popover(hwnd: HWND, st: &popover::Style, tint: u32) -> bool {
+pub(crate) unsafe fn apply_popover(hwnd: HWND, st: &popover::Style, tint: u32) -> Outline {
     let got = apply_tinted(hwnd, false, Some(tint));
     // After `apply`, which resets the corner preference of a window that is not floating.
-    let framed = popover::frame(hwnd, st);
+    let outline = popover::corners::apply(hwnd, st);
     let alpha = STATE.with(|s| needs_alpha(s.borrow().cfg.theme.opacity, got, false));
-    border(hwnd, !framed && !alpha);
-    framed
+    border(hwnd, outline.ws_border(alpha));
+    outline
 }
 
 /// `apply`, with `tint` (0xRRGGBB) in place of the palette's background for the Acrylic tint.
