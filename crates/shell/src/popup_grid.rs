@@ -105,6 +105,22 @@ impl GridPopup {
         popup
     }
 
+    /// Lay the tiles out again for the client the window ended up with, when its frame took
+    /// pixels from the measured size, keeping the first row and the focused tile in view. True
+    /// when the geometry changed.
+    pub(crate) fn fit(&mut self, m: &popover::Px, client: (i32, i32)) -> bool {
+        if client == self.layout.size {
+            return false;
+        }
+        let top = self.layout.top();
+        self.layout = Layout::new(m, columns(&self.model), self.items.len(), client);
+        self.layout.set_top(top);
+        self.reveal_focus();
+        (self.hover, self.down) = (None, None);
+        self.icons.evict(self.layout.visible_slots(), self.layout.cols);
+        true
+    }
+
     /// Scroll by a wheel delta; true when the first row changed.
     fn scroll(&mut self, delta: i16) -> bool {
         let top = self.layout.top();
@@ -122,6 +138,25 @@ impl GridPopup {
 /// The configured columns of the open page.
 fn columns(model: &Model) -> u8 {
     model.page().map_or(1, |page| u8::try_from(page.columns).unwrap_or(u8::MAX))
+}
+
+/// Fit the open grid popup `hwnd`'s tiles to its client area, once its frame is final.
+///
+/// # Safety
+///
+/// `hwnd` must be a live popup of this thread, with no STATE borrow held.
+pub(crate) unsafe fn fit_client(hwnd: HWND) {
+    let mut r = RECT::default();
+    if GetClientRect(hwnd, &mut r).is_err() {
+        return;
+    }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let s = &mut *s;
+        if let (true, Some(g), Some(l)) = (s.popup_hwnd == hwnd, s.popup_grid.as_mut(), s.popup_look.as_ref()) {
+            g.fit(&l.st.m, (r.right - r.left, r.bottom - r.top));
+        }
+    });
 }
 
 /// Scroll the open grid popup `hwnd`. The newly shown icons are posted for loading ahead of the

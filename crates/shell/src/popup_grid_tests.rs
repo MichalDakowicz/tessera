@@ -57,3 +57,28 @@ fn the_wheel_scrolls_whole_rows_and_forgets_the_pointer() {
     assert_eq!((popup.layout.top(), popup.hover), (1, None));
     assert_eq!(popup.layout.visible_slots(), 1..3);
 }
+
+#[test]
+fn a_frame_that_takes_the_padding_refits_the_tiles_to_the_client_left() {
+    // 3 px across: a 1 px pad around a 1 px tile. A 2 px frame leaves a 1 px client.
+    let g = grid(2, vec![app("a.exe", None), app("b.exe", None)]);
+    let mut popup = GridPopup::new(0, &g, &px(), (3, 3));
+    assert_eq!(popup.layout.tile(&px(), 0).map(|t| t.cell), Some(RECT { left: 1, top: 1, right: 2, bottom: 2 }));
+    popup.hover = Some(0);
+    assert!(popup.fit(&px(), (1, 1)));
+    assert_eq!(popup.layout.size, (1, 1));
+    let cell = popup.layout.tile(&px(), 0).map(|t| t.cell);
+    assert_eq!(cell, Some(RECT { left: 0, top: 0, right: 1, bottom: 1 }), "the tile column is in the client");
+    assert_eq!(popup.hover, None, "the tiles moved under the pointer");
+    assert!(!popup.fit(&px(), (1, 1)), "the same client changes nothing");
+}
+
+#[test]
+fn a_refit_keeps_the_focused_tile_in_view() {
+    let g = grid(1, vec![Slot::Empty, Slot::Empty, Slot::Empty, app("d.exe", None)]);
+    // Two rows fit; the focused tile is on the fourth.
+    let mut popup = GridPopup::new(0, &g, &px(), (200, 176));
+    assert_eq!(popup.layout.visible_slots(), 2..4);
+    assert!(popup.fit(&px(), (200, 100)));
+    assert_eq!(popup.layout.visible_slots(), 3..4);
+}
