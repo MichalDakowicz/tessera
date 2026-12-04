@@ -55,9 +55,23 @@ fn built_styles_keep_their_pixels_at_every_dpi() {
             let p = Px::new(&d.metrics, dpi);
             let m = Metrics::new(&p);
             // The search pill stays fully round; the paddings equal what they were borrowed from.
-            assert_eq!(m.field_radius.min(m.field_h / 2), m.field_h / 2, "{dpi}");
+            assert_eq!(m.field_radius, m.field_h / 2, "{dpi}");
             assert_eq!((m.item_pad, m.user_pad), (p.item_radius, p.gap), "{dpi}");
         }
+    }
+}
+
+#[test]
+fn the_search_box_radius_follows_the_style_up_to_half_its_height() {
+    for dpi in [96, 120, 144, 480] {
+        let radius = |field_radius| {
+            let style = tessera_core::PopoverMetrics { field_radius, ..WINDOWS.metrics };
+            let m = Metrics::new(&Px::new(&style, dpi));
+            (m.field_radius, m.field_h / 2)
+        };
+        assert_eq!(radius(0).0, 0, "{dpi}");
+        let (got, half) = radius(200);
+        assert_eq!(got, half, "{dpi}");
     }
 }
 
