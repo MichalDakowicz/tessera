@@ -224,8 +224,8 @@ pub(crate) unsafe fn reextend(hwnd: HWND) {
 
 /// Everything `apply` needs from STATE, copied out so no borrow is held across DWM calls.
 struct Inputs {
-    cfg_backdrop: Backdrop,
-    effective: Backdrop,
+    /// The backdrop this window asks for.
+    want: Backdrop,
     alpha: bool,
     dark: bool,
     radius: i32,
@@ -240,20 +240,33 @@ struct Inputs {
 /// is pumped, so holding the STATE borrow is fine.
 unsafe fn inputs(s: &State, bar: bool) -> Inputs {
     // The bar asks Windows afresh; popovers follow what the bar got.
-    let cfg_backdrop = if bar { system::allowed(s.cfg.theme.backdrop) } else { s.cfg.theme.backdrop };
+    let want = if bar { system::allowed(s.cfg.theme.backdrop) } else { backdrop(s) };
+    inputs_for(s, bar, want)
+}
+
+/// `inputs` for a window that asks for `want`.
+fn inputs_for(s: &State, bar: bool, want: Backdrop) -> Inputs {
     Inputs {
-        cfg_backdrop,
-        effective: backdrop(s),
-        alpha: needs_alpha(
-            s.cfg.theme.opacity,
-            if bar { cfg_backdrop } else { backdrop(s) },
-            bar && s.cfg.taskbar.floating,
-        ),
+        want,
+        alpha: needs_alpha(s.cfg.theme.opacity, want, bar && s.cfg.taskbar.floating),
         dark: s.pal.dark,
         radius: s.cfg.theme.corner_radius as i32,
         floating: bar && s.cfg.taskbar.floating,
         opacity: s.cfg.theme.opacity,
         color: if bar { s.pal.bar_bg } else { s.pal.menu_bg },
+    }
+}
+
+/// The backdrop a window left at the default keeps, or None when its attributes must be set:
+/// the default (opaque path) is left alone until a non-default material was `applied` once.
+fn untouched(i: &Inputs, applied: bool) -> Option<Backdrop> {
+    (!i.alpha && !applied).then_some(i.want)
+}
+
+/// The bar records the backdrop it got, which its paint and the popovers follow.
+fn record(s: &mut State, bar: bool, got: Backdrop) {
+    if bar {
+        s.effective_backdrop = Some(got);
     }
 }
 
@@ -323,10 +336,13 @@ unsafe fn apply_tinted(hwnd: HWND, bar: bool, tint: Option<u32>) -> Backdrop {
     if let Some(t) = tint {
         i.color = t;
     }
-    if !i.alpha && !APPLIED.get() {
-        return i.effective;
+    // Even untouched, the bar records a Solid fallback (Acrylic at 100 % with transparency
+    // effects off), so nothing paints or asks for the material it could not have.
+    if let Some(got) = untouched(&i, APPLIED.get()) {
+        STATE.with(|s| record(&mut s.borrow_mut(), bar, got));
+        return got;
     }
-    let want = if bar { i.cfg_backdrop } else { i.effective };
+    let want = i.want;
     let mut got = want;
     if i.alpha {
         APPLIED.set(true);
@@ -338,9 +354,7 @@ unsafe fn apply_tinted(hwnd: HWND, bar: bool, tint: Option<u32>) -> Backdrop {
         got = Backdrop::Solid;
         set_backdrop(hwnd, got, &i);
     }
-    if bar {
-        STATE.with(|s| s.borrow_mut().effective_backdrop = Some(got));
-    }
+    STATE.with(|s| record(&mut s.borrow_mut(), bar, got));
     // A fallback to Solid at 100 % ends up on the opaque path after all.
     let alpha = needs_alpha(i.opacity, got, i.floating);
     if !alpha {
@@ -437,6 +451,31 @@ mod tests {
         assert_eq!(spec(Backdrop::Mica).map(|s| (s.bg_a, s.round)), Some((102, None)));
         assert_eq!(popover_spec_for(100, &st, Outline::Own, 1, Backdrop::Solid), None);
         assert_eq!(popover_spec_for(100, &st, Outline::Own, 1, Backdrop::Mica).map(|s| s.round), Some(Some(0)));
+    }
+
+    #[test]
+    fn an_untouched_bar_records_its_solid_fallback() {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.cfg.theme.backdrop = Backdrop::Acrylic;
+            s.cfg.theme.opacity = 100;
+            s.cfg.taskbar.floating = false;
+            s.effective_backdrop = None;
+            // Windows will not blur, so the bar asks for Solid at 100 %: the opaque default.
+            let i = inputs_for(&s, true, Backdrop::Solid);
+            let got = untouched(&i, false);
+            assert_eq!(got, Some(Backdrop::Solid));
+            record(&mut s, true, got.unwrap());
+            assert_eq!(backdrop(&s), Backdrop::Solid);
+            assert!(spec(&s, true).is_none());
+            // Popovers follow the bar and stay on the opaque path too.
+            let p = inputs_for(&s, false, backdrop(&s));
+            assert_eq!((p.want, p.alpha), (Backdrop::Solid, false));
+            assert_eq!(untouched(&p, false), Some(Backdrop::Solid));
+            // A popover never records.
+            record(&mut s, false, Backdrop::Mica);
+            assert_eq!(backdrop(&s), Backdrop::Solid);
+        });
     }
 
     #[test]
