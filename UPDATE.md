@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Shows each grid placed next to Start or the tray as a folder button named on hover
 - Keeps More from opening an unrelated popup when only adjacent grids overflow
 - Keeps the Start menu slide smooth while app icons and search results load
 - Keeps taskbar popups from flashing when you click the same or another group

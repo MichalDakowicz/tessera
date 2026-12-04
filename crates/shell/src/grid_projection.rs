@@ -29,12 +29,39 @@ impl GridProjection {
     }
 }
 
-pub(crate) struct GridIcon(HICON);
+pub(crate) struct GridIcon {
+    icon: HICON,
+    /// `icon` scaled to the drawn size when it was loaded, so paint creates no image.
+    img: Option<logo::Img>,
+}
 
 impl GridIcon {
-    /// Borrow the icon handle for drawing. The wrapper retains ownership.
+    /// Take ownership of `icon` and scale it to `px`.
+    ///
+    /// # Safety
+    ///
+    /// `icon` must be a live `HICON` that nothing else destroys.
+    pub(crate) unsafe fn new(icon: HICON, px: i32) -> Self {
+        Self { icon, img: logo::from_hicon(icon, px) }
+    }
+
+    /// Borrow the icon handle. The wrapper retains ownership.
     pub(crate) fn handle(&self) -> HICON {
-        self.0
+        self.icon
+    }
+
+    /// Draw the icon centred in `r`; `px` sizes the fallback when scaling failed.
+    ///
+    /// # Safety
+    ///
+    /// `hdc` must be a live GDI device context.
+    pub(crate) unsafe fn draw(&self, hdc: HDC, r: &RECT, px: i32) {
+        match &self.img {
+            Some(img) => {
+                logo::draw(hdc, img, r.left + (r.right - r.left - img.px) / 2, r.top + (r.bottom - r.top - img.px) / 2)
+            }
+            None => draw_icon(hdc, self.icon, r, px, None),
+        }
     }
 }
 
@@ -53,19 +80,21 @@ impl Drop for GridIcon {
 ///
 /// Call on the COM-initialized UI thread without a STATE borrow. The shell query can dispatch messages.
 pub(crate) unsafe fn sync_icon(rebuild: bool) {
-    let (load, old) = STATE.with(|s| {
+    let (load, old, px) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let wanted = !s.adjacent_grids.is_empty();
         if wanted && !rebuild && s.grid_icon.is_some() {
-            return (false, None);
+            return (false, None, 0);
         }
-        (wanted, s.grid_icon.take())
+        // Icon size and DPI changes rebuild the pins, which replaces this image with them.
+        (wanted, s.grid_icon.take(), icon_px(&s))
     });
     if load {
         // SAFETY: SIID_FOLDER is a valid stock icon ID and no STATE borrow is held.
         let icon = unsafe { stock_icon(SIID_FOLDER) };
         if !icon.is_invalid() {
-            let icon = GridIcon(icon);
+            // SAFETY: The stock icon is a fresh handle owned by the wrapper from here on.
+            let icon = unsafe { GridIcon::new(icon, px) };
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 if !s.adjacent_grids.is_empty() && s.grid_icon.is_none() {

@@ -6,6 +6,8 @@ use super::*;
 pub(crate) enum Tip<'a> {
     Start,
     Overflow,
+    /// An adjacent grid's cell: the grid's name.
+    Grid(&'a str),
     /// A running group or a pin: the title of its foreground (or first) window and how many
     /// windows it has; `name` (the pin's label) when there is no usable title.
     Button {
@@ -24,6 +26,7 @@ pub(crate) fn write(out: &mut Vec<u16>, tip: Tip<'_>) {
         Tip::Start => out.extend("Start".encode_utf16()),
         Tip::Overflow => out.extend("More".encode_utf16()),
         Tip::Text(t) => out.extend(t.encode_utf16()),
+        Tip::Grid(name) => out.extend(name.trim().encode_utf16()),
         Tip::Button { title, count, name } => match title.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => {
                 out.extend(t.encode_utf16());
@@ -111,6 +114,9 @@ mod tests {
         assert_eq!(text(Tip::Start), "Start");
         assert_eq!(text(Tip::Overflow), "More");
         assert_eq!(text(Tip::Text("Friday")), "Friday");
+        assert_eq!(text(Tip::Grid(" Agents ")), "Agents");
+        // A grid without a name has no tip.
+        assert_eq!(text(Tip::Grid("  ")), "");
     }
 
     #[test]
