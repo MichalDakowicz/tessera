@@ -85,3 +85,24 @@ fn rect_size_counts_the_frame_on_both_sides() {
     assert_eq!(rect_size(&RECT { left: -1, top: -1, right: 201, bottom: 101 }), (202, 102));
     assert_eq!(rect_size(&RECT { left: 0, top: 0, right: 200, bottom: 100 }), (200, 100));
 }
+
+#[test]
+fn a_tiny_work_area_keeps_a_client_pixel_past_the_frame() {
+    let work = RECT { left: 100, top: 50, right: 102, bottom: 53 };
+    // Placement squeezed the 2 px frame window into the 2 x 3 work area: no client left.
+    let placed = RECT { left: 100, top: 50, right: 102, bottom: 53 };
+    let r = keep_client(placed, work, (2, 2));
+    assert_eq!(rect_size(&r), (3, 3), "one client pixel plus the frame on each axis");
+    assert_eq!((r.left, r.top), (100, 50));
+    // A roomy placement is left as it is.
+    let roomy = RECT { left: 10, top: 10, right: 90, bottom: 40 };
+    let big = RECT { right: 200, bottom: 200, ..Default::default() };
+    assert_eq!(keep_client(roomy, big, (2, 2)), roomy);
+    // It moves back inside the work area where there is room.
+    let edge = RECT { left: 199, top: 10, right: 200, bottom: 40 };
+    let r = keep_client(edge, big, (2, 2));
+    assert_eq!((r.left, r.right), (197, 200));
+    // No work area, no window.
+    let none = RECT { left: 5, top: 5, right: 5, bottom: 5 };
+    assert_eq!(keep_client(none, none, (2, 2)), none);
+}

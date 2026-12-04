@@ -135,6 +135,28 @@ pub(crate) unsafe fn outer_size(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
     rect_size(&r)
 }
 
+/// `placed` grown so its client area, `frame` (width, height) smaller than the outer size, keeps at
+/// least one pixel per axis. Placement clamps the outer size to the work area, so on a tiny one the
+/// frame could take the whole axis; the window then reaches past `work` rather than lose its
+/// content, but stays inside it where it can. An empty `placed` (no work area) is left alone.
+pub(crate) fn keep_client(placed: RECT, work: RECT, frame: (i32, i32)) -> RECT {
+    let (w, h) = rect_size(&placed);
+    if w <= 0 || h <= 0 {
+        return placed;
+    }
+    let grow = |lo: i32, size: i32, frame: i32, wlo: i32, whi: i32| {
+        let need = frame.max(0) + 1;
+        if size >= need {
+            return (lo, size);
+        }
+        // Back inside the work area if it has the room, else at its start.
+        (lo.min(whi - need).max(wlo), need)
+    };
+    let (left, w) = grow(placed.left, w, frame.0, work.left, work.right);
+    let (top, h) = grow(placed.top, h, frame.1, work.top, work.bottom);
+    RECT { left, top, right: left + w, bottom: top + h }
+}
+
 /// Width and height of `r`.
 fn rect_size(r: &RECT) -> (i32, i32) {
     (r.right - r.left, r.bottom - r.top)

@@ -164,7 +164,8 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
     // the client keeps the measured size, and place it again at that size.
     let (ow, oh) = outer_size(p, w, h);
     if (ow, oh) != (w, h) {
-        let r = place(ow, oh);
+        // Placement clamps the outer size to the work area: keep a client pixel past the frame.
+        let r = popup_open::keep_client(place(ow, oh), work, (ow - w, oh - h));
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         let _ = SetWindowPos(p, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
         if popup::superseded(p) {
