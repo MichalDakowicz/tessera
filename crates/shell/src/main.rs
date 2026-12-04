@@ -35,6 +35,7 @@ mod bar_layout;
 mod bar_paint_bench;
 mod cfg;
 mod clock;
+mod dark_menu;
 mod dpi;
 mod events;
 mod focus;
@@ -285,6 +286,7 @@ fn main() -> Result<()> {
         logo::startup();
         dpi::init(hwnd);
         apply_config(hwnd, load_config().unwrap_or_default(), true);
+        dark_menu::sync(STATE.with(|s| s.borrow().pal.dark));
         events::start(hwnd);
         material::apply(hwnd, true);
 
