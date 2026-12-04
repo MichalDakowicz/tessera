@@ -52,6 +52,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             foot_hover: None,
             press: None,
             foot_sel: None,
+            enter: Default::default(),
             account,
             look,
             icons: Default::default(),

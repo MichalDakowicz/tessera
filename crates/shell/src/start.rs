@@ -22,6 +22,8 @@ mod start_all;
 mod start_apps;
 #[path = "start_click.rs"]
 mod start_click;
+#[path = "start_enter.rs"]
+mod start_enter;
 #[path = "start_fg.rs"]
 mod start_fg;
 #[path = "start_footer.rs"]
@@ -130,6 +132,8 @@ struct Start {
     foot_hover: Option<Foot>,
     press: Option<Press>,
     foot_sel: Option<Foot>,
+    /// An Enter pressed during the open slide.
+    enter: start_enter::Held,
     /// The signed-in account for the footer (name and picture), `None` when
     /// `start.show_account` was off at open. Freed on close.
     account: Option<start_user::Account>,

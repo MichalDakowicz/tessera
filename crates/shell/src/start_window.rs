@@ -82,7 +82,10 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         WM_TIMER if wparam.0 == popover::motion::TIMER => {
             use popover::motion::Tick;
             match popover::motion::tick(hwnd) {
-                Tick::Opened => start_take::apply_ready(hwnd),
+                Tick::Opened => {
+                    start_take::apply_ready(hwnd);
+                    start_enter::settled(hwnd);
+                }
                 Tick::Closed => {
                     // SAFETY: the fade of this thread's menu ended; no borrow is held.
                     let _ = DestroyWindow(hwnd);
@@ -97,6 +100,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_COMMAND if (wparam.0 >> 16) == EN_CHANGE => {
+            start_enter::supersede(hwnd);
             recompute(hwnd, true);
             LRESULT(0)
         }
@@ -110,18 +114,13 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_START_KEY => {
             tooltip::hide();
-            match VIRTUAL_KEY(wparam.0 as u16) {
+            let key = VIRTUAL_KEY(wparam.0 as u16);
+            if key != VK_RETURN {
+                start_enter::supersede(hwnd);
+            }
+            match key {
                 VK_ESCAPE => dismiss(hwnd, focus::Close::Cancel),
-                VK_RETURN => {
-                    // The footer selection as shown: the gear when a reload hid a selected account.
-                    let foot = start_keys::foot_sel();
-                    let sel = START.with(|st| st.borrow().as_ref().and_then(|s| s.sel));
-                    match (foot, sel) {
-                        (Some(f), _) => start_footer::activate(hwnd, f),
-                        (None, Some(i)) => activate(hwnd, i),
-                        _ => {}
-                    }
-                }
+                VK_RETURN => start_enter::press(hwnd),
                 key @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_TAB | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) => {
                     move_selection(hwnd, key)
                 }
@@ -163,6 +162,7 @@ pub(super) unsafe extern "system" fn start_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_LBUTTONDOWN => {
             tooltip::hide();
+            start_enter::supersede(hwnd);
             focus_field(hwnd, lparam);
             start_footer::on_down(hwnd, lparam);
             LRESULT(0)
