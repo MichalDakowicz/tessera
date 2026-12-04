@@ -29,6 +29,7 @@ crates/shell   tessera.exe, the resident process.
   groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
   layout_tests.rs  bar geometry unit tests for `layout::compute`
+  layout_zones.rs  adjacent grid zone geometry and placement
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
   overflow_tests.rs  whole-bar layout tests for titles, shrinking and overflow
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
