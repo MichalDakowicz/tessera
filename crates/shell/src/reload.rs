@@ -151,9 +151,9 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     }
     if rebuild {
         rebuild_pin_resources(&cfg);
-    }
-    if rebuild || grids_changed {
-        grid_projection::sync_icon();
+    } else if grids_changed {
+        // SAFETY: This is the COM-initialized UI thread, with no STATE borrow held.
+        unsafe { grid_projection::sync_icon(false) };
     }
     // Icon size changed (or first run): the logo and window images are stale.
     // While Start is hidden, drop any cached logo and skip decoding until it is shown again.
@@ -209,6 +209,8 @@ pub(crate) unsafe fn rebuild_pin_resources(cfg: &Config) {
     free_pins(old);
     free_pins(old_tiles);
     start::clamp_tiles(tile_count, tile_targets_changed);
+    // SAFETY: This is the COM-initialized UI thread, with no STATE borrow held.
+    unsafe { grid_projection::sync_icon(true) };
 }
 
 #[cfg(test)]

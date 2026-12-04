@@ -25,6 +25,8 @@ crates/shell   tessera.exe, the resident process.
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
   alpha.rs       per-pixel alpha recovery from black/white GDI passes
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
+  grid_projection.rs  adjacent grid identities and shared stock icon lifetime
+  grid_projection_tests.rs  adjacent grid projection, reload and icon lifetime tests
   wins.rs        open-window tracking, rescans, redraws
   groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout

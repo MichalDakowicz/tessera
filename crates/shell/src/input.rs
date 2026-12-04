@@ -65,7 +65,7 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
         }
         Kind::Pin(i) => open_pin(hwnd, i, kind),
         Kind::Overflow => {
-            let (pins, wins) = with_bar_layout(client_rect(hwnd), hidden);
+            let Some((pins, wins)) = with_bar_layout(client_rect(hwnd), hidden) else { return };
             if let Some(r) = button_screen_rect(hwnd, Kind::Overflow) {
                 show_list(hwnd, pins, wins, r);
             }
@@ -76,11 +76,13 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
 
 /// Rows of the overflow popup: the pins with no button on the bar, then one window for each
 /// window group with no button (its title window; clicking the row opens the whole group).
-fn hidden(s: &State, layout: &bar_layout::BarLayout) -> (Vec<usize>, Vec<HWND>) {
+/// Adjacent grids have no rows in this popup yet.
+fn hidden(s: &State, layout: &bar_layout::BarLayout) -> Option<(Vec<usize>, Vec<HWND>)> {
     let g = &layout.groups;
     let (pins, grps) = hidden_items(&layout.buttons, s.pins.len(), g.grp.len());
     let wins = grps.into_iter().filter_map(|i| labels::title_win(&s.wins, s.active, Kind::Win(i), g));
-    (pins, wins.map(|j| s.wins[j].hwnd).collect())
+    let wins: Vec<_> = wins.map(|j| s.wins[j].hwnd).collect();
+    (!pins.is_empty() || !wins.is_empty()).then_some((pins, wins))
 }
 
 /// Pin and window-group indices without a button among `shown`, each in bar order.
@@ -151,6 +153,24 @@ mod tests {
         assert!(button_opens_popup(Kind::Win(0), false, 2), "multi-window group opens a list");
         assert!(!button_opens_popup(Kind::Start, true, 3));
         assert!(!button_opens_popup(Kind::Clock, true, 3));
+    }
+
+    #[test]
+    fn more_has_no_popup_rows_when_only_adjacent_grids_overflow() {
+        let grid = Grid {
+            name: "Adjacent".into(),
+            placement: Placement::NextToStart,
+            columns: 1,
+            rows: 1,
+            slots: vec![Slot::App { path: "test.exe".into(), label: None }],
+        };
+        let cfg = Config { grids: vec![grid; 4], ..Default::default() };
+        STATE.with(|s| reload::install_config(&mut s.borrow_mut(), &cfg, true));
+        let client = RECT { right: 320, bottom: 48, ..Default::default() };
+        with_bar_layout(client, |s, layout| {
+            assert!(layout.buttons.iter().any(|b| b.kind == Kind::Overflow));
+            assert!(hidden(s, layout).is_none());
+        });
     }
 
     #[test]
