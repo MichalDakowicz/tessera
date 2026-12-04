@@ -198,6 +198,8 @@ enum Kind {
     Start,
     Pin(usize),
     Win(usize),
+    /// Index in the configured grids.
+    Grid(usize),
     /// Lists the buttons that do not fit on the bar.
     Overflow,
     Clock,
