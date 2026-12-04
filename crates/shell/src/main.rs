@@ -57,13 +57,14 @@ mod popover;
 mod popup;
 mod popup_grid;
 mod popup_grid_icons;
-#[allow(dead_code)] // Hit testing and focus reveal are for grid unit 8.
+mod popup_grid_input;
 mod popup_grid_layout;
 mod popup_grid_load;
-#[allow(dead_code)] // Activation and pages are for grid units 8 and 12 to 14.
 mod popup_grid_model;
+mod popup_grid_nav;
 mod popup_grid_open;
 mod popup_grid_paint;
+mod popup_grid_state;
 mod popup_look;
 mod popup_open;
 mod popup_paint;

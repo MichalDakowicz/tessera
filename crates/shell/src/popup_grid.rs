@@ -56,6 +56,9 @@ thread_local! {
 }
 
 pub(crate) struct GridPopup {
+    /// The configured grid this shows (`Kind::Grid(index)` on the bar): a click on its button
+    /// again closes it.
+    pub index: usize,
     /// Names this popup's content: an icon lookup made for another one is dropped. Unique per
     /// popup; a page change must take a new one (`next_epoch`).
     pub epoch: u64,
@@ -77,8 +80,9 @@ pub(crate) fn next_epoch() -> u64 {
 }
 
 impl GridPopup {
-    /// The popup for `grid` in a client area of at most `available`, with no icons loaded.
-    pub(crate) fn new(grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
+    /// The popup for configured grid `index` in a client area of at most `available`, with no
+    /// icons loaded.
+    pub(crate) fn new(index: usize, grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
         let model = Model::open_grid(grid);
         let (columns, extent, items) = model.page().map_or((1, 0, vec![]), |page| {
             let extent = page.extent();
@@ -87,6 +91,7 @@ impl GridPopup {
         });
         let layout = Layout::new(m, columns, extent, available);
         GridPopup {
+            index,
             epoch: next_epoch(),
             model,
             layout,
@@ -124,6 +129,7 @@ pub(crate) unsafe fn wheel(hwnd: HWND, delta: i16) {
         s.popup_hwnd == hwnd && s.popup_grid.as_mut().is_some_and(|g| g.scroll(delta))
     });
     if moved {
+        tooltip::hide();
         let _ = InvalidateRect(Some(hwnd), None, false);
         popup_grid_load::request(hwnd);
     }

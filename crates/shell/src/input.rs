@@ -19,7 +19,9 @@ pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usiz
         Kind::Overflow => win_count > 0,
         Kind::Pin(_) => is_group_pin || win_count > 1,
         Kind::Win(_) => win_count > 1,
-        Kind::Start | Kind::Clock | Kind::Grid(_) => false,
+        // Windows keeps the popup open on a press of its button and closes it on the release.
+        Kind::Grid(_) => true,
+        Kind::Start | Kind::Clock => false,
     }
 }
 
@@ -33,8 +35,7 @@ pub(crate) enum PopupBarPress {
 
 fn popup_bar_press_action(hit: Option<Kind>, is_group_pin: bool, win_count: usize) -> PopupBarPress {
     match hit {
-        // Grid cells do nothing on click yet, so they count as blank bar too.
-        None | Some(Kind::Clock | Kind::Grid(_)) => PopupBarPress::CancelAndRestore,
+        None | Some(Kind::Clock) => PopupBarPress::CancelAndRestore,
         // An empty More has nothing to list, so it counts as blank bar.
         Some(Kind::Overflow) if win_count == 0 => PopupBarPress::CancelAndRestore,
         Some(Kind::Start) => PopupBarPress::StartButton,
@@ -103,7 +104,12 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
                 show_list(hwnd, pins, wins, r);
             }
         }
-        Kind::Clock | Kind::Grid(_) => {}
+        Kind::Grid(i) => {
+            if let Some(r) = button_screen_rect(hwnd, kind) {
+                popup_grid_open::show_grid(hwnd, i, r);
+            }
+        }
+        Kind::Clock => {}
     }
 }
 

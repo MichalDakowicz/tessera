@@ -76,6 +76,7 @@ impl Layout {
     }
 
     /// Restore the first visible row within the current scroll range.
+    #[allow(dead_code)] // Back from a group page restores the scroll (grid unit 12).
     pub fn set_top(&mut self, row: usize) {
         self.view.top = row.min(self.rows.saturating_sub(self.view.shown));
     }

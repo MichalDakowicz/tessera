@@ -40,7 +40,7 @@ fn long_labels_are_cut_on_a_character_boundary() {
 #[test]
 fn holes_stay_trailing_empties_go_and_columns_set_the_width() {
     let g = grid(3, vec![app("a", None), Slot::Empty, Slot::Empty, app("b", None), Slot::Empty, Slot::Empty]);
-    let popup = GridPopup::new(&g, &px(), (1000, 1000));
+    let popup = GridPopup::new(0, &g, &px(), (1000, 1000));
     let filled: Vec<bool> = popup.items.iter().map(Option::is_some).collect();
     assert_eq!(filled, [true, false, false, true]);
     // Two rows of three 96 x 84 tiles inside the 4 px pad.
@@ -50,7 +50,7 @@ fn holes_stay_trailing_empties_go_and_columns_set_the_width() {
 #[test]
 fn the_wheel_scrolls_whole_rows_and_forgets_the_pointer() {
     let g = grid(1, (0..6).map(|i| app(&format!("{i}.exe"), None)).collect());
-    let mut popup = GridPopup::new(&g, &px(), (200, 176));
+    let mut popup = GridPopup::new(0, &g, &px(), (200, 176));
     assert!(!popup.scroll(120), "already at the top");
     popup.hover = Some(1);
     assert!(popup.scroll(-120));

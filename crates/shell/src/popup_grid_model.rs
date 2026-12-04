@@ -3,6 +3,7 @@
 use tessera_core::{Grid, Slot};
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)] // Folder pages: grid units 13 and 14.
 pub enum FolderContents {
     Loading,
     Loaded { items: Vec<Slot>, limited: bool },
@@ -13,7 +14,11 @@ pub enum FolderContents {
 pub enum PageKind {
     Grid,
     Group,
-    Folder { path: String, contents: FolderContents },
+    #[allow(dead_code)] // Built by grid unit 13.
+    Folder {
+        path: String,
+        contents: FolderContents,
+    },
 }
 
 /// Holds raw slots; unit 7 builds label, target, kind and icon source at open.
@@ -47,6 +52,7 @@ pub enum Activation {
 #[derive(Debug, Default)]
 pub struct Model {
     pages: Vec<Page>,
+    #[allow(dead_code)] // Counted by `open_folder` (grid unit 13).
     next_folder_token: u64,
 }
 
@@ -99,6 +105,7 @@ impl Model {
     pub fn has_back(&self) -> bool {
         self.pages.len() > 1
     }
+    #[allow(dead_code)] // Folder routing (grid unit 13).
     pub fn close(&mut self) {
         self.pages.clear();
     }
@@ -112,6 +119,7 @@ impl Model {
     }
 
     /// Open a folder page either from the current page or as a new root.
+    #[allow(dead_code)] // Folder routing (grid unit 13).
     pub fn open_folder(&mut self, label: String, path: String, with_back: bool, source_index: Option<usize>) -> u64 {
         self.next_folder_token = self.next_folder_token.checked_add(1).expect("folder token exhausted");
         let token = self.next_folder_token;
@@ -135,6 +143,7 @@ impl Model {
         token
     }
 
+    #[allow(dead_code)] // Folder pages (grid unit 14).
     pub fn set_folder_contents(&mut self, token: u64, contents: FolderContents) -> bool {
         let Some(page) = self.page_mut() else { return false };
         if page.folder_token != Some(token) {

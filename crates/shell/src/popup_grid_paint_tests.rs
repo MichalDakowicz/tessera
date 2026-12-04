@@ -77,7 +77,7 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
             });
             let (st, m) = (look.st, look.st.m);
             let font = look.caption(HFONT::default());
-            let mut grid = GridPopup::new(&cfg.grids[0], &m, (2000, 2000));
+            let mut grid = GridPopup::new(0, &cfg.grids[0], &m, (2000, 2000));
             grid.icons.load_fallbacks(m.tile_icon);
             let (w, h) = grid.layout.size;
             assert_eq!((w, h), (2 * m.tile_w + 2 * m.flyout_pad, 2 * m.tile_h + 2 * m.flyout_pad));
@@ -136,7 +136,7 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
             assert_eq!(GetPixel(canvas.dc, mid, first.face.top - m.focus_inner), behind);
 
             // Room for one row only: a thumb in the gutter.
-            let mut short = GridPopup::new(&cfg.grids[0], &m, (2000, m.tile_h + 2 * m.flyout_pad));
+            let mut short = GridPopup::new(0, &cfg.grids[0], &m, (2000, m.tile_h + 2 * m.flyout_pad));
             short.icons.load_fallbacks(m.tile_icon);
             let thumb = short.layout.thumb(&m).unwrap();
             let (w, h) = short.layout.size;

@@ -73,7 +73,10 @@ crates/shell   tessera.exe, the resident process.
   popup_grid_layout.rs  pure flyout tile geometry, reflow, scrolling and hit testing
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
-  popup_grid_open.rs  opening a grid popup (nothing calls it until bar cells activate)
+  popup_grid_open.rs  opening a grid popup from a bar cell; the same cell again closes it
+  popup_grid_input.rs  grid popup mouse, hover, tile tooltip and key handlers
+  popup_grid_state.rs  grid popup pointer, focus and activation state, no window needed
+  popup_grid_nav.rs  pure keyboard movement over grid tiles
   popup_grid_icons.rs  grid tile icons: fallbacks and a two-viewport cache with linear eviction
   popup_grid_load.rs  grid icon lookups, one per wake, queued behind input and paint
   popup_grid_paint.rs  grid tiles, hover and pressed faces, focus ring and scroll thumb

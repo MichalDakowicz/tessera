@@ -23,7 +23,7 @@ pub(crate) fn is_closing(hwnd: HWND) -> bool {
 }
 
 /// Release only this popup's capture, with no STATE borrow held: this sends WM_CAPTURECHANGED.
-unsafe fn release_capture(hwnd: HWND) {
+pub(crate) unsafe fn release_capture(hwnd: HWND) {
     if GetCapture() == hwnd {
         let _ = ReleaseCapture();
     }
@@ -31,7 +31,7 @@ unsafe fn release_capture(hwnd: HWND) {
 
 /// Close `hwnd` unless another path already does: fade it out, or destroy it at once when
 /// animations are off. Call with no STATE borrow held.
-unsafe fn close_once(hwnd: HWND) {
+pub(crate) unsafe fn close_once(hwnd: HWND) {
     release_capture(hwnd);
     if claim_close(hwnd) && !popover::motion::close(hwnd) {
         let _ = DestroyWindow(hwnd);
@@ -163,6 +163,9 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
     let input = matches!(msg, WM_KEYDOWN | WM_MOUSEFIRST..=WM_MOUSELAST);
     if input && (popover::motion::closing(hwnd) || superseded(hwnd)) {
         return LRESULT(0);
+    }
+    if let Some(done) = popup_grid_input::handle(hwnd, msg, wparam, lparam) {
+        return done;
     }
     match msg {
         // The next icon lookup, once input and paints have been handled.
@@ -332,6 +335,8 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
         }
         WM_DESTROY => {
             release_capture(hwnd);
+            // A tile's tip belongs to the popup.
+            tooltip::hide();
             popover::motion::stop(hwnd);
             if CLOSING.get() == hwnd {
                 CLOSING.set(HWND::default());

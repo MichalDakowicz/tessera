@@ -6,32 +6,46 @@ use popup_grid::GridPopup;
 use popup_open::{is_popup_open, open_mode, OpenMode, Opening};
 use popup_window::{Body, Placing};
 
-/// Open the popup for the configured grid `index`, anchored to the button's screen rect.
+/// Open the popup for the configured grid `index`, anchored to the button's screen rect, in place
+/// of any popup that is open (the new one is shown before the old closes). A click on the button
+/// of the grid whose popup is open closes it instead.
 ///
 /// # Safety
 ///
 /// `bar` must be the live bar window on the COM/GDI+-initialized UI thread, with no STATE borrow
 /// held.
-#[allow(dead_code)] // Bar cells call this once they activate (grid unit 8).
 pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
     let Some(_opening) = Opening::begin() else { return };
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
     let was_replacing = is_popup_open(previous);
     crate::pointer::hide_tip();
+    let open = was_replacing
+        .then(|| STATE.with(|s| s.borrow().popup_grid.as_ref().map(|g| (g.index, s.borrow().popup_anchor))))
+        .flatten();
+    if click(open, index, button) == Click::Close {
+        // Escape's path: the app that had the focus gets it back.
+        popup::cancel(previous);
+        return;
+    }
     let (edge, work) = popup_window::anchor_area(bar);
     let Some((look, mut grid, generation)) = STATE.with(|s| {
         let s = s.borrow();
         let grid = s.cfg.grids.get(index)?;
         let look = Look::new(&s);
-        let grid = GridPopup::new(grid, &look.st.m, available(work, look.st.m.gap));
+        let grid = GridPopup::new(index, grid, &look.st.m, available(work, look.st.m.gap));
         Some((look, Box::new(grid), s.pins_generation))
     }) else {
         return;
     };
     // The stock icon queries can pump messages: no borrow, and recheck the old popup after.
-    // (Grid unit 8: recheck the invoking button's rect here too, as the bar may have moved.)
     grid.icons.load_fallbacks(look.st.m.tile_icon);
     if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {
+        return;
+    }
+    // The bar may have moved or laid its buttons out again meanwhile: the content was made for
+    // the button as it was (a reload that changed the grids is caught by the generation in
+    // `popup_window::show`).
+    if input::button_screen_rect(bar, Kind::Grid(index)) != Some(button) {
         return;
     }
     let (width, height) = grid.layout.size;
@@ -40,6 +54,23 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
     // Without a slide, get the fallback icons on screen before the shell loads start.
     let _ = UpdateWindow(p);
     popup_grid_load::request(p);
+}
+
+/// What a click on a grid button does about the popup that is open.
+#[derive(Debug, PartialEq, Eq)]
+enum Click {
+    Open,
+    Close,
+}
+
+/// `open` is the grid and anchor of the live popup, if it is a grid popup. The same button again
+/// closes it; any other button, or another kind of popup, is replaced by the grid's own.
+fn click(open: Option<(usize, RECT)>, index: usize, button: RECT) -> Click {
+    if open == Some((index, button)) {
+        Click::Close
+    } else {
+        Click::Open
+    }
 }
 
 /// The largest client size: the work area less the placement gap on every side, by the same
@@ -58,6 +89,15 @@ mod tests {
 
     const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn the_same_button_closes_and_any_other_replaces() {
+        let at = rect(100, 600, 140, 640);
+        assert_eq!(click(Some((2, at)), 2, at), Click::Close);
+        assert_eq!(click(Some((2, at)), 3, rect(150, 600, 190, 640)), Click::Open, "another grid");
+        assert_eq!(click(Some((2, at)), 2, rect(150, 600, 190, 640)), Click::Open, "the button moved");
+        assert_eq!(click(None, 2, at), Click::Open, "a row popup or none is open");
     }
 
     #[test]
