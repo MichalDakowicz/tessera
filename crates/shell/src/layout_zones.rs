@@ -1,6 +1,7 @@
 //! Space reservations along the visible bar's reading axis.
 
 use super::{scale, LayoutIn};
+use crate::overflow::icon_slots;
 
 // The status cluster will reserve space here, immediately before the clock.
 const STATUS_LEN: i32 = 0;
@@ -9,6 +10,7 @@ pub(super) struct Zones {
     pub start: bool,
     pub leading: usize,
     pub trailing: usize,
+    pub more: bool,
     pub tray_pos: i32,
     pub middle_offset: i32,
     pub middle_avail: i32,
@@ -26,25 +28,45 @@ impl Zones {
         let start = i.show_start && end - pad >= bw;
         let start_len = if start { bw } else { 0 };
         let after_start = if start { gap } else { 0 };
-        let count = |n: usize, avail: i32| {
-            if avail < bw {
-                0
-            } else {
-                n.min(((avail + gap) / (bw + gap)) as usize)
-            }
+        let cells = |n: usize| n as i32 * bw + n.saturating_sub(1) as i32 * gap;
+        let front = |n| start_len + if n > 0 { after_start + cells(n) } else { 0 };
+        let front_gap = |n| if n > 0 { region_gap } else { after_start };
+        let back = |n| if n > 0 { region_gap + cells(n) } else { 0 };
+        let avail = end - pad;
+        let middle = |l, t| avail - front(l) - front_gap(l) - back(t);
+        let middle_count = i.pins + i.wins;
+        let all_fit = if middle_count > 0 {
+            cells(middle_count) <= middle(leading, trailing)
+        } else {
+            // With an empty middle, the front touches the tray with just one gap.
+            let tray = if trailing > 0 { front_gap(leading) + cells(trailing) } else { 0 };
+            front(leading) + tray <= avail
         };
-        let len = |n: usize| n as i32 * bw + (n as i32 - 1).max(0) * gap;
+        let more = !all_fit && middle(0, 0) >= bw;
+        let (leading, trailing) = if all_fit {
+            (leading, trailing)
+        } else if more {
+            // Reserve More first. Each adjacent region adds its cells and one region gap.
+            let trailing = trailing.min(icon_slots(middle(0, 0) - bw - region_gap, bw, gap));
+            let leading = leading.min(icon_slots(middle(0, trailing) - bw - region_gap, bw, gap));
+            (leading, trailing)
+        } else {
+            (0, 0)
+        };
 
-        // Bound both regions for tiny bars. More's shared reservation is a separate fit step.
-        let trailing = count(trailing, end - pad - start_len - after_start);
-        let tray_pos = end - len(trailing);
-        let middle_end = tray_pos - if trailing > 0 { region_gap } else { 0 };
-        let leading = count(leading, middle_end - pad - start_len - after_start);
-        let leading_len = start_len + if leading > 0 { after_start + len(leading) } else { 0 };
-        let middle_offset = leading_len + if leading > 0 { region_gap } else { after_start };
-        let middle_avail = middle_end - pad - middle_offset;
-
-        Self { start, leading, trailing, tray_pos, middle_offset, middle_avail, pad, gap, region_gap, leading_len }
+        Self {
+            start,
+            leading,
+            trailing,
+            more,
+            tray_pos: end - cells(trailing),
+            middle_offset: front(leading) + front_gap(leading),
+            middle_avail: middle(leading, trailing),
+            pad,
+            gap,
+            region_gap,
+            leading_len: front(leading),
+        }
     }
 
     pub(super) fn origin(&self, total: i32, middle_len: i32, centered: bool) -> i32 {
