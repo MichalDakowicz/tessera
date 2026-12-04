@@ -33,8 +33,12 @@ pub(crate) unsafe fn release_capture(hwnd: HWND) {
 /// animations are off. Call with no STATE borrow held.
 pub(crate) unsafe fn close_once(hwnd: HWND) {
     release_capture(hwnd);
-    if claim_close(hwnd) && !popover::motion::close(hwnd) {
-        let _ = DestroyWindow(hwnd);
+    if claim_close(hwnd) {
+        // A pending icon wake must not outlive the start of the close.
+        popup_grid_load::stop(hwnd);
+        if !popover::motion::close(hwnd) {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 }
 
@@ -48,6 +52,7 @@ pub(crate) unsafe fn cancel(hwnd: HWND) {
     }
     release_capture(hwnd);
     if claim_close(hwnd) {
+        popup_grid_load::stop(hwnd);
         let prev = STATE.with(|s| std::mem::take(&mut s.borrow_mut().popup_focus));
         focus::hand_back(prev, focus::Close::Cancel);
         // Handing focus back pumps messages, which may have destroyed the popup.
