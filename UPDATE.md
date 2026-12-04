@@ -8,7 +8,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Opens a tile popup from grids beside Start or the tray, with keyboard, hover and launch
 - Keeps More from opening an unrelated popup when only adjacent grids overflow
 - Closes an open popup and returns focus when you click a More button with nothing to list
-- Closes an open popup and returns focus when you click a grid folder button on the bar
+- Closes a grid's tile popup and returns focus when you click its folder button again
 - A quick second Start click keeps the menu closed even if the pointer moves
 - Enter while Start slides in opens the result when ready unless IME composition begins
 - Pinned tiles in Start show a placeholder until their icon is ready
