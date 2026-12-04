@@ -38,6 +38,7 @@ crates/shell   tessera.exe, the resident process.
   clock.rs       locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
   input.rs       hit testing and left clicks
+  input_tests.rs  popup bar-press routing unit tests
   pointer.rs     hover and pressed state of bar buttons, targeted button repaints
   track.rs       outstanding `TrackMouseEvent` hover and leave request flags
   tip_text.rs    pure bar tooltip text selection, sizing and placement

@@ -7,6 +7,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - A quick second click on the Start button no longer reopens the menu you just closed
 - Pressing Enter while Start is still sliding in opens the result once the menu is ready
 - Pinned icons in Start no longer change picture after the menu has opened
+- Returns focus to the previous app when a blank taskbar or clock click closes a popup
 - Keeps the Start menu slide smooth while app icons and search results load
 - Keeps taskbar popups from flashing when you click the same or another group
 - Start and taskbar popups slide in from the bar and fade out, unless Windows animations are off
