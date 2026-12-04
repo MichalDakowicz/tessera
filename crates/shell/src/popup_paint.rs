@@ -2,6 +2,7 @@
 //! resolved popover style (flyout fill, rounded hover and pressed rows, Body text, scroll thumb).
 
 use super::*;
+use crate::popover::corners;
 
 pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
@@ -15,7 +16,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let spec = STATE.with(|s| {
         let s = s.borrow();
         match s.popup_look.as_ref() {
-            Some(l) => material::popover_spec(&s, &l.st, l.framed, l.st.c.flyout),
+            Some(l) => material::popover_spec(&s, &l.st, l.outline, l.st.c.flyout),
             None => material::spec(&s, false),
         }
     });
@@ -62,7 +63,7 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                         g.fill(&r, rgb(hover_fill).0, None, rows.radius);
                     }
                     if let Some(t) = thumb {
-                        g.fill(&t, rgb(p.scroll_thumb).0, None, rows.thumb_w / 2);
+                        g.fill(&t, rgb(p.scroll_thumb).0, None, corners::cap(rows.radius, rows.thumb_w));
                     }
                 }
             }
@@ -99,6 +100,8 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                     row(i, icon, s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(img), label);
                 }
             }
+            // Last, over the rows and thumb. The alpha path draws it into the frame instead.
+            look.outline.draw(hdc, &c, rgb(p.border), frame.alpha());
             SelectObject(hdc, old);
         });
     }

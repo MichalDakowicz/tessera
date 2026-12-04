@@ -7,7 +7,7 @@
 use super::start_home::{selectable, Home, Line, Slot};
 use super::start_tiles::{fit_ring, item, rfill};
 use super::*;
-use crate::popover::Px;
+use crate::popover::{corners, Px};
 
 const EMPTY_PINS: &str = "Pin items with a Start menu grid in tessera settings";
 const EMPTY_RECENT: &str = "Files you open show up here";
@@ -15,9 +15,9 @@ const MORE: [&str; 2] = ["Show all", "Show less"];
 /// Chevron right ("Show all") and up ("Show less").
 const CHEVRON: [&str; 2] = ["\u{E76C}", "\u{E70E}"];
 
-/// The action's inner padding, and the gap between its label and chevron.
-fn more_pad(item_radius: i32) -> i32 {
-    item_radius * 2
+/// The action's padding on each side, and the gap between its label and chevron.
+fn more_pad(item_pad: i32) -> i32 {
+    item_pad * 2
 }
 
 fn chevron_gap(chevron: i32) -> i32 {
@@ -28,7 +28,7 @@ fn chevron_gap(chevron: i32) -> i32 {
 pub(super) unsafe fn more_widths(p: &Px, caption: HFONT, chevron: HFONT) -> [i32; 2] {
     let w = |i: usize| {
         let label = wins::text_px(caption, MORE[i]) + chevron_gap(p.chevron) + wins::text_px(chevron, CHEVRON[i]);
-        label + more_pad(p.item_radius) * 2
+        label + more_pad(p.item_pad) * 2
     };
     [w(0), w(1)]
 }
@@ -80,7 +80,7 @@ pub(super) unsafe fn fills(
         item(g, mem, &r, colour.map(rgb), ring, &h.m);
     }
     if let Some(r) = thumb_rect(h, scroll) {
-        rfill(g, mem, &r, rgb(k.scroll_thumb), None, h.m.thumb_w / 2);
+        rfill(g, mem, &r, rgb(k.scroll_thumb), None, corners::cap(h.m.radius, h.m.thumb_w));
     }
 }
 

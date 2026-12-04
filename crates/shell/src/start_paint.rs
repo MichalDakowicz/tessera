@@ -55,8 +55,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     }
     let spec = STATE.with(|s| {
         let s = s.borrow();
-        let look = START.with(|st| st.borrow().as_ref().map(|st| (st.look.st, st.look.framed)));
-        look.and_then(|(st, framed)| material::popover_spec(&s, &st, framed, st.c.surface))
+        let look = START.with(|st| st.borrow().as_ref().map(|st| (st.look.st, st.look.outline)));
+        look.and_then(|(st, outline)| material::popover_spec(&s, &st, outline, st.c.surface))
     });
     let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
     let mem = frame.mem;
@@ -103,13 +103,15 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 bands(mem, &c, &m, band, divider);
                 let field = field_rect(&c, &m);
                 let mut g = logo::Round::new(mem);
-                start_tiles::rfill(&mut g, mem, &field, rgb(k.field), Some(rgb(k.field_edge)), m.field_h / 2);
+                start_tiles::rfill(&mut g, mem, &field, rgb(k.field), Some(rgb(k.field_edge)), m.field_radius);
                 start_footer::fills(&mut g, mem, &c, &m, &s, st);
                 drop(g);
                 SelectObject(mem, pick(look.fonts.glyph, fallback).into());
                 SetTextColor(mem, rgb(k.field_text_tertiary));
                 text(mem, SEARCH_GLYPH, &mut glyph_rect(&field, &m), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 start_footer::paint(mem, &c, &m, &s, st, fallback);
+                // Last, over the bands. The alpha path draws it into the frame instead.
+                look.outline.draw(mem, &c, rgb(k.border), frame.alpha());
                 SelectObject(mem, old);
             });
         });

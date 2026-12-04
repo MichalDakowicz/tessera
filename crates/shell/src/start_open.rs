@@ -129,7 +129,7 @@ unsafe fn create(bar: HWND, button: RECT) -> Option<(HWND, HWND, SearchSort, Vec
         return None;
     };
     // No borrow is held: the frame change sends messages to the (stateless) menu window.
-    look.framed = material::apply_popover(win, &look.st, look.st.c.surface);
+    look.outline = material::apply_popover(win, &look.st, look.st.c.surface);
     // `WS_BORDER` on the opaque path takes its width from the client area: grow the window so
     // the client keeps the style's size, and place it again at that size.
     let (ow, oh) = outer_size(win, at.right - at.left, at.bottom - at.top);

@@ -82,6 +82,20 @@ fn item_rects_follow_the_style() {
 }
 
 #[test]
+fn show_all_padding_does_not_follow_the_corner_radius() {
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..tessera_core::WINDOWS.metrics };
+        let m = Metrics::new(&crate::popover::Px::new(&style, 96));
+        let h = Home::new(
+            &CLIENT,
+            &m,
+            Counts { pins: 20, expanded: false, recent: 5, lines: 10, more_w: 80, rec_on: true },
+        );
+        assert_eq!(h.rect(Slot::More, 0), rect(506, 89, 586, 117), "radius {item_radius}");
+    }
+}
+
+#[test]
 fn only_slots_on_screen_are_visible() {
     let h = home(20, false, 5, 10);
     assert_eq!(h.visible(0), 0..20);

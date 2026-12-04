@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use super::*;
+use crate::popover::corners;
 
 /// A rounded fill of `r` in `colour` with an optional 1 px `edge`, through the pass's GDI+
 /// graphics; a square GDI fill when GDI+ is not available.
@@ -37,7 +38,8 @@ pub(super) fn fit_ring(r: RECT, view_top: i32, view_bottom: i32, m: &Metrics) ->
 }
 
 /// An item's hover or pressed `fill`, inside the Fluent focus ring when `ring` (outer colour,
-/// then the surface colour the item sits on) is given: the ring lies outside the item.
+/// then the surface colour the item sits on) is given: the ring lies outside the item. A square
+/// item gets a square ring.
 pub(super) unsafe fn item(
     g: &mut Option<logo::Round>,
     mem: HDC,
@@ -48,8 +50,8 @@ pub(super) unsafe fn item(
 ) {
     if let Some((outer, inner)) = ring {
         let grow = |by: i32| RECT { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by };
-        rfill(g, mem, &grow(m.ring + m.ring_gap), outer, None, m.radius + m.ring + m.ring_gap);
-        rfill(g, mem, &grow(m.ring_gap), inner, None, m.radius + m.ring_gap);
+        rfill(g, mem, &grow(m.ring + m.ring_gap), outer, None, corners::ring(m.radius, m.ring + m.ring_gap));
+        rfill(g, mem, &grow(m.ring_gap), inner, None, corners::ring(m.radius, m.ring_gap));
     }
     if let Some(f) = fill {
         rfill(g, mem, r, f, None, m.radius);
@@ -86,7 +88,7 @@ pub(super) unsafe fn fills(
         let box_r = if ring.is_some() { fit_ring(r, m.band, footer_rect(c, m).top, m) } else { r };
         item(g, mem, &box_r, colour.map(rgb), ring, m);
         if selected {
-            rfill(g, mem, &pill_rect(&box_r, m), rgb(k.accent_mark), None, m.pill_w / 2);
+            rfill(g, mem, &pill_rect(&box_r, m), rgb(k.accent_mark), None, corners::cap(m.radius, m.pill_w));
         }
     }
 }

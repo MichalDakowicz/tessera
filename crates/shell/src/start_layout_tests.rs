@@ -38,6 +38,30 @@ fn tile_parts_sit_where_windows_puts_them() {
 }
 
 #[test]
+fn padding_does_not_follow_the_corner_radius() {
+    let tile = rect(32, 128, 128, 212);
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..WINDOWS.metrics };
+        let m = Metrics::new(&Px::new(&style, 96));
+        assert_eq!((m.radius, m.item_pad), (i32::from(item_radius), 4));
+        assert_eq!(tile_label_rect(&tile, &m), rect(36, 180, 124, 212));
+    }
+}
+
+#[test]
+fn built_styles_keep_their_pixels_at_every_dpi() {
+    for d in [&WINDOWS, &tessera_core::COMPACT] {
+        for dpi in 96..=480 {
+            let p = Px::new(&d.metrics, dpi);
+            let m = Metrics::new(&p);
+            // The search pill stays fully round; the paddings equal what they were borrowed from.
+            assert_eq!(m.field_radius.min(m.field_h / 2), m.field_h / 2, "{dpi}");
+            assert_eq!((m.item_pad, m.user_pad), (p.item_radius, p.gap), "{dpi}");
+        }
+    }
+}
+
+#[test]
 fn rows_span_the_content_columns() {
     let (m, c) = (sample(), CLIENT);
     let r = row_rect(0, &c, &m);

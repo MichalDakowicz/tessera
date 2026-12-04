@@ -181,8 +181,8 @@ impl Home {
         let m = &self.m;
         let (left, top, w, h) = match s {
             Slot::More => {
-                let right = self.more_text_right() + m.radius * 2;
-                (right - self.more_w, self.pin_head - m.radius, self.more_w, m.header_h + m.radius * 2)
+                let right = self.more_text_right() + m.item_pad * 2;
+                (right - self.more_w, self.pin_head - m.item_pad, self.more_w, m.header_h + m.item_pad * 2)
             }
             Slot::Tile(i) => {
                 let (col, row) = ((i % self.cols) as i32, (i / self.cols) as i32);
