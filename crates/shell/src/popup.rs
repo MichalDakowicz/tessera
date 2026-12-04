@@ -325,6 +325,8 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+            // A tile's tip must not outlive the popup's close fade.
+            tooltip::hide();
             cancel(hwnd);
             LRESULT(0)
         }

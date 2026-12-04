@@ -42,6 +42,10 @@ pub(crate) unsafe fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
     if !STATE.with(|s| s.borrow().popup_hwnd == hwnd && s.borrow().popup_grid.is_some()) {
         return None;
     }
+    // A fading popup takes no hover: its tile tip must not appear or linger.
+    if matches!(msg, WM_MOUSEHOVER | WM_MOUSELEAVE) && popover::motion::closing(hwnd) {
+        return Some(LRESULT(0));
+    }
     match msg {
         WM_MOUSEMOVE => moved(hwnd, point(lparam), wparam.0 & 1 != 0),
         WM_LBUTTONDOWN => pressed(hwnd, point(lparam)),
@@ -120,6 +124,7 @@ unsafe fn released(hwnd: HWND, p: POINT) {
 /// handed back. Call with no STATE borrow held.
 unsafe fn launch(hwnd: HWND, slot: &Slot) {
     let Some(path) = launch_path(slot) else { return };
+    tooltip::hide();
     popup::close_once(hwnd);
     let path = wide(path);
     ShellExecuteW(None, w!("open"), PCWSTR(path.as_ptr()), None, None, SW_SHOWNORMAL);
