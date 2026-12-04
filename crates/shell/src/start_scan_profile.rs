@@ -31,10 +31,11 @@ pub(in super::super) enum Phase {
     RecentGetPath,
     RecentResolve,
     RecentPath,
+    RecentListing,
 }
 
 thread_local! {
-    static TIMINGS: Cell<[(Duration, usize); 9]> = const { Cell::new([(Duration::ZERO, 0); 9]) };
+    static TIMINGS: Cell<[(Duration, usize); 10]> = const { Cell::new([(Duration::ZERO, 0); 10]) };
 }
 
 pub(in super::super) struct Timing(Phase, Instant);
@@ -101,7 +102,7 @@ fn scan(run: usize, paths: Vec<String>, recent_px: Option<i32>, avatar_px: Optio
     let picture_time = picture_start.elapsed();
     let elapsed = start.elapsed();
     let end_cpu = process_cpu();
-    let [properties, localized, apps, targets, icons, load, get_path, resolve, checks] = TIMINGS.get();
+    let [properties, localized, apps, targets, icons, load, get_path, resolve, checks, listing] = TIMINGS.get();
 
     let mut index_hash = DefaultHasher::new();
     for entry in &index {
@@ -127,10 +128,11 @@ fn scan(run: usize, paths: Vec<String>, recent_px: Option<i32>, avatar_px: Optio
         index_hash.finish()
     );
     println!(
-        "  recent={:.2} cpu={:.2} targets={:.2} load={:.2} ({}) get_path={:.2} ({}) resolve={:.2} ({}) \
+        "  recent={:.2} cpu={:.2} listing={:.3} targets={:.2} load={:.3} ({}) get_path={:.3} ({}) resolve={:.3} ({}) \
          local_checks={:.2} ({}) icons={:.2} entries={} hash={:016x} picture={:.2} cpu={:.2} bytes={}",
         ms(recent_time),
         ms(index_cpu - cpu),
+        ms(listing.0),
         ms(targets.0),
         ms(load.0),
         load.1,

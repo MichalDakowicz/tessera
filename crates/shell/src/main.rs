@@ -3,8 +3,8 @@
 //!
 //! Efficiency rules (see PERF.md): no polling and no resident background threads. The
 //! loop blocks in the kernel until a window message, a shell-hook event or a
-//! config-file change arrives. The only timer is one tick per minute for the
-//! clock.
+//! config or Windows pin change arrives. Recovery uses a one-shot timer while
+//! a watch is unavailable or the startup config is locked.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -35,6 +35,7 @@ mod bar_layout;
 mod bar_paint_bench;
 mod cfg;
 mod clock;
+mod dark_menu;
 mod dpi;
 mod events;
 mod focus;
@@ -71,6 +72,8 @@ mod theme;
 mod tip_text;
 mod tooltip;
 mod track;
+mod watch;
+mod watch_retry;
 mod winpins;
 mod wins;
 
@@ -249,6 +252,8 @@ thread_local! {
 }
 
 fn main() -> Result<()> {
+    // SAFETY: this is the owning UI thread. COM and GDI+ are initialized before
+    // using the live bar, and STATE borrows end before any message-pumping calls.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ =
@@ -285,82 +290,30 @@ fn main() -> Result<()> {
         tooltip::create(hwnd);
         logo::startup();
         dpi::init(hwnd);
-        apply_config(hwnd, load_config().unwrap_or_default(), true);
+        let mut watches = watch::Watches::new();
+        let config = startup_config().unwrap_or_else(|StartupLocked| {
+            watches.startup_locked();
+            Config::default()
+        });
+        watches.set_pin_sync(config.taskbar.sync_windows_pins);
+        apply_config(hwnd, config, true);
+        dark_menu::sync(STATE.with(|s| s.borrow().pal.dark));
         events::start(hwnd);
         material::apply(hwnd, true);
 
-        // Wake on config changes without a thread or a timer.
-        let dir = config_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let dir_w = wide(&dir.to_string_lossy());
-        let mut watch = FindFirstChangeNotificationW(
-            PCWSTR(dir_w.as_ptr()),
-            false,
-            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
-        )
-        .ok();
-        // Also wake when the Windows taskbar pins change, so synced pins follow.
-        let mut win_pins = winpins::Watch::new();
-        let mut handles: Vec<HANDLE> = watch.iter().copied().collect();
-        if let Some(w) = &win_pins {
-            handles.extend(w.handles());
-        }
-
         let mut msg = MSG::default();
         'outer: loop {
-            let r = MsgWaitForMultipleObjects(Some(&handles), false, INFINITE, QS_ALLINPUT);
-            if wait_failed(r.0, handles.len()) {
-                let block = block_after_wait_failure(handles.len());
-                handles.clear();
-                if let Some(h) = watch.take() {
-                    let _ = FindCloseChangeNotification(h);
-                }
-                win_pins = None;
-                if block {
-                    let result = GetMessageW(&mut msg, None, 0, 0).0;
-                    if result <= 0 {
-                        break 'outer;
+            match watches.wait(hwnd) {
+                watch::Wake::Again => continue,
+                watch::Wake::Messages => {}
+                watch::Wake::Block => {
+                    // With no watch handles, block on messages (including recovery).
+                    if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
+                        break;
                     }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
-                continue;
-            }
-            // Retry once per successful wake; no timer or retry loop is needed.
-            // A failed retry waits for another event before trying again.
-            let old_count = handles.len();
-            let idx = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
-            if watch.is_none() {
-                watch = FindFirstChangeNotificationW(
-                    PCWSTR(dir_w.as_ptr()),
-                    false,
-                    FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
-                )
-                .ok();
-                if let Some(h) = watch {
-                    handles.push(h);
-                    reload(hwnd); // Pick up changes made while the watch was unavailable.
-                }
-            }
-            if idx < old_count {
-                let h = handles[idx];
-                if Some(h) == watch {
-                    if FindNextChangeNotification(h).is_err() {
-                        handles.retain(|&item| item != h);
-                        let _ = FindCloseChangeNotification(h);
-                        watch = None;
-                    }
-                    reload(hwnd);
-                } else {
-                    if win_pins.as_ref().is_some_and(|w| !w.rearm(h)) {
-                        if let Some(w) = win_pins.take() {
-                            let old = w.handles();
-                            handles.retain(|item| !old.contains(item));
-                        }
-                    }
-                    reload_pins(hwnd);
-                }
-                continue;
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -370,9 +323,8 @@ fn main() -> Result<()> {
                 DispatchMessageW(&msg);
             }
         }
-        if let Some(h) = watch {
-            let _ = FindCloseChangeNotification(h);
-        }
+        watch_retry::sync_timer(hwnd, None);
+        drop(watches);
         let pins = STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.invalidate_layout();
@@ -388,25 +340,4 @@ fn main() -> Result<()> {
         logo::shutdown();
     }
     Ok(())
-}
-
-fn block_after_wait_failure(count: usize) -> bool {
-    count == 0
-}
-
-// WAIT_FAILED or an abandoned handle cannot be safely retried.
-fn wait_failed(result: u32, count: usize) -> bool {
-    result == u32::MAX || (result >= 0x80 && (result - 0x80) < count as u32)
-}
-
-#[cfg(test)]
-mod wait_tests {
-    #[test]
-    fn retires_failed_or_abandoned_waits() {
-        assert!(super::block_after_wait_failure(0));
-        assert!(!super::block_after_wait_failure(2));
-        assert!(super::wait_failed(u32::MAX, 2));
-        assert!(super::wait_failed(0x81, 2));
-        assert!(!super::wait_failed(2, 2));
-    }
 }

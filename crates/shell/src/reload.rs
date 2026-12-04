@@ -6,31 +6,6 @@ use super::*;
 use crate::reload_diff::Diff;
 use crate::reload_diff::{diff, logo_op, LogoOp};
 
-/// The config file changed: apply it if it is different from the current one.
-/// A file that exists but cannot be read keeps the current config.
-///
-/// # Safety
-///
-/// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
-pub(crate) unsafe fn reload(hwnd: HWND) {
-    if let Some(cfg) = load_config() {
-        apply_config(hwnd, cfg, false);
-    }
-}
-
-/// The Windows pins changed: with pin sync on they must be rebuilt even if config.json did
-/// not; with it off they are not shown, so this is an ordinary reload.
-///
-/// # Safety
-///
-/// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow held.
-pub(crate) unsafe fn reload_pins(hwnd: HWND) {
-    if let Some(cfg) = load_config() {
-        let force = cfg.taskbar.sync_windows_pins;
-        apply_config(hwnd, cfg, force);
-    }
-}
-
 fn next_generation(generation: u64) -> u64 {
     generation.wrapping_add(1)
 }
@@ -84,6 +59,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         }
         (icon_px(&s), logo_px(&s), s.img_px)
     });
+    dark_menu::sync(pal.dark);
     if dragging {
         // Pin indexes changed under the drag. No borrow is held: this sends WM_CAPTURECHANGED.
         let _ = ReleaseCapture();
