@@ -6,8 +6,9 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use windows::Win32::System::WindowsProgramming::DRIVE_REMOTE;
-
+use super::cfg::path_probe::is_fixed;
+#[cfg(test)]
+use super::cfg::path_probe::is_network_with;
 use super::start_search::APPS_FOLDER;
 use super::*;
 
@@ -84,39 +85,6 @@ impl Icon {
     }
 }
 
-/// Whether `path` points to a network location: a UNC path (`\\server\share`, `//server/share`,
-/// `\\?\UNC\...`, `\\.\UNC\...`) or a drive letter whose `drive_type` reports `DRIVE_REMOTE`.
-fn is_network_with(path: &str, drive_type: impl FnOnce([u16; 4]) -> u32) -> bool {
-    let b = path.as_bytes();
-    let sep = |c: u8| c == b'\\' || c == b'/';
-    if b.len() >= 2 && sep(b[0]) && sep(b[1]) {
-        if b.len() >= 4 && matches!(b[2], b'?' | b'.') && sep(b[3]) {
-            let rest = &b[4..];
-            if rest.len() >= 4 && rest[..3].eq_ignore_ascii_case(b"UNC") && sep(rest[3]) {
-                return true;
-            }
-            return drive_letter_root(rest).is_some_and(|root| drive_type(root) == DRIVE_REMOTE);
-        }
-        return true;
-    }
-    drive_letter_root(b).is_some_and(|root| drive_type(root) == DRIVE_REMOTE)
-}
-
-/// Terminated drive root (`"X:\"`) when `b` starts with an ASCII drive letter and `:`.
-fn drive_letter_root(b: &[u8]) -> Option<[u16; 4]> {
-    let d = b.first().copied().filter(u8::is_ascii_alphabetic)?;
-    (b.get(1) == Some(&b':')).then_some([u16::from(d.to_ascii_uppercase()), u16::from(b':'), u16::from(b'\\'), 0])
-}
-
-/// Whether `path` is on a network share or mapped network drive, where shell icon extraction on
-/// the UI thread could block on an unreachable server.
-fn is_network_path(path: &str) -> bool {
-    is_network_with(path, |root| {
-        // SAFETY: `root` is a NUL-terminated "X:\" string that outlives the call.
-        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) }
-    })
-}
-
 /// Whether `path` is a Windows shortcut (`.lnk`), whose `SHGetFileInfoW` icon carries the
 /// shortcut-arrow overlay.
 fn is_shortcut(path: &str) -> bool {
@@ -125,7 +93,7 @@ fn is_shortcut(path: &str) -> bool {
 
 /// A row's fallback icon when the shell item image is unavailable: the stock application icon
 /// for `.lnk` shortcuts (avoiding the shortcut-arrow overlay from `SHGetFileInfoW`), or the
-/// file's icon / stock folder or document icon for other items.
+/// file's icon / stock folder or document icon for other items on fixed drives.
 unsafe fn row_fallback_icon(path: &str) -> HICON {
     if is_shortcut(path) {
         return stock_icon(SIID_APPLICATION);
@@ -135,7 +103,13 @@ unsafe fn row_fallback_icon(path: &str) -> HICON {
     if !icon.is_invalid() {
         return icon;
     }
-    stock_icon(if p.is_dir() { SIID_FOLDER } else { SIID_DOCNOASSOC })
+    stock_icon(if !is_fixed(p) {
+        SIID_APPLICATION
+    } else if p.is_dir() {
+        SIID_FOLDER
+    } else {
+        SIID_DOCNOASSOC
+    })
 }
 
 /// A result row's icon: the shell image for apps, the file's icon for files and folders, scaled
@@ -153,7 +127,6 @@ pub(super) unsafe fn load_row(path: &str, px: i32) -> Icon {
             Some(img) => Icon(Some(img)),
             None => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         },
-        None if is_network_path(path) => Icon::from_hicon(stock_icon(SIID_APPLICATION), px),
         // The shell item image has no shortcut-arrow overlay, which `SHGetFileInfo` adds to a
         // `.lnk`; on failure, `.lnk` uses the stock app icon while other files use `SHGetFileInfo`.
         None => match shellimg::from_path(Path::new(path), px) {
@@ -175,15 +148,7 @@ pub(super) unsafe fn tile(hwnd: HWND, target: &str, px: i32) -> Option<Rc<Icon>>
 pub(super) unsafe fn load_tile(target: &str, px: i32) -> Icon {
     match target.strip_prefix(APPS_FOLDER) {
         Some(id) => Icon(shellimg::from_aumid(id, px)),
-        None if is_network_path(target) => Icon(None),
-        None => {
-            let p = resolve(target);
-            if is_network_path(&p.to_string_lossy()) {
-                Icon(None)
-            } else {
-                Icon(shellimg::from_path(&p, px))
-            }
-        }
+        None => Icon(shellimg::from_path(&resolve(target), px)),
     }
 }
 

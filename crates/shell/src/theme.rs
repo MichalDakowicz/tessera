@@ -87,7 +87,7 @@ pub(crate) unsafe fn resolve_palette(cfg: &Config) -> Palette {
 /// # Safety
 ///
 /// `hwnd` must be the live bar window on the UI thread; no `STATE` borrow is held across
-/// `material::apply_all` or `start::retheme`.
+/// `dark_menu::sync`, `material::apply_all`, or `start::retheme`.
 pub(crate) unsafe fn retheme(hwnd: HWND) {
     let pal = STATE.with(|s| resolve_palette(&s.borrow().cfg));
     STATE.with(|s| {
@@ -97,6 +97,7 @@ pub(crate) unsafe fn retheme(hwnd: HWND) {
             s.invalidate_layout();
         }
     });
+    dark_menu::sync(pal.dark);
     // The Acrylic tint and the dark-mode attribute follow the palette.
     material::apply_all(hwnd);
     let _ = InvalidateRect(Some(hwnd), None, false);

@@ -22,6 +22,8 @@ pub fn appearance(ui: &mut egui::Ui, t: &mut Theme, system_dark: bool) -> bool {
             });
             c
         });
+        c |= row(ui, "Popover style", |ui| popover_combo(ui, "popover_style", &mut t.popover_style));
+        hint(ui, "Start menu and taskbar popups");
         c
     });
     let pal = palette(t, system_dark, None);

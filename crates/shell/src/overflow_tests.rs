@@ -4,6 +4,9 @@ use crate::layout::tests::{base, rects};
 use crate::layout::{compute, LayoutIn};
 use crate::{Anchor, Edge, Kind};
 
+#[path = "overflow_adjacent_tests.rs"]
+mod adjacent;
+
 fn titled(w: i32) -> LayoutIn {
     // The second pin runs; it and both windows have 60 px titles.
     LayoutIn { w, labels: true, pins: 2, titles: vec![0, 60, 60, 60], wins: 2, ..base() }
