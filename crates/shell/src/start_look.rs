@@ -11,6 +11,8 @@ pub(super) struct StartLook {
     pub(super) fonts: Fonts,
     /// Who outlines the window.
     pub(super) outline: Outline,
+    /// The backdrop the menu window got, which its paint follows.
+    pub(super) backdrop: tessera_core::Backdrop,
     /// Line height of the caption font, for the two stacked lines of a result row.
     pub(super) caption_h: i32,
     /// The edit control's background, in the style's field colour.
@@ -32,6 +34,7 @@ impl StartLook {
             st,
             fonts,
             outline: Outline::default(),
+            backdrop: material::backdrop(s),
             caption_h,
             brush: CreateSolidBrush(rgb(st.c.field)),
             more_w,
@@ -72,7 +75,7 @@ pub(crate) fn field_colours() -> (u32, u32) {
 pub(crate) unsafe fn apply_material() {
     let Some(win) = START.with(|st| st.borrow().as_ref().map(|st| st.win)) else { return };
     let mut look = STATE.with(|s| StartLook::new(&s.borrow()));
-    look.outline = material::apply_popover(win, &look.st, look.st.c.surface);
+    (look.outline, look.backdrop) = material::apply_popover(win, &look.st, look.st.c.surface);
     let font = STATE.with(|s| pick(look.fonts.body, s.borrow().font));
     // The frame change sends messages; a menu closed meanwhile drops the new look here.
     let (edit, old) = START.with(|st| match st.borrow_mut().as_mut().filter(|st| st.win == win) {

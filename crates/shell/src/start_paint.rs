@@ -55,8 +55,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     }
     let spec = STATE.with(|s| {
         let s = s.borrow();
-        let look = START.with(|st| st.borrow().as_ref().map(|st| (st.look.st, st.look.outline)));
-        look.and_then(|(st, outline)| material::popover_spec(&s, &st, outline, st.c.surface))
+        let look = START.with(|st| st.borrow().as_ref().map(|st| (st.look.st, st.look.outline, st.look.backdrop)));
+        look.and_then(|(st, outline, got)| material::popover_spec(&s, &st, outline, st.c.surface, got))
     });
     let frame = surface::begin(surface::Slot::Start, hdc, c.right, c.bottom, spec);
     let mem = frame.mem;

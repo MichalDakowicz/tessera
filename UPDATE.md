@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Shows nonempty grids beside Start or the tray as folder buttons with tooltips when they fit
 - Keeps More from opening an unrelated popup when only adjacent grids overflow
 - Closes an open popup and returns focus when you click a More button with nothing to list

@@ -22,7 +22,7 @@ pub(crate) fn abgr_to_rgb(v: u32) -> u32 {
 ///
 /// `subkey` and `name` must be NUL-terminated wide strings, which `w!` guarantees; `v` and `n` are
 /// live stack locals of the `u32` size passed to `RegGetValueW`.
-unsafe fn hkcu_dword(subkey: PCWSTR, name: PCWSTR) -> Option<u32> {
+pub(crate) unsafe fn hkcu_dword(subkey: PCWSTR, name: PCWSTR) -> Option<u32> {
     let mut v = 0u32;
     let mut n = 4u32;
     let rc = RegGetValueW(
@@ -81,6 +81,17 @@ pub(crate) unsafe fn resolve_palette(cfg: &Config) -> Palette {
     palette(&cfg.theme, system_dark(), system_accent())
 }
 
+/// Whether a bar message means Windows changed its theme, accent, transparency effects
+/// (`ImmersiveColorSet`), system colours or high contrast, so the palette and the material are
+/// rechecked. `name` is the area a `WM_SETTINGCHANGE` carries.
+pub(crate) fn changed(msg: u32, wparam: usize, name: Option<&str>) -> bool {
+    match msg {
+        WM_DWMCOLORIZATIONCOLORCHANGED | WM_SYSCOLORCHANGE => true,
+        WM_SETTINGCHANGE => wparam == SPI_SETHIGHCONTRAST.0 as usize || name == Some("ImmersiveColorSet"),
+        _ => false,
+    }
+}
+
 /// Windows changed theme or accent: recompute and repaint the bar, an open
 /// popup and an open Start menu.
 ///
@@ -108,6 +119,17 @@ pub(crate) unsafe fn retheme(hwnd: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_transparency_and_contrast_changes_recheck() {
+        assert!(changed(WM_DWMCOLORIZATIONCOLORCHANGED, 0, None));
+        assert!(changed(WM_SYSCOLORCHANGE, 0, None));
+        assert!(changed(WM_SETTINGCHANGE, 0, Some("ImmersiveColorSet")));
+        assert!(changed(WM_SETTINGCHANGE, SPI_SETHIGHCONTRAST.0 as usize, None));
+        assert!(!changed(WM_SETTINGCHANGE, 0, Some("Policy")));
+        assert!(!changed(WM_SETTINGCHANGE, SPI_SETWORKAREA.0 as usize, None));
+        assert!(!changed(WM_PAINT, 0, None));
+    }
 
     #[test]
     fn rgb_swaps_to_colorref() {
