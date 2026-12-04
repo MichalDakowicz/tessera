@@ -119,7 +119,7 @@ impl Metrics {
 
 /// The metrics of the style the bar's theme names, at the bar's DPI.
 pub(super) fn metrics(s: &State) -> Metrics {
-    Metrics::new(&Px::new(&tessera_core::def(s.cfg.theme.popover_style).metrics, s.dpi))
+    Metrics::new(&Px::new(&tessera_core::def(&s.cfg.theme.popover_style).metrics, s.dpi))
 }
 
 /// The search band across the top, without its divider line.
