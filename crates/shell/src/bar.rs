@@ -82,7 +82,11 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             retheme(hwnd);
             LRESULT(0)
         }
-        WM_SETTINGCHANGE if setting_name(lparam).as_deref() == Some("ImmersiveColorSet") => {
+        // Theme, accent or transparency effects changed, or high contrast was turned on or off.
+        WM_SETTINGCHANGE
+            if wparam.0 as u32 == SPI_SETHIGHCONTRAST.0
+                || setting_name(lparam).as_deref() == Some("ImmersiveColorSet") =>
+        {
             retheme(hwnd);
             LRESULT(0)
         }

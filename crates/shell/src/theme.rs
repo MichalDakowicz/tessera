@@ -22,7 +22,7 @@ pub(crate) fn abgr_to_rgb(v: u32) -> u32 {
 ///
 /// `subkey` and `name` must be NUL-terminated wide strings, which `w!` guarantees; `v` and `n` are
 /// live stack locals of the `u32` size passed to `RegGetValueW`.
-unsafe fn hkcu_dword(subkey: PCWSTR, name: PCWSTR) -> Option<u32> {
+pub(crate) unsafe fn hkcu_dword(subkey: PCWSTR, name: PCWSTR) -> Option<u32> {
     let mut v = 0u32;
     let mut n = 4u32;
     let rc = RegGetValueW(

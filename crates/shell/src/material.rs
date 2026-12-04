@@ -11,8 +11,12 @@
 //!
 //! Acrylic does not use the system backdrop: DWM keeps that in its solid inactive fallback for a
 //! window that is never active, like the bar. The accent policy (`set_accent`) blurs anyway.
-//! When the system cannot apply the chosen backdrop, `apply` falls back to Solid at the
-//! configured opacity and records that in `State::effective_backdrop`.
+//! When the system cannot apply the chosen backdrop, or Windows would only draw its opaque
+//! fallback (transparency effects off, high contrast, opaque DWM blend; see `system.rs`), `apply`
+//! falls back to Solid at the configured opacity and records that in `State::effective_backdrop`.
+//! Each popover paints with the backdrop its own window got.
+
+mod system;
 
 use super::popover::corners::Outline;
 use super::surface::Spec;
@@ -89,11 +93,21 @@ pub(crate) fn spec(s: &State, bar: bool) -> Option<Spec> {
     })
 }
 
-/// The alpha-path description for a popover drawn in `st`: its fill `bg` (the flyout fill, or
-/// Start's surface) under the content, and the square 1 px outline unless DWM rounds and
-/// outlines the window.
-pub(crate) fn popover_spec(s: &State, st: &popover::Style, outline: Outline, bg: u32) -> Option<Spec> {
-    spec(s, false).map(|sp| Spec { bg, border: st.c.border, round: outline.alpha_round(), ..sp })
+/// The alpha-path description for a popover drawn in `st` whose window got backdrop `got`: its
+/// fill `bg` (the flyout fill, or Start's surface) under the content, and the square 1 px
+/// outline unless DWM rounds and outlines the window.
+pub(crate) fn popover_spec(s: &State, st: &popover::Style, outline: Outline, bg: u32, got: Backdrop) -> Option<Spec> {
+    popover_spec_for(s.cfg.theme.opacity, st, outline, bg, got)
+}
+
+/// `popover_spec` from plain values, so the choice is unit tested.
+fn popover_spec_for(opacity: u8, st: &popover::Style, outline: Outline, bg: u32, got: Backdrop) -> Option<Spec> {
+    needs_alpha(opacity, got, false).then(|| Spec {
+        bg,
+        bg_a: dib_alpha(got, opacity),
+        border: st.c.border,
+        round: outline.alpha_round(),
+    })
 }
 
 /// Corner radius of the floating bar in px. With a backdrop the DWM clips the material to its
@@ -220,13 +234,19 @@ struct Inputs {
     color: u32,
 }
 
-fn inputs(s: &State, bar: bool) -> Inputs {
+/// # Safety
+///
+/// Reads the Windows settings that decide whether DWM blurs (see `system::allowed`); nothing
+/// is pumped, so holding the STATE borrow is fine.
+unsafe fn inputs(s: &State, bar: bool) -> Inputs {
+    // The bar asks Windows afresh; popovers follow what the bar got.
+    let cfg_backdrop = if bar { system::allowed(s.cfg.theme.backdrop) } else { s.cfg.theme.backdrop };
     Inputs {
-        cfg_backdrop: s.cfg.theme.backdrop,
+        cfg_backdrop,
         effective: backdrop(s),
         alpha: needs_alpha(
             s.cfg.theme.opacity,
-            if bar { s.cfg.theme.backdrop } else { backdrop(s) },
+            if bar { cfg_backdrop } else { backdrop(s) },
             bar && s.cfg.taskbar.floating,
         ),
         dark: s.pal.dark,
@@ -278,18 +298,19 @@ pub(crate) unsafe fn apply(hwnd: HWND, bar: bool) -> Backdrop {
 /// `WS_BORDER` comes off (it would draw square inside the rounded clip); a square style draws
 /// its own outline when painting; when DWM refuses the corner preference the opaque path keeps
 /// `WS_BORDER`.
-/// Returns who outlines the window. No STATE borrow is held across the DWM calls.
+/// Returns who outlines the window and the backdrop it got, which its paint must follow
+/// (`popover_spec`). No STATE borrow is held across the DWM calls.
 ///
 /// # Safety
 ///
 /// `hwnd` must be a live popup owned by this thread, with no `STATE` borrow held.
-pub(crate) unsafe fn apply_popover(hwnd: HWND, st: &popover::Style, tint: u32) -> Outline {
+pub(crate) unsafe fn apply_popover(hwnd: HWND, st: &popover::Style, tint: u32) -> (Outline, Backdrop) {
     let got = apply_tinted(hwnd, false, Some(tint));
     // After `apply`, which resets the corner preference of a window that is not floating.
     let outline = popover::corners::apply(hwnd, st);
     let alpha = STATE.with(|s| needs_alpha(s.borrow().cfg.theme.opacity, got, false));
     border(hwnd, outline.ws_border(alpha));
-    outline
+    (outline, got)
 }
 
 /// `apply`, with `tint` (0xRRGGBB) in place of the palette's background for the Acrylic tint.
@@ -404,6 +425,18 @@ mod tests {
         assert!(needs_alpha(100, Backdrop::Solid, true));
         assert!(needs_alpha(99, Backdrop::Solid, false));
         assert!(needs_alpha(100, Backdrop::Mica, false));
+    }
+
+    #[test]
+    fn a_popover_paints_for_the_backdrop_its_window_got() {
+        let st = STATE.with(|s| popover::resolve(&s.borrow()));
+        let spec = |got| popover_spec_for(70, &st, Outline::Dwm, 0x2C2C2C, got);
+        // Acrylic is tinted by DWM, so the DIB is clear; a failed popover is Solid at 70 %.
+        assert_eq!(spec(Backdrop::Acrylic).map(|s| s.bg_a), Some(0));
+        assert_eq!(spec(Backdrop::Solid).map(|s| s.bg_a), Some(179));
+        assert_eq!(spec(Backdrop::Mica).map(|s| (s.bg_a, s.round)), Some((102, None)));
+        assert_eq!(popover_spec_for(100, &st, Outline::Own, 1, Backdrop::Solid), None);
+        assert_eq!(popover_spec_for(100, &st, Outline::Own, 1, Backdrop::Mica).map(|s| s.round), Some(Some(0)));
     }
 
     #[test]
