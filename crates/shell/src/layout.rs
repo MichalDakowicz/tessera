@@ -74,6 +74,15 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
 /// Button rectangles in visible client coordinates. Each side takes grid indices in visual
 /// order. The full bar breadth is the hit area; the painter insets the visible faces.
 pub(crate) fn compute_adjacent(i: &LayoutIn, leading: &[usize], trailing: &[usize]) -> Vec<Btn> {
+    compute_with_overflow(i, leading, trailing).0
+}
+
+/// Visible buttons and the remaining cell identities in More's row order.
+pub(crate) fn compute_with_overflow<'a>(
+    i: &LayoutIn,
+    leading: &'a [usize],
+    trailing: &'a [usize],
+) -> (Vec<Btn>, impl Iterator<Item = Kind> + 'a) {
     let horiz = is_horizontal(i.edge);
     let thick = thickness(i.icon, i.dpi);
     let bw = scale(i.icon + 20, i.dpi);
@@ -86,7 +95,8 @@ pub(crate) fn compute_adjacent(i: &LayoutIn, leading: &[usize], trailing: &[usiz
         }
     };
     // Pins, then window groups: the buttons that shrink and overflow. Start is never among them.
-    let kind = |j: usize| if j < i.pins { Kind::Pin(j) } else { Kind::Win(j - i.pins) };
+    let pins = i.pins;
+    let kind = move |j: usize| if j < pins { Kind::Pin(j) } else { Kind::Win(j - pins) };
     let total = if horiz { i.w } else { i.h };
     let clock_len = match (i.show_clock, horiz) {
         (false, _) => 0,
@@ -105,7 +115,12 @@ pub(crate) fn compute_adjacent(i: &LayoutIn, leading: &[usize], trailing: &[usiz
         Some(_) if horiz => full,
         Some(t) => (bw - scale(TITLE_IN, i.dpi) + t + scale(TITLE_END, i.dpi)).min(full),
     };
-    let f = overflow::fit(i.pins + i.wins, want, bw, min_label, gap, zones.middle_avail);
+    let middle = pins + i.wins;
+    let f = if zones.more {
+        overflow::fit_reserved(middle, bw, gap, zones.middle_avail)
+    } else {
+        overflow::fit(middle, want, bw, min_label, gap, zones.middle_avail)
+    };
     let blen = |j: usize| want(j).min(f.cap);
     let middle_slots = f.shown + f.overflow as usize;
     let middle_len =
@@ -125,14 +140,21 @@ pub(crate) fn compute_adjacent(i: &LayoutIn, leading: &[usize], trailing: &[usiz
         pos += l + gap;
     }
     pos = zones.tray_pos;
-    for &index in &trailing[trailing.len() - zones.trailing..] {
+    let (hidden_trailing, shown_trailing) = trailing.split_at(trailing.len() - zones.trailing);
+    for &index in shown_trailing {
         v.push(Btn { r: mk(pos, bw), kind: Kind::Grid(index), label: false });
         pos += bw + gap;
     }
     if i.show_clock {
         v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock, label: false });
     }
-    v
+    let hidden = leading[zones.leading..]
+        .iter()
+        .copied()
+        .map(Kind::Grid)
+        .chain((f.shown..middle).map(kind))
+        .chain(hidden_trailing.iter().copied().map(Kind::Grid));
+    (v, hidden)
 }
 
 /// Compute rectangles using the window groups that will be stored alongside them.
