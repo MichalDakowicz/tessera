@@ -1,6 +1,7 @@
 //! Group and window-list popup: state, hover and window procedure. Opening is in
 //! `popup_open.rs`, painting in `popup_paint.rs`, row maths in `popup_rows.rs`, the resolved
-//! style and class registration in `popup_look.rs`.
+//! style and class registration in `popup_look.rs`. A grid popup shares this window procedure;
+//! the rest of it is in the `popup_grid*.rs` modules.
 
 use super::*;
 
@@ -146,10 +147,10 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
         s.popup_pins = Vec::new();
         s.popup_overflow = false;
         s.popup_down = None;
-        Some((std::mem::take(&mut s.popup_imgs), s.popup_look.take()))
+        Some((std::mem::take(&mut s.popup_imgs), s.popup_grid.take(), s.popup_look.take()))
     });
     // Only the current popup owns the cached frame; a stale one must leave the new one's alone.
-    // Its fonts go with the images, after the borrow ends and outside any paint.
+    // Its fonts go with the images and tiles, after the borrow ends and outside any paint.
     if imgs.is_some() {
         surface::release(surface::Slot::Popup);
     }
@@ -165,9 +166,18 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
     }
     match msg {
         WM_TIMER if wparam.0 == popover::motion::TIMER => {
-            if popover::motion::tick(hwnd) == popover::motion::Tick::Closed {
-                let _ = DestroyWindow(hwnd);
+            match popover::motion::tick(hwnd) {
+                popover::motion::Tick::Closed => {
+                    let _ = DestroyWindow(hwnd);
+                }
+                // A grid popup leaves its icons until the slide has ended.
+                popover::motion::Tick::Opened => popup_grid_icons::load_next(hwnd),
+                _ => {}
             }
+            LRESULT(0)
+        }
+        popup_grid_icons::WM_GRID_ICONS => {
+            popup_grid_icons::load_next(hwnd);
             LRESULT(0)
         }
         WM_PAINT => {
@@ -204,6 +214,10 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
                 SetCapture(hwnd);
             }
             let _ = InvalidateRect(Some(hwnd), None, false);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL if STATE.with(|s| s.borrow().popup_grid.is_some()) => {
+            popup_grid::wheel(hwnd, (wparam.0 >> 16) as u16 as i16);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {

@@ -110,7 +110,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     let at = Placing { bar, previous, was_replacing, button, edge, work, width, height, generation };
     let popup = Some((pin, None));
     let (view, images) = (content.view, content.images);
-    popup_window::show(at, content.look, Body { popup, wins, pins, overflow, view, images });
+    popup_window::show(at, content.look, Body { popup, wins, pins, overflow, view, images, grid: None });
 }
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.

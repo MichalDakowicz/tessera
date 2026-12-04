@@ -1,5 +1,6 @@
 //! Putting prepared popup content in a new window: create it hidden, publish its state, give it
 //! the popover material and frame, then show it in place of the popup it replaces. Shared by the
+//! row popups and the grid popup.
 
 use super::*;
 use popup_open::{is_popup_open, open_mode, OpenMode};
@@ -22,7 +23,7 @@ pub(super) struct Placing {
     pub generation: u64,
 }
 
-/// What the popup keeps in STATE.
+/// What one kind of popup keeps in STATE. The fields it does not use stay empty.
 #[derive(Default)]
 pub(super) struct Body {
     pub popup: Option<(usize, Option<usize>)>,
@@ -31,6 +32,7 @@ pub(super) struct Body {
     pub overflow: bool,
     pub view: popup_rows::View,
     pub images: Vec<Option<logo::Img>>,
+    pub grid: Option<Box<popup_grid::GridPopup>>,
 }
 
 /// The bar's edge and the work area measured from the bar on screen, which floats inside its
@@ -135,7 +137,11 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
         s.popup_pins = body.pins;
         s.popup_overflow = body.overflow;
         s.popup_view = body.view;
-        (std::mem::replace(&mut s.popup_imgs, body.images), s.popup_look.replace(look))
+        (
+            std::mem::replace(&mut s.popup_imgs, body.images),
+            std::mem::replace(&mut s.popup_grid, body.grid),
+            s.popup_look.replace(look),
+        )
     });
     drop(stale);
     // From here every return destroys the replaced popup.
