@@ -83,6 +83,9 @@ pub unsafe fn lnk_exe(path: &Path) -> Option<String> {
 /// Reads HKCU `Taskband\Favorites` via `read_favorites` and inspects local `.lnk` files.
 pub unsafe fn read() -> Vec<Slot> {
     let dir = pinned_dir();
+    if !super::cfg::path_probe::is_fixed(&dir) {
+        return vec![];
+    }
     let Some(blob) = read_favorites() else { return vec![] };
     let has = |name: &str| dir.join(name).is_file();
     let mut seen = std::collections::HashSet::new();
