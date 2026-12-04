@@ -16,10 +16,10 @@ fn grid(placement: Placement, name: &str) -> Grid {
     }
 }
 
-fn install(cfg: &Config) -> reload::Diff {
+fn install(cfg: &Config) -> reload_diff::Diff {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let diff = reload::diff(&s.cfg, cfg);
+        let diff = reload_diff::diff(&s.cfg, cfg);
         let grids_changed = s.cfg.grids != cfg.grids;
         reload::install_config(&mut s, cfg, grids_changed);
         diff

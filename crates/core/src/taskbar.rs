@@ -25,6 +25,22 @@ pub struct Taskbar {
     pub start_icon: StartIcon,
     pub show_clock: bool,
     pub clock: Clock,
+    pub status: Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    pub volume: bool,
+    pub network: bool,
+    pub battery: bool,
+    pub notifications: bool,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self { volume: true, network: true, battery: true, notifications: true }
+    }
 }
 
 impl Default for Taskbar {
@@ -43,6 +59,7 @@ impl Default for Taskbar {
             start_icon: StartIcon::HiddenT,
             show_clock: true,
             clock: Clock::default(),
+            status: Status::default(),
         }
     }
 }

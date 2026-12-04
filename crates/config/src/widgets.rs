@@ -23,17 +23,22 @@ pub const SORTS: &[(SearchSort, &str)] = &[
 pub const PLACEMENTS: &[(Placement, &str)] =
     &[(Placement::InTaskbar, "In the taskbar"), (Placement::StartMenu, "In the Start menu")];
 
-fn name_of<T: PartialEq + Copy>(value: T, table: &[(T, &'static str)]) -> &'static str {
-    table.iter().find(|(v, _)| *v == value).map_or("", |(_, n)| n)
+/// Popover styles the shell can draw today, in dropdown order.
+pub const POPOVER_STYLES: &[(PopoverStyle, &str)] =
+    &[(PopoverStyle::Windows, "Windows 11"), (PopoverStyle::Compact, "Compact")];
+
+fn name_of<T: PartialEq>(value: &T, table: &[(T, &'static str)]) -> &'static str {
+    table.iter().find(|(v, _)| v == value).map_or("", |(_, n)| n)
 }
 
 /// Combo box showing plain labels from `table`. Returns true when changed.
-pub fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, table: &[(T, &'static str)]) -> bool {
-    combo_with(ui, id, value, table, name_of(*value, table))
+pub fn combo<T: PartialEq + Clone>(ui: &mut egui::Ui, id: &str, value: &mut T, table: &[(T, &'static str)]) -> bool {
+    let shown = name_of(value, table);
+    combo_with(ui, id, value, table, shown)
 }
 
 /// Like [`combo`] but with explicit text for the closed state.
-pub fn combo_with<T: PartialEq + Copy>(
+pub fn combo_with<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     id: &str,
     value: &mut T,
@@ -43,7 +48,7 @@ pub fn combo_with<T: PartialEq + Copy>(
     let mut changed = false;
     egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
         for (v, name) in table {
-            changed |= ui.selectable_value(value, *v, *name).changed();
+            changed |= ui.selectable_value(value, v.clone(), *name).changed();
         }
     });
     changed
@@ -54,9 +59,23 @@ pub fn placement_combo(ui: &mut egui::Ui, id: &str, value: &mut Placement) -> bo
     let shown = match value {
         Placement::NextToStart => "Next to Start (not shown yet)",
         Placement::NextToTray => "Next to tray (not shown yet)",
-        _ => name_of(*value, PLACEMENTS),
+        _ => name_of(value, PLACEMENTS),
     };
     combo_with(ui, id, value, PLACEMENTS, shown)
+}
+
+/// Closed text of the popover style combo: a value not in the list is named, not hidden.
+fn popover_shown(value: &PopoverStyle) -> String {
+    match name_of(value, POPOVER_STYLES) {
+        "" => format!("Unknown ({})", value.name()),
+        name => name.to_string(),
+    }
+}
+
+/// Popover style combo; an unlisted value is kept until another item is picked.
+pub fn popover_combo(ui: &mut egui::Ui, id: &str, value: &mut PopoverStyle) -> bool {
+    let shown = popover_shown(value);
+    combo_with(ui, id, value, POPOVER_STYLES, &shown)
 }
 
 /// A headed section whose body is a two-column grid. Returns true when changed.
@@ -113,9 +132,30 @@ mod tests {
 
     #[test]
     fn labels_are_plain() {
-        assert_eq!(name_of(Labels::Titles, LABELS), "Icons and titles");
-        assert_eq!(name_of(Anchor::Center, ANCHORS), "Centre");
-        assert_eq!(name_of(SearchSort::Modified, SORTS), "Date modified");
+        assert_eq!(name_of(&Labels::Titles, LABELS), "Icons and titles");
+        assert_eq!(name_of(&Anchor::Center, ANCHORS), "Centre");
+        assert_eq!(name_of(&SearchSort::Modified, SORTS), "Date modified");
+    }
+
+    #[test]
+    fn popover_styles_list_in_order_and_unknown_values_survive() {
+        let names: Vec<_> = POPOVER_STYLES.iter().map(|(_, n)| *n).collect();
+        assert_eq!(names, ["Windows 11", "Compact"]);
+        assert_eq!(popover_shown(&Theme::default().popover_style), "Windows 11");
+        assert_eq!(popover_shown(&PopoverStyle::Compact), "Compact");
+        assert_eq!(popover_shown(&PopoverStyle::Square), "Unknown (square)");
+
+        let (mut cfg, clean) = Config::load_checked(r#"{"theme":{"popover_style":"glass"}}"#);
+        assert!(clean);
+        assert_eq!(popover_shown(&cfg.theme.popover_style), "Unknown (glass)");
+        // Another setting changes and the file is saved: the value is written back as it was.
+        cfg.theme.opacity = 80;
+        let (back, clean) = Config::load_checked(&cfg.to_json().unwrap());
+        assert!(clean);
+        assert_eq!(back.theme.popover_style, PopoverStyle::Other("glass".into()));
+        // The listed values are written under their config names.
+        let written: Vec<_> = POPOVER_STYLES.iter().map(|(v, _)| v.name()).collect();
+        assert_eq!(written, ["windows", "compact"]);
     }
 
     #[test]

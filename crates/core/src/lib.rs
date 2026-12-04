@@ -12,6 +12,8 @@ mod folder_open;
 mod palette;
 mod pins;
 mod popover;
+mod popover_compact;
+mod popover_style;
 mod popover_windows;
 mod strict;
 mod taskbar;
@@ -22,6 +24,8 @@ pub use folder_open::FolderOpen;
 pub use palette::*;
 pub use pins::*;
 pub use popover::*;
+pub use popover_compact::COMPACT;
+pub use popover_style::PopoverStyle;
 pub use taskbar::*;
 pub use theme::*;
 
@@ -165,11 +169,26 @@ impl Config {
         };
         // A misspelt root key (`thme`, `Grids`) would be deleted by the next save.
         let mut clean = root.keys().all(|k| ROOT_KEYS.contains(&k.as_str()));
-        if let Some(value) = root.get("theme").and_then(|v| v.get("popover_style")) {
-            clean &= serde_json::from_value::<PopoverStyle>(value.clone()).is_ok();
-        }
         let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
-        let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
+        let mut taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
+        if let Some(status) = root.get("taskbar").and_then(|v| v.get("status")).and_then(|v| v.as_object()) {
+            let mut toggle = |key: &str| {
+                status.get(key).is_none_or(|value| {
+                    if let Some(value) = value.as_bool() {
+                        value
+                    } else {
+                        clean = false;
+                        true
+                    }
+                })
+            };
+            taskbar.status = Status {
+                volume: toggle("volume"),
+                network: toggle("network"),
+                battery: toggle("battery"),
+                notifications: toggle("notifications"),
+            };
+        }
         let search = lenient_section::<Search>(root.get("search"), &mut clean);
         let start = lenient_section::<Start>(root.get("start"), &mut clean);
         let grids = lenient_grids(root.get("grids"), &mut clean);
@@ -296,6 +315,34 @@ mod tests {
 }"##;
 
     #[test]
+    fn status_defaults_recovery_and_roundtrip() {
+        for text in ["{}", r#"{"taskbar":{"status":{}}}"#, OLD] {
+            let (config, clean) = Config::load_checked(text);
+            assert!(clean);
+            assert_eq!(config.taskbar.status, Status::default());
+        }
+        for key in ["volume", "network", "battery", "notifications"] {
+            let mut status =
+                serde_json::json!({"volume": false, "network": false, "battery": false, "notifications": false});
+            status[key] = serde_json::json!("bad");
+            let text = serde_json::json!({"taskbar": {"status": status}}).to_string();
+            let (config, clean) = Config::load_checked(&text);
+            assert!(!clean);
+            let result = serde_json::to_value(config.taskbar.status).unwrap();
+            for sibling in ["volume", "network", "battery", "notifications"] {
+                assert_eq!(result[sibling], sibling == key, "bad {key}, sibling {sibling}");
+            }
+        }
+        let (config, clean) = Config::load_checked(r#"{"taskbar":{"status":{"volume":false,"extra":true}}}"#);
+        assert!(!clean);
+        assert!(!config.taskbar.status.volume);
+        assert!(config.taskbar.status.network);
+        let (roundtrip, clean) = Config::load_checked(&config.to_json().unwrap());
+        assert!(clean);
+        assert_eq!(roundtrip, config);
+    }
+
+    #[test]
     fn roundtrip() {
         let mut c = Config::default();
         c.grids.push(Grid {
@@ -337,6 +384,7 @@ mod tests {
                 start_icon: StartIcon::Split,
                 show_clock: false,
                 clock: Clock { hour24: false, show_date: false },
+                status: Status { volume: false, ..Status::default() },
             },
             ..Config::default()
         };
