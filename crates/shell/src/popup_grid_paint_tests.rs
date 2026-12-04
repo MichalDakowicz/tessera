@@ -126,6 +126,14 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
             paint(&grid);
             assert_eq!(ring_at(&first.face), rgb(st.c.focus_outer));
             assert_eq!(ring_at(&long.face), bg);
+            // Only an outline: the gap inside it and the face keep what is behind, as on glass.
+            let behind = COLORREF(0x0080_4020);
+            fill(canvas.dc, &client, behind);
+            pass(canvas.dc, &client, &grid, &st, font);
+            assert_eq!(ring_at(&first.face), rgb(st.c.focus_outer));
+            assert_eq!(face_at(&first.face), behind);
+            let mid = (first.face.left + first.face.right) / 2;
+            assert_eq!(GetPixel(canvas.dc, mid, first.face.top - m.focus_inner), behind);
 
             // Room for one row only: a thumb in the gutter.
             let mut short = GridPopup::new(&cfg.grids[0], &m, (2000, m.tile_h + 2 * m.flyout_pad));
@@ -140,4 +148,17 @@ fn tiles_paint_their_states_in_both_styles_and_scales() {
         }
         CoUninitialize();
     }
+}
+
+#[test]
+fn only_clamped_cells_clip_their_icon() {
+    use popup_grid_layout::Layout;
+
+    let m = popover::Px::new(&tessera_core::WINDOWS.metrics, 96);
+    let client = |l: &Layout| RECT { right: l.size.0, bottom: l.size.1, ..Default::default() };
+    let roomy = Layout::new(&m, 2, 4, (2000, 2000));
+    assert!(!needs_clip(&roomy.tile(&m, 0).unwrap(), &client(&roomy)));
+    // A work area under one tile high clamps the cell below its icon.
+    let tiny = Layout::new(&m, 2, 4, (30, 30));
+    assert!(needs_clip(&tiny.tile(&m, 0).unwrap(), &client(&tiny)));
 }

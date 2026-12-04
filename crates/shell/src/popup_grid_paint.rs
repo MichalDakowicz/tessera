@@ -1,9 +1,10 @@
 //! Grid popup painting: labeled tiles in the popover style, with rounded hover and pressed faces,
 //! the focus ring and the scroll thumb. One pass at a time over an already filled background; it
-//! loads nothing and allocates nothing.
+//! loads nothing and creates one source DC per pass, none per tile.
 
 use super::*;
 use popup_grid::GridPopup;
+use popup_grid_layout::Tile;
 
 /// The face colour of tile `i`, if it has one: pressed while the button that went down on it is
 /// still over it, else hover.
@@ -37,11 +38,10 @@ pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popove
             for i in shown.clone().filter(filled).filter(lit) {
                 let Some(tile) = layout.tile(m, i) else { continue };
                 if focus == Some(i) {
-                    // The ring lies outside the face, within the cell.
+                    // The ring lies outside the face, within the cell. Only its outline is drawn,
+                    // so the backdrop shows through the gap and the face stays as it is.
                     let ring = m.focus_outer + m.focus_inner;
-                    g.fill(&grow(&tile.face, ring), rgb(c.focus_outer).0, None, m.item_radius + ring);
-                    let inner = m.item_radius + m.focus_inner;
-                    g.fill(&grow(&tile.face, m.focus_inner), rgb(c.flyout).0, None, inner);
+                    g.ring(&grow(&tile.face, ring), rgb(c.focus_outer).0, m.focus_outer, m.item_radius + ring);
                 }
                 if let Some(colour) = face(grid, st, i) {
                     g.fill(&tile.face, rgb(colour).0, None, m.item_radius);
@@ -54,20 +54,34 @@ pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popove
     }
     let old = SelectObject(hdc, font.into());
     SetBkMode(hdc, TRANSPARENT);
+    // One source DC for every icon of the pass.
+    let src = logo::Src::new(hdc);
     for i in shown {
         let (Some(Some(item)), Some(tile)) = (grid.items.get(i), layout.tile(m, i)) else { continue };
-        // A cell clamped to a tiny work area clips its contents.
-        let saved = SaveDC(hdc);
-        IntersectClipRect(hdc, tile.cell.left, tile.cell.top, tile.cell.right.min(client.right), tile.cell.bottom);
+        // A cell clamped to a tiny work area clips its icon; others need no clip region.
+        let clip = needs_clip(&tile, client);
+        let saved = if clip { SaveDC(hdc) } else { 0 };
+        if clip {
+            IntersectClipRect(hdc, tile.cell.left, tile.cell.top, tile.cell.right.min(client.right), tile.cell.bottom);
+        }
         if let Some(img) = grid.icons.get(i, &item.source) {
-            logo::draw(hdc, img, tile.icon.left, tile.icon.top);
+            src.draw(hdc, img, tile.icon.left, tile.icon.top);
         }
         SetTextColor(hdc, rgb(if item.enabled { c.text } else { c.text_disabled }));
         let mut label = tile.label;
         text(hdc, &item.label, &mut label, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
-        let _ = RestoreDC(hdc, saved);
+        if clip {
+            let _ = RestoreDC(hdc, saved);
+        }
     }
     SelectObject(hdc, old);
+}
+
+/// Whether the icon of `tile` reaches past its cell or the client area. The label rectangle is
+/// inside the cell by construction, and `DrawText` clips to it.
+fn needs_clip(tile: &Tile, client: &RECT) -> bool {
+    let (c, i) = (&tile.cell, &tile.icon);
+    i.left < c.left || i.right > c.right.min(client.right) || i.bottom > c.bottom || i.top < c.top
 }
 
 #[cfg(test)]
