@@ -1,18 +1,10 @@
-//! Tile icons of the open grid popup: stock fallbacks made at open, shell icons loaded one per
-//! posted message for the tiles on screen, and at most two viewports of them kept. Every image
-//! is scaled to the tile icon size when it is loaded, so paint creates nothing.
+//! Tile icons of the open grid popup: stock fallbacks made at open, shell images stored for the
+//! tiles on screen (`popup_grid_load.rs` fetches them), and at most two viewports of them kept.
+//! Every image is scaled to the tile icon size when it is loaded, so paint creates nothing.
 
 use super::*;
-use popup_grid::{GridPopup, Source};
+use popup_grid::Source;
 use std::ops::Range;
-
-/// Posted to the grid popup to load its next missing icon.
-pub(crate) const WM_GRID_ICONS: u32 = WM_APP + 6;
-
-thread_local! {
-    /// Shell calls pump messages; a nested request leaves the work to the call in progress.
-    static LOADING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 
 enum Icon {
     Pending,
@@ -53,44 +45,32 @@ impl Icons {
         }
     }
 
-    fn pending(&self, i: usize) -> bool {
+    pub(crate) fn pending(&self, i: usize) -> bool {
         matches!(self.slots.get(i), Some(Icon::Pending))
     }
 
-    fn store(&mut self, i: usize, img: Option<logo::Img>) {
+    pub(crate) fn store(&mut self, i: usize, img: Option<logo::Img>) {
         if let Some(slot) = self.slots.get_mut(i) {
             *slot = img.map_or(Icon::Failed, Icon::Loaded);
         }
     }
 
-    /// Drop loaded icons past two viewports' worth, farthest from `visible` first.
+    /// Drop loaded icons past two viewports' worth (a viewport being the whole rows of `visible`),
+    /// farthest from it first. At most two viewports are loaded, so the scans stay short.
     pub(crate) fn evict(&mut self, visible: Range<usize>, cols: usize) {
-        let loaded: Vec<usize> = (0..self.slots.len()).filter(|&i| matches!(self.slots[i], Icon::Loaded(_))).collect();
-        for i in evictions(loaded, visible, cols) {
-            self.slots[i] = Icon::Pending;
+        let cols = cols.max(1);
+        let keep = 2 * visible.len().div_ceil(cols) * cols;
+        // Distance from the viewport; zero inside it.
+        let dist = |i: usize| visible.start.saturating_sub(i) + (i + 1).saturating_sub(visible.end);
+        let loaded = |s: &Icon| matches!(s, Icon::Loaded(_));
+        let mut over = self.slots.iter().filter(|s| loaded(s)).count().saturating_sub(keep);
+        while over > 0 {
+            let far = (0..self.slots.len()).filter(|&i| loaded(&self.slots[i])).max_by_key(|&i| dist(i));
+            let Some(far) = far else { break };
+            self.slots[far] = Icon::Pending;
+            over -= 1;
         }
     }
-}
-
-/// Which of the `loaded` slots to drop so that at most two viewports stay, a viewport being the
-/// whole rows of `visible`.
-fn evictions(mut loaded: Vec<usize>, visible: Range<usize>, cols: usize) -> Vec<usize> {
-    let cols = cols.max(1);
-    let keep = 2 * visible.len().div_ceil(cols) * cols;
-    if loaded.len() <= keep {
-        return vec![];
-    }
-    // Distance from the viewport; zero inside it.
-    loaded.sort_by_key(|&i| visible.start.saturating_sub(i) + (i + 1).saturating_sub(visible.end));
-    loaded.split_off(keep)
-}
-
-/// The next visible tile still waiting for a shell icon.
-fn next_job(g: &GridPopup) -> Option<(usize, Source)> {
-    g.layout.visible_slots().filter(|&i| g.icons.pending(i)).find_map(|i| {
-        let source = &g.items.get(i)?.as_ref()?.source;
-        (*source != Source::Group).then(|| (i, source.clone()))
-    })
 }
 
 /// Scale an owned icon to `px` and destroy it.
@@ -110,7 +90,7 @@ unsafe fn owned(icon: HICON, px: i32) -> Option<logo::Img> {
 /// # Safety
 ///
 /// COM and GDI+ must be initialized on this thread, with no STATE borrow held.
-unsafe fn load(source: &Source, px: i32) -> Option<logo::Img> {
+pub(crate) unsafe fn load(source: &Source, px: i32) -> Option<logo::Img> {
     match source {
         Source::Group => None,
         Source::Aumid(aumid) => shellimg::from_aumid(aumid, px),
@@ -122,80 +102,48 @@ unsafe fn load(source: &Source, px: i32) -> Option<logo::Img> {
     }
 }
 
-/// Ask `hwnd` to load its missing icons.
-///
-/// # Safety
-///
-/// `hwnd` must be a window of this thread.
-pub(crate) unsafe fn request(hwnd: HWND) {
-    let _ = PostMessageW(Some(hwnd), WM_GRID_ICONS, WPARAM(0), LPARAM(0));
-}
-
-/// Load one missing visible icon of the open grid popup `hwnd`, and post for the next. Waits out
-/// the open slide, whose end asks again.
-///
-/// # Safety
-///
-/// `hwnd` must be a live popup of this thread, with COM and GDI+ initialized and no STATE borrow
-/// held.
-pub(crate) unsafe fn load_next(hwnd: HWND) {
-    if popover::motion::running(hwnd) || popup::is_closing(hwnd) || LOADING.replace(true) {
-        return;
-    }
-    let job = STATE.with(|s| {
-        let s = s.borrow();
-        let (grid, look) = (s.popup_grid.as_ref()?, s.popup_look.as_ref()?);
-        let (i, source) = next_job(grid).filter(|_| s.popup_hwnd == hwnd)?;
-        Some((i, source, look.st.m.tile_icon))
-    });
-    let Some((i, source, px)) = job else {
-        LOADING.set(false);
-        return;
-    };
-    let img = load(&source, px);
-    LOADING.set(false);
-    // The shell may have dispatched a close or a replacement; its image is dropped then.
-    let (cell, open) = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let m = s.popup_look.as_ref().map(|l| l.st.m);
-        let current = s.popup_hwnd;
-        let cell = s.popup_grid.as_mut().filter(|_| current == hwnd).zip(m).and_then(|(grid, m)| {
-            grid.icons.store(i, img);
-            grid.icons.evict(grid.layout.visible_slots(), grid.layout.cols);
-            grid.layout.tile(&m, i).map(|t| t.cell)
-        });
-        (cell, s.popup_grid.is_some().then_some(current))
-    });
-    if let Some(r) = cell {
-        let _ = InvalidateRect(Some(hwnd), Some(&r), false);
-    }
-    // Ask whichever grid popup is open now: one opened during the load was turned away.
-    if let Some(h) = open {
-        request(h);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Icons with slots `loaded` holding an (empty) image.
+    fn icons(len: usize, loaded: Range<usize>) -> Icons {
+        let mut icons = Icons::new(len);
+        for i in loaded {
+            icons.store(i, Some(logo::Img { bmp: HBITMAP::default(), px: 1 }));
+        }
+        icons
+    }
+
+    fn loaded(icons: &Icons) -> Vec<usize> {
+        (0..icons.slots.len()).filter(|&i| matches!(icons.slots[i], Icon::Loaded(_))).collect()
+    }
+
     #[test]
     fn keeps_two_viewports_and_drops_the_farthest_icons() {
         // A 2 x 2 viewport keeps eight icons.
-        assert!(evictions((0..8).collect(), 4..8, 2).is_empty());
-        let mut dropped = evictions((0..12).collect(), 8..12, 2);
-        dropped.sort();
-        assert_eq!(dropped, [0, 1, 2, 3]);
+        let mut a = icons(12, 0..8);
+        a.evict(4..8, 2);
+        assert_eq!(loaded(&a), (0..8).collect::<Vec<_>>());
+        let mut b = icons(12, 0..12);
+        b.evict(8..12, 2);
+        assert_eq!(loaded(&b), (4..12).collect::<Vec<_>>());
         // Scrolled back to the top: the far end goes.
-        let mut dropped = evictions((0..12).collect(), 0..4, 2);
-        dropped.sort();
-        assert_eq!(dropped, [8, 9, 10, 11]);
+        let mut c = icons(12, 0..12);
+        c.evict(0..4, 2);
+        assert_eq!(loaded(&c), (0..8).collect::<Vec<_>>());
+        // A dropped icon is loaded again when it comes back on screen.
+        assert!(c.pending(11));
     }
 
     #[test]
     fn a_partial_last_row_still_counts_as_a_whole_row() {
-        assert!(evictions((0..8).collect(), 8..11, 2).is_empty());
-        assert_eq!(evictions((0..9).collect(), 8..11, 2), [0]);
-        assert!(evictions(vec![], 0..0, 0).is_empty());
+        let mut a = icons(11, 0..8);
+        a.evict(8..11, 2);
+        assert_eq!(loaded(&a), (0..8).collect::<Vec<_>>());
+        let mut b = icons(11, 0..9);
+        b.evict(8..11, 2);
+        assert_eq!(loaded(&b), (1..9).collect::<Vec<_>>());
+        icons(0, 0..0).evict(0..0, 0);
     }
 }

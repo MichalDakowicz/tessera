@@ -1,6 +1,6 @@
 //! The open grid popup: its page model, tile geometry and tiles, made when it opens and dropped
 //! when it closes. `popup_grid_open.rs` opens it, `popup_grid_paint.rs` paints it and
-//! `popup_grid_icons.rs` loads its icons.
+//! `popup_grid_icons.rs` keeps its icons and `popup_grid_load.rs` loads them.
 
 use super::*;
 use popup_grid_icons::Icons;
@@ -51,7 +51,14 @@ fn item(slot: &Slot, enabled: bool) -> Option<Item> {
     Some(Item { label: label.chars().take(LABEL_MAX).collect(), source, enabled })
 }
 
+thread_local! {
+    static EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct GridPopup {
+    /// Names this popup's content: an icon lookup made for another one is dropped. Unique per
+    /// popup; a page change must take a new one (`next_epoch`).
+    pub epoch: u64,
     pub model: Model,
     pub layout: Layout,
     /// Parallel to the page's slots up to the last filled one; None is a hole.
@@ -64,6 +71,11 @@ pub(crate) struct GridPopup {
     pub ring: bool,
 }
 
+/// A new epoch, never used before on this thread.
+pub(crate) fn next_epoch() -> u64 {
+    EPOCH.replace(EPOCH.get() + 1) + 1
+}
+
 impl GridPopup {
     /// The popup for `grid` in a client area of at most `available`, with no icons loaded.
     pub(crate) fn new(grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
@@ -74,7 +86,16 @@ impl GridPopup {
             (u8::try_from(page.columns).unwrap_or(u8::MAX), extent, items)
         });
         let layout = Layout::new(m, columns, extent, available);
-        GridPopup { model, layout, items, icons: Icons::new(extent), hover: None, down: None, ring: false }
+        GridPopup {
+            epoch: next_epoch(),
+            model,
+            layout,
+            items,
+            icons: Icons::new(extent),
+            hover: None,
+            down: None,
+            ring: false,
+        }
     }
 
     /// Scroll by a wheel delta; true when the first row changed.
@@ -104,7 +125,7 @@ pub(crate) unsafe fn wheel(hwnd: HWND, delta: i16) {
     });
     if moved {
         let _ = InvalidateRect(Some(hwnd), None, false);
-        popup_grid_icons::request(hwnd);
+        popup_grid_load::request(hwnd);
     }
 }
 

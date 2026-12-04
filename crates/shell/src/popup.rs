@@ -165,19 +165,25 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
         return LRESULT(0);
     }
     match msg {
+        // The next icon lookup, once input and paints have been handled.
+        WM_TIMER if wparam.0 == popup_grid_load::TIMER => {
+            let _ = KillTimer(Some(hwnd), popup_grid_load::TIMER);
+            popup_grid_load::load_next(hwnd);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == popover::motion::TIMER => {
             match popover::motion::tick(hwnd) {
                 popover::motion::Tick::Closed => {
                     let _ = DestroyWindow(hwnd);
                 }
                 // A grid popup leaves its icons until the slide has ended.
-                popover::motion::Tick::Opened => popup_grid_icons::load_next(hwnd),
+                popover::motion::Tick::Opened => popup_grid_load::load_next(hwnd),
                 _ => {}
             }
             LRESULT(0)
         }
-        popup_grid_icons::WM_GRID_ICONS => {
-            popup_grid_icons::load_next(hwnd);
+        popup_grid_load::WM_GRID_ICONS => {
+            popup_grid_load::load_next(hwnd);
             LRESULT(0)
         }
         WM_PAINT => {

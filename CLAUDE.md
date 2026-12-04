@@ -74,7 +74,8 @@ crates/shell   tessera.exe, the resident process.
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
   popup_grid_open.rs  opening a grid popup (nothing calls it until bar cells activate)
-  popup_grid_icons.rs  grid tile icons: fallbacks, posted loading, two-viewport cache
+  popup_grid_icons.rs  grid tile icons: fallbacks and a two-viewport cache with linear eviction
+  popup_grid_load.rs  grid icon lookups, one per wake, queued behind input and paint
   popup_grid_paint.rs  grid tiles, hover and pressed faces, focus ring and scroll thumb
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
   popup_paint.rs popup painting: group items, window and overflow rows
