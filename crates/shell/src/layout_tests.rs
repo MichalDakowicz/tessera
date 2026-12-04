@@ -108,3 +108,117 @@ fn icon_16_and_64() {
     let v = compute(&LayoutIn { icon: 64, edge: Edge::Right, w: 88, h: 800, ..base() });
     assert_eq!(rects(&v)[4], (0, 712, 88, 800));
 }
+
+fn each_layout(mut check: impl FnMut(LayoutIn)) {
+    for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+        for anchor in [Anchor::Left, Anchor::Center] {
+            for (show_start, show_clock) in [(true, true), (true, false), (false, true), (false, false)] {
+                for dpi in [96, 120, 144] {
+                    check(LayoutIn { edge, anchor, show_start, show_clock, dpi, ..base() });
+                }
+            }
+        }
+    }
+}
+
+fn client(i: &mut LayoutIn, len: i32) {
+    let breadth = thickness(i.icon, i.dpi);
+    (i.w, i.h) = if is_horizontal(i.edge) { (len, breadth) } else { (breadth, len) };
+}
+
+fn axis(i: &LayoutIn, b: &Btn) -> (i32, i32) {
+    if is_horizontal(i.edge) {
+        (b.r.left, b.r.right)
+    } else {
+        (b.r.top, b.r.bottom)
+    }
+}
+
+#[test]
+fn adjacent_regions_on_every_edge_and_anchor() {
+    each_layout(|mut i| {
+        client(&mut i, 1000);
+        let px = |dip| scale(dip, i.dpi);
+        let clock_start = 1000 - if i.show_clock { px(if is_horizontal(i.edge) { 100 } else { 48 }) } else { 0 };
+        for n in [0, 1, 3] {
+            for m in [0, 1, 3] {
+                let leading = &[3, 5, 6][..n];
+                let trailing = &[1, 4, 8][..m];
+                let v = compute_adjacent(&i, leading, trailing);
+                let front = i.show_start as usize + n;
+                let mid_end = front + 3;
+                let kinds = i
+                    .show_start
+                    .then_some(Kind::Start)
+                    .into_iter()
+                    .chain(leading.iter().copied().map(Kind::Grid))
+                    .chain([Kind::Pin(0), Kind::Pin(1), Kind::Win(0)])
+                    .chain(trailing.iter().copied().map(Kind::Grid))
+                    .chain(i.show_clock.then_some(Kind::Clock));
+                assert!(v.iter().map(|b| b.kind).eq(kinds));
+
+                let (tray, clock) = v[mid_end..].split_at(m);
+                let tray_start = clock_start - px(12) - m as i32 * px(44) - m.saturating_sub(1) as i32 * px(4);
+                let block_len =
+                    mid_end as i32 * px(44) + (mid_end as i32 - 1) * px(4) + if n > 0 { px(8) - px(4) } else { 0 };
+                let middle_limit = tray_start - if m > 0 { px(8) } else { 0 };
+                let mut pos = if is_horizontal(i.edge) && i.anchor == Anchor::Center {
+                    ((1000 - block_len) / 2).min(middle_limit - block_len)
+                } else {
+                    px(12)
+                };
+                for (j, b) in v[..mid_end].iter().enumerate() {
+                    assert_eq!(axis(&i, b), (pos, pos + px(44)));
+                    pos += px(44) + if n > 0 && j + 1 == front { px(8) } else { px(4) };
+                }
+                for (j, b) in tray.iter().enumerate() {
+                    let pos = tray_start + j as i32 * (px(44) + px(4));
+                    assert_eq!(axis(&i, b), (pos, pos + px(44)));
+                }
+                if let [b] = clock {
+                    assert_eq!(axis(&i, b), (clock_start, 1000));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn omitted_middle_leaves_one_gap_between_neighbors() {
+    let i = LayoutIn { w: 130, anchor: Anchor::Center, show_clock: false, pins: 0, wins: 0, ..base() };
+    let v = compute_adjacent(&i, &[], &[2]);
+    assert_eq!(rects(&v), [(26, 0, 70, 48), (74, 0, 118, 48)]);
+
+    let i = LayoutIn { w: 120, show_start: false, ..i };
+    let v = compute_adjacent(&i, &[1], &[2]);
+    assert_eq!(rects(&v), [(12, 0, 56, 48), (64, 0, 108, 48)]);
+}
+
+#[test]
+fn tray_grid_stays_aligned_as_middle_changes() {
+    let i = LayoutIn { spacing: 16, anchor: Anchor::Center, ..base() };
+    let a = compute_adjacent(&i, &[7], &[4]);
+    assert_eq!(a[2].r.left - a[1].r.right, 16);
+    let b = compute_adjacent(&LayoutIn { wins: 0, ..i }, &[7], &[4]);
+    assert_eq!(a[a.len() - 2].r, b[b.len() - 2].r);
+    assert!(a[0].r.left < b[0].r.left);
+}
+
+#[test]
+fn tiny_client_keeps_cells_disjoint_and_inside() {
+    each_layout(|mut i| {
+        i.labels = true;
+        for len in 0..400 {
+            client(&mut i, len);
+            for grids in [0, 3] {
+                let v = compute_adjacent(&i, &[0, 1, 2][..grids], &[3, 4, 5][..grids]);
+                let mut end = 0;
+                for b in &v {
+                    let (lo, hi) = axis(&i, b);
+                    assert!(end <= lo && lo <= hi && hi <= len, "{:?} {} {len}: {b:?}", i.edge, i.dpi);
+                    end = hi;
+                }
+            }
+        }
+    });
+}

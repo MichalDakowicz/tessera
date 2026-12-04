@@ -94,6 +94,9 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
             let inset = sc(s, 4);
             let pill = sc(s, 4);
             for b in &layout.buttons {
+                if matches!(b.kind, Kind::Grid(_)) {
+                    continue;
+                }
                 let mut r = b.r;
                 // Full bar height is the hit area; the visible face is inset.
                 let face = if horiz {
@@ -218,6 +221,7 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                         indicator(true, is_active);
                     }
                     Kind::Overflow => labels::draw_overflow(mem, &face),
+                    Kind::Grid(_) => {}
                     Kind::Clock => {
                         clock::draw(mem, &r, &now, &s.cfg, horiz, sc(s, if horiz { 10 } else { 3 }), &mut clock_lines);
                     }

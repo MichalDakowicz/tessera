@@ -52,6 +52,7 @@ pub(super) unsafe fn show(bar: HWND, button: RECT) {
             foot_hover: None,
             press: None,
             foot_sel: None,
+            enter: Default::default(),
             account,
             look,
             icons: Default::default(),
@@ -207,6 +208,10 @@ unsafe extern "system" fn edit_proc(
     let parent = HWND(parent as *mut c_void);
     if edit_drops_while_closing(msg) && is_closing(parent) {
         return LRESULT(0);
+    }
+    // Before the box or the menu acts on it: newer input replaces an Enter still waiting.
+    if start_enter::cancels(msg, wparam) {
+        start_enter::supersede(parent);
     }
     match msg {
         WM_PAINT if start_edit::wanted() => {

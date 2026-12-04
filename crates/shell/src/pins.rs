@@ -35,13 +35,14 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
             let icon = if img.is_none() { stock_icon(SIID_APPLICATION) } else { HICON::default() };
             Some(Pin { aumid: Some(aumid.to_string()), img, icon, ..blank(name, Some(path.clone())) })
         }
-        Slot::App { path, label } | Slot::Folder { path, label } => {
+        Slot::App { path, label } | Slot::Folder { path, label, .. } => {
             let resolved = resolve(path);
             let is_app = matches!(s, Slot::App { .. });
             let is_lnk = resolved.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
             let exe = match (is_app, is_lnk) {
                 (false, _) => String::new(),
-                (true, true) => winpins::lnk_exe(&resolved).unwrap_or_default(),
+                (true, true) if cfg::path_probe::is_fixed(&resolved) => winpins::lnk_exe(&resolved).unwrap_or_default(),
+                (true, true) => String::new(),
                 (true, false) => file_name_lower(&resolved),
             };
             let name = label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| {
@@ -56,7 +57,7 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
             let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
             let img = image(&|| shellimg::from_path(&home, px));
             Some(Pin {
-                icon: if img.is_none() { file_icon(&home) } else { HICON::default() },
+                icon: if img.is_none() { pin_icon(&home, false) } else { HICON::default() },
                 img,
                 items: items.iter().filter_map(|i| pin_from(i, false)).collect(),
                 ..blank(label.clone(), None)

@@ -45,7 +45,7 @@ pub fn slot_editor(ui: &mut egui::Ui, slot: &mut Slot, allow_group: bool, id: &s
         *slot = match kind {
             0 => Slot::Empty,
             1 => Slot::App { path: String::new(), label: None },
-            2 => Slot::Folder { path: String::new(), label: None },
+            2 => Slot::Folder { path: String::new(), label: None, open: Default::default() },
             _ => Slot::Group { label: "Group".into(), items: vec![] },
         };
         changed = true;
@@ -53,7 +53,7 @@ pub fn slot_editor(ui: &mut egui::Ui, slot: &mut Slot, allow_group: bool, id: &s
     let is_folder = matches!(slot, Slot::Folder { .. });
     match slot {
         Slot::Empty => {}
-        Slot::App { path, label } | Slot::Folder { path, label } => {
+        Slot::App { path, label } | Slot::Folder { path, label, .. } => {
             changed |= path_row(ui, path, is_folder);
             let mut l = label.clone().unwrap_or_default();
             ui.horizontal(|ui| {
@@ -99,7 +99,7 @@ pub fn slot_text(slot: &Slot) -> String {
     };
     match slot {
         Slot::Empty => "+".into(),
-        Slot::App { path, label } | Slot::Folder { path, label } => label
+        Slot::App { path, label } | Slot::Folder { path, label, .. } => label
             .clone()
             .filter(|l| !l.is_empty())
             .unwrap_or_else(|| if path.is_empty() { "(set path)".into() } else { short(path) }),

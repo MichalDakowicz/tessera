@@ -8,7 +8,7 @@ fn app() -> Slot {
     Slot::App { path: "app".into(), label: None }
 }
 fn folder() -> Slot {
-    Slot::Folder { path: "folder".into(), label: None }
+    Slot::Folder { path: "folder".into(), label: None, open: Default::default() }
 }
 
 #[test]
