@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Settings picks a popover style: Windows 11, or Compact for a smaller Start menu and popups
 - Keeps the Start menu slide smooth while app icons and search results load
 - Keeps taskbar popups from flashing when you click the same or another group
 - Start and taskbar popups slide in from the bar and fade out, unless Windows animations are off
