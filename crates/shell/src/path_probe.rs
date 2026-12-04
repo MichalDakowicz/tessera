@@ -111,6 +111,11 @@ pub(crate) fn is_fixed(path: &Path) -> bool {
     classify(&path.to_string_lossy(), drive_type) == Kind::Fixed
 }
 
+/// A SUBST alias could conceal unchecked parent folders, so require a direct drive mapping.
+pub(crate) fn is_direct_fixed(path: &str) -> bool {
+    classify(path, |index| DriveMap::read().mapped_type(index)) == Kind::Fixed
+}
+
 pub(super) fn is_bare(path: &str) -> bool {
     let p = Path::new(path);
     valid_component(path) && p.file_name() == Some(p.as_os_str())

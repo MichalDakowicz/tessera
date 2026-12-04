@@ -10,7 +10,6 @@ use std::path::Path;
 use super::cfg::path_probe::{file_chain, is_fixed, is_plain_drive_path};
 use super::cfg::{attrs_of, tag_of};
 
-#[allow(dead_code)] // Used by the folder-list worker.
 #[path = "folder_list/path.rs"]
 pub(crate) mod folder;
 
