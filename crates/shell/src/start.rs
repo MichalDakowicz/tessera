@@ -164,7 +164,7 @@ thread_local! {
 /// Register the Start window class, with `CS_DROPSHADOW` when the default popover style asks
 /// for the system shadow (soft and rounded once DWM rounds the window).
 pub fn register(hinst: HINSTANCE) -> Result<()> {
-    let shadow = tessera_core::def(Default::default()).flags.dwm_shadow;
+    let shadow = tessera_core::def(&Default::default()).flags.dwm_shadow;
     unsafe {
         let wc = WNDCLASSW {
             style: if shadow { CS_DROPSHADOW } else { WNDCLASS_STYLES(0) },

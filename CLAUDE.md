@@ -19,7 +19,12 @@ crates/shell   tessera.exe, the resident process.
   dpi.rs         bar fonts rebuilt for the current DPI
   fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
-  reload.rs      config diffing and partial reload (pins, palette, material, fonts)
+  watch.rs       config folder and optional Windows pin watches on the main loop
+  watch/folder.rs  directory notifications and replacement detection
+  watch_retry.rs  watch backoff and one-shot retries for locked startup settings
+  reload.rs      partial config reload (pins, palette, material, fonts)
+  reload_diff.rs  config diff and cached Start logo decisions
+  reload_tests.rs  config reload diff unit tests
   reload_memory.rs  headless measurement of resources used by a bar reload and repaint
   theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
@@ -46,6 +51,7 @@ crates/shell   tessera.exe, the resident process.
   focus.rs       restores focus to the previous app when a tessera menu closes
   menu.rs        bar context menu
   popover.rs     shared popover style resolver and DWM frame
+  popover_tests.rs  popover style resolver unit tests
   popover/fonts.rs      on-open GDI font handles owned by a popover
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
@@ -108,7 +114,7 @@ crates/shell   tessera.exe, the resident process.
   start_icon_load.rs  posted loader for icons missing on screen, scaled before painting
   winpins.rs     read-only sync of the Windows taskbar pins (shortcut folder + Taskband blob)
   winpins/blob.rs  Taskband Favorites blob parsing
-  winpins/watch.rs  Windows pin folder and registry change notifications
+  winpins/watch.rs  Windows Taskband registry change notifications
   shellimg.rs    app icons through IShellItemImageFactory, the way Explorer gets them
   hicon.rs       reads 32-bit and masked HICON pixels with alpha intact
   logo.rs        GDI+ drawing: scaled icons, rounded rects
@@ -184,10 +190,11 @@ bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk s
 
 ## 2. Efficiency rules
 
-- Event driven. The main loop blocks in `MsgWaitForMultipleObjects` on window messages, the
-  config folder watch and the Windows pin watches. No polling, no sleep loops. The one timer
-  is the 60 s clock tick, plus a short animation timer that exists only while a popover is
-  animating and is killed when the animation ends.
+- Event driven. The main loop blocks in `MsgWaitForMultipleObjectsEx` on window messages,
+  the config folder watch and the enabled Windows pin watches. No polling or sleep loops.
+  The clock ticks every 60 s. The animation timer runs only while a popover animates.
+  The one-shot watch retry timer is armed only while a watch is down or the startup config
+  is locked.
 - The one extra thread is the Start menu folder scan: short lived, posts its result back,
   ends. Do not add resident threads.
 - Allocate UI resources when something opens and free them when it closes (Start menu,
