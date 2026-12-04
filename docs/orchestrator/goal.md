@@ -1,6 +1,6 @@
 # Goal
 
-_Set 2026-11-18 · status: active · 21/28 bars met_
+_Set 2026-11-18 · status: active (wrapping up) · 21/28 bars met_
 
 **Goal.** The taskbar and the Start menu are usable every day and can be restyled from
 tessera-config: every visual setting applies live, without a restart, and looks right in
@@ -60,3 +60,4 @@ hook, on-disk search index.
 - 2026-11-18: raised to include the Start menu, autostart, floating bar and window labels; backdrop is implemented plus an opacity setting (approved by the user)
 - 2026-11-27: Start footer, popover style system (Windows 11 base) and Recommended/All sections added at the user's request
 - 2026-11-27: popover unit 8 (style picker in tessera-config) moved to the next goal; it only matters once a second style exists.
+- 2026-12-03: owner chose the next streams (grid placements, popover unit 8 and custom styles, open-items cleanup, tray research); a new goal will be agreed for them

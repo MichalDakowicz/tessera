@@ -102,8 +102,9 @@ pub(super) fn power_items(account_shown: bool) -> &'static [Power] {
 /// Show a menu of `items` for the open Start menu `hwnd`, above `button` (client coordinates),
 /// right-aligned to it when `right`, else left-aligned. On a choice, Start closes immediately
 /// without fading, then the question (if any) is asked, then the action runs. No borrow is held
-/// across TrackPopupMenuEx, MessageBoxW or the action.
+/// across `dark_menu::sync`, TrackPopupMenuEx, MessageBoxW or the action.
 pub(super) unsafe fn menu(hwnd: HWND, button: RECT, items: &[Power], right: bool) {
+    dark_menu::sync(STATE.with(|s| s.borrow().pal.dark));
     let Ok(menu) = CreatePopupMenu() else { return };
     for &p in items {
         let t = wide(p.label());
