@@ -10,6 +10,15 @@ fn next_generation(generation: u64) -> u64 {
     generation.wrapping_add(1)
 }
 
+pub(super) fn install_config(s: &mut State, cfg: &Config, grids_changed: bool) {
+    if grids_changed {
+        s.adjacent_grids = grid_projection::GridProjection::new(cfg);
+        s.pins_generation = next_generation(s.pins_generation);
+    }
+    s.cfg = cfg.clone();
+    s.invalidate_layout();
+}
+
 fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
     s.invalidate_layout();
     s.pins_generation = next_generation(s.pins_generation);
@@ -26,7 +35,10 @@ fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Ve
 /// held across `popup::close`, `start::close_for_geometry`, `ReleaseCapture`,
 /// `material::apply_all`, or `start::retheme`.
 pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
-    let d = STATE.with(|s| diff(&s.borrow().cfg, &cfg));
+    let (d, grids_changed) = STATE.with(|s| {
+        let s = s.borrow();
+        (diff(&s.cfg, &cfg), s.cfg.grids != cfg.grids)
+    });
     if !d.changed && !force_pins {
         return;
     }
@@ -38,8 +50,8 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         start::close_for_geometry();
     }
     let rebuild = force_pins || d.rebuild_pins;
-    if rebuild {
-        // Popup rows index the pin list that is about to be replaced.
+    if rebuild || grids_changed {
+        // Popup references can go stale when pins are rebuilt or config grid indices change.
         popup::close();
     }
     // The new config goes in first: building pins and images reads the icon size from it.
@@ -47,9 +59,8 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     let mut dragging = false;
     let (px, logo_px, last_px) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.cfg = cfg.clone();
+        install_config(&mut s, &cfg, grids_changed);
         s.pal = pal;
-        s.invalidate_layout();
         // Any applied change can move the buttons (Start alignment, edge, sizes), so the hover
         // is stale; the next mouse move sets it again.
         s.pointer = pointer::Pointer::default();
@@ -66,6 +77,9 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     }
     if rebuild {
         rebuild_pin_resources(&cfg);
+    } else if grids_changed {
+        // SAFETY: This is the COM-initialized UI thread, with no STATE borrow held.
+        unsafe { grid_projection::sync_icon(false) };
     }
     // Icon size changed (or first run): the logo and window images are stale.
     // While Start is hidden, drop any cached logo and skip decoding until it is shown again.
@@ -121,6 +135,8 @@ pub(crate) unsafe fn rebuild_pin_resources(cfg: &Config) {
     free_pins(old);
     free_pins(old_tiles);
     start::clamp_tiles(tile_count, tile_targets_changed);
+    // SAFETY: This is the COM-initialized UI thread, with no STATE borrow held.
+    unsafe { grid_projection::sync_icon(true) };
 }
 
 #[cfg(test)]

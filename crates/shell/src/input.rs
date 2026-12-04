@@ -12,10 +12,11 @@ pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
     with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind))
 }
 
-/// Whether clicking bar button `kind` opens a popup (overflow, group pin, or multi-window slot).
+/// Whether clicking bar button `kind` opens a popup (More with rows, group pin, or multi-window
+/// slot). `win_count` is the button's `popup_count`.
 pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
     match kind {
-        Kind::Overflow => true,
+        Kind::Overflow => win_count > 0,
         Kind::Pin(_) => is_group_pin || win_count > 1,
         Kind::Win(_) => win_count > 1,
         Kind::Start | Kind::Clock | Kind::Grid(_) => false,
@@ -32,7 +33,10 @@ pub(crate) enum PopupBarPress {
 
 fn popup_bar_press_action(hit: Option<Kind>, is_group_pin: bool, win_count: usize) -> PopupBarPress {
     match hit {
-        None | Some(Kind::Clock) => PopupBarPress::CancelAndRestore,
+        // Grid cells do nothing on click yet, so they count as blank bar too.
+        None | Some(Kind::Clock | Kind::Grid(_)) => PopupBarPress::CancelAndRestore,
+        // An empty More has nothing to list, so it counts as blank bar.
+        Some(Kind::Overflow) if win_count == 0 => PopupBarPress::CancelAndRestore,
         Some(Kind::Start) => PopupBarPress::StartButton,
         Some(k) if button_opens_popup(k, is_group_pin, win_count) => PopupBarPress::Swap,
         Some(_) => PopupBarPress::PassThrough,
@@ -55,9 +59,17 @@ pub(crate) unsafe fn popup_bar_press(bar: HWND) -> PopupBarPress {
     with_bar_layout(client_rect(bar), |s, layout| {
         let hit = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind);
         let is_group_pin = matches!(hit, Some(Kind::Pin(i)) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
-        let count = hit.map_or(0, |k| layout.groups.of_kind(k).len());
+        let count = hit.map_or(0, |k| popup_count(s, layout, k));
         popup_bar_press_action(hit, is_group_pin, count)
     })
+}
+
+/// Windows behind bar button `kind`; for More, the rows its popup would list.
+fn popup_count(s: &State, layout: &bar_layout::BarLayout, kind: Kind) -> usize {
+    match kind {
+        Kind::Overflow => hidden(s, layout).map_or(0, |(pins, wins)| pins.len() + wins.len()),
+        _ => layout.groups.of_kind(kind).len(),
+    }
 }
 
 pub(crate) unsafe fn open_start() {
@@ -86,7 +98,7 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
         }
         Kind::Pin(i) => open_pin(hwnd, i, kind),
         Kind::Overflow => {
-            let (pins, wins) = with_bar_layout(client_rect(hwnd), hidden);
+            let Some((pins, wins)) = with_bar_layout(client_rect(hwnd), hidden) else { return };
             if let Some(r) = button_screen_rect(hwnd, Kind::Overflow) {
                 show_list(hwnd, pins, wins, r);
             }
@@ -97,11 +109,13 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
 
 /// Rows of the overflow popup: the pins with no button on the bar, then one window for each
 /// window group with no button (its title window; clicking the row opens the whole group).
-fn hidden(s: &State, layout: &bar_layout::BarLayout) -> (Vec<usize>, Vec<HWND>) {
+/// Adjacent grids have no rows in this popup yet.
+fn hidden(s: &State, layout: &bar_layout::BarLayout) -> Option<(Vec<usize>, Vec<HWND>)> {
     let g = &layout.groups;
     let (pins, grps) = hidden_items(&layout.buttons, s.pins.len(), g.grp.len());
     let wins = grps.into_iter().filter_map(|i| labels::title_win(&s.wins, s.active, Kind::Win(i), g));
-    (pins, wins.map(|j| s.wins[j].hwnd).collect())
+    let wins: Vec<_> = wins.map(|j| s.wins[j].hwnd).collect();
+    (!pins.is_empty() || !wins.is_empty()).then_some((pins, wins))
 }
 
 /// Pin and window-group indices without a button among `shown`, each in bar order.

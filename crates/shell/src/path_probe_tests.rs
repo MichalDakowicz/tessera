@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use windows::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_RAMDISK, DRIVE_REMOVABLE};
+use windows::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE};
 
 const DIR: u32 = FILE_ATTRIBUTE_DIRECTORY.0;
 const REPARSE: u32 = FILE_ATTRIBUTE_REPARSE_POINT.0;
@@ -95,6 +95,19 @@ fn subst_accepts_only_one_mapping_to_a_fixed_drive() {
     ] {
         assert_eq!(mapped_to(target), DRIVE_UNKNOWN, "{target:?}");
     }
+}
+
+#[test]
+fn direct_fixed_paths_reject_subst_even_when_it_targets_a_fixed_drive() {
+    let mut map = DriveMap { letters: 0b1100, ..Default::default() };
+    map.types[2] = DRIVE_FIXED as u8;
+    map.types[3] = DOSDEVICE_DRIVE_CALCULATE as u8;
+    assert_eq!(map.drive_type(3, |_| Some(2)), DRIVE_FIXED);
+    assert!(!is_direct_fixed_with(r"D:\folder", || map));
+
+    let mut map = DriveMap { letters: 0b100, ..Default::default() };
+    map.types[2] = DRIVE_FIXED as u8;
+    assert!(is_direct_fixed_with(r"C:\folder", || map));
 }
 
 #[test]

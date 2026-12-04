@@ -67,6 +67,7 @@ pub(crate) const TITLE_IN: i32 = 4;
 /// ...and ends this far before the end of the button.
 pub(crate) const TITLE_END: i32 = 6;
 
+#[cfg(test)]
 pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     compute_adjacent(i, &[], &[])
 }
@@ -157,11 +158,11 @@ pub(crate) fn compute_with_overflow<'a>(
     (v, hidden)
 }
 
-/// Compute rectangles using the window groups that will be stored alongside them.
-pub(crate) fn layout_for(c: &RECT, s: &State, g: &Groups) -> Vec<Btn> {
+/// Layout inputs for the window groups that will be stored alongside the rectangles.
+pub(crate) fn layout_input(c: &RECT, s: &State, g: &Groups) -> LayoutIn {
     let tb = &s.cfg.taskbar;
     let labels = tb.labels == Labels::Titles;
-    compute(&LayoutIn {
+    LayoutIn {
         edge: tb.position,
         w: c.right,
         h: c.bottom,
@@ -181,7 +182,7 @@ pub(crate) fn layout_for(c: &RECT, s: &State, g: &Groups) -> Vec<Btn> {
         } else {
             vec![]
         },
-    })
+    }
 }
 
 pub(crate) unsafe fn client_rect(hwnd: HWND) -> RECT {
