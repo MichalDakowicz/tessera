@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(crate) fn grids_at(cfg: &Config, placement: Placement) -> impl Iterator<Item = &Grid> {
+    cfg.grids.iter().filter(move |g| g.placement == placement)
+}
+
 /// # Safety
 ///
 /// Must run on the COM/GDI+-initialized UI thread; the returned `Pin` owns its `HICON` and must be
@@ -85,7 +89,7 @@ pub(crate) unsafe fn build_pins(cfg: &Config) -> Vec<Pin> {
         (Some(x), Some(y)) => x.eq_ignore_ascii_case(y) || (!a.exe.is_empty() && a.exe == b.exe),
         _ => false,
     };
-    for g in cfg.grids.iter().filter(|g| g.placement == Placement::InTaskbar) {
+    for g in grids_at(cfg, Placement::InTaskbar) {
         for (i, s) in g.slots.iter().enumerate() {
             if let Some(mut p) = pin_from(s, true) {
                 if g.name == PINNED_GRID {
@@ -246,13 +250,7 @@ pub(crate) fn pin_local(from: &Win) {
 /// free them with `free_pins`.
 pub(crate) unsafe fn build_start_tiles(cfg: &Config) -> Vec<Pin> {
     let mut out = vec![];
-    for p in cfg
-        .grids
-        .iter()
-        .filter(|g| g.placement == Placement::StartMenu)
-        .flat_map(|g| g.slots.iter())
-        .filter_map(|s| pin_from(s, false))
-    {
+    for p in grids_at(cfg, Placement::StartMenu).flat_map(|g| g.slots.iter()).filter_map(|s| pin_from(s, false)) {
         if p.target.is_none() {
             let mut p = p;
             if !p.icon.is_invalid() {

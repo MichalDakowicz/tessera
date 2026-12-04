@@ -26,9 +26,11 @@ pub(crate) fn diff(old: &Config, new: &Config) -> Diff {
     let (a, b) = (&old.taskbar, &new.taskbar);
     Diff {
         changed: true,
-        rebuild_pins: old.grids != new.grids
-            || a.sync_windows_pins != b.sync_windows_pins
-            || a.icon_size != b.icon_size,
+        rebuild_pins: a.sync_windows_pins != b.sync_windows_pins
+            || a.icon_size != b.icon_size
+            || [Placement::InTaskbar, Placement::StartMenu]
+                .into_iter()
+                .any(|placement| !grids_at(old, placement).eq(grids_at(new, placement))),
         redock: a.position != b.position
             || a.icon_size != b.icon_size
             || a.floating != b.floating
@@ -89,6 +91,15 @@ fn next_generation(generation: u64) -> u64 {
     generation.wrapping_add(1)
 }
 
+pub(super) fn install_config(s: &mut State, cfg: &Config, grids_changed: bool) {
+    if grids_changed {
+        s.adjacent_grids = grid_projection::GridProjection::new(cfg);
+        s.pins_generation = next_generation(s.pins_generation);
+    }
+    s.cfg = cfg.clone();
+    s.invalidate_layout();
+}
+
 fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
     s.invalidate_layout();
     s.pins_generation = next_generation(s.pins_generation);
@@ -104,15 +115,18 @@ fn replace_pins(s: &mut State, pins: Vec<Pin>, tiles: Vec<Pin>) -> (Vec<Pin>, Ve
 /// `hwnd` must be the live bar window on the COM/GDI+-initialized UI thread, with no `STATE` borrow
 /// held across `popup::close`, `ReleaseCapture`, `material::apply_all`, or `start::retheme`.
 pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
-    let d = STATE.with(|s| diff(&s.borrow().cfg, &cfg));
+    let (d, grids_changed) = STATE.with(|s| {
+        let s = s.borrow();
+        (diff(&s.cfg, &cfg), s.cfg.grids != cfg.grids)
+    });
     if !d.changed && !force_pins {
         return;
     }
     // The buttons may move or change; the tip would point at the old one.
     tooltip::hide();
     let rebuild = force_pins || d.rebuild_pins;
-    if rebuild {
-        // Popup rows index the pin list that is about to be replaced.
+    if rebuild || grids_changed {
+        // Popup references can go stale when pins are rebuilt or config grid indices change.
         popup::close();
     }
     // The new config goes in first: building pins and images reads the icon size from it.
@@ -120,9 +134,8 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     let mut dragging = false;
     let (px, logo_px, last_px) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.cfg = cfg.clone();
+        install_config(&mut s, &cfg, grids_changed);
         s.pal = pal;
-        s.invalidate_layout();
         // Any applied change can move the buttons (Start alignment, edge, sizes), so the hover
         // is stale; the next mouse move sets it again.
         s.pointer = pointer::Pointer::default();
@@ -138,6 +151,9 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
     }
     if rebuild {
         rebuild_pin_resources(&cfg);
+    }
+    if rebuild || grids_changed {
+        grid_projection::sync_icon();
     }
     // Icon size changed (or first run): the logo and window images are stale.
     // While Start is hidden, drop any cached logo and skip decoding until it is shown again.
