@@ -70,6 +70,7 @@ mod theme;
 mod tip_text;
 mod tooltip;
 mod track;
+mod watch;
 mod watch_retry;
 mod winpins;
 mod wins;
@@ -287,11 +288,12 @@ fn main() -> Result<()> {
         tooltip::create(hwnd);
         logo::startup();
         dpi::init(hwnd);
-        let mut watches = winpins::Watches::new();
+        let mut watches = watch::Watches::new();
         let config = startup_config().unwrap_or_else(|StartupLocked| {
             watches.startup_locked();
             Config::default()
         });
+        watches.set_pin_sync(config.taskbar.sync_windows_pins);
         apply_config(hwnd, config, true);
         events::start(hwnd);
         material::apply(hwnd, true);
@@ -299,9 +301,9 @@ fn main() -> Result<()> {
         let mut msg = MSG::default();
         'outer: loop {
             match watches.wait(hwnd) {
-                winpins::Wake::Again => continue,
-                winpins::Wake::Messages => {}
-                winpins::Wake::Block => {
+                watch::Wake::Again => continue,
+                watch::Wake::Messages => {}
+                watch::Wake::Block => {
                     // With no watch handles, block on messages (including recovery).
                     if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
                         break;

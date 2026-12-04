@@ -19,11 +19,12 @@ pub(crate) enum Source {
 
 impl Source {
     pub(crate) const ALL: [Self; 3] = [Self::Config, Self::PinFolder, Self::Taskband];
+    pub(crate) const PINS: [Self; 2] = [Self::PinFolder, Self::Taskband];
 }
 
 #[derive(Clone, Copy)]
 struct Pending {
-    at: u64,
+    at: Option<u64>,
     delay: u64,
 }
 
@@ -37,15 +38,23 @@ impl Schedule {
     pub(crate) fn watch_failed(&mut self, source: Source, now: u64) {
         let pending = &mut self.watches[source as usize];
         let delay = pending.map_or(INITIAL_DELAY, |p| (p.delay * 2).min(MAX_DELAY));
-        *pending = Some(Pending { at: now + delay, delay });
+        *pending = Some(Pending { at: Some(now + delay), delay });
     }
 
-    pub(crate) fn watch_armed(&mut self, source: Source) {
+    /// Stop scheduling attempts while open. Keep the delay until a re-arm succeeds.
+    pub(crate) fn watch_opened(&mut self, source: Source) {
+        if let Some(pending) = &mut self.watches[source as usize] {
+            pending.at = None;
+        }
+    }
+
+    /// Clear the failure history after a successful re-arm or when disabling a watch.
+    pub(crate) fn reset_watch(&mut self, source: Source) {
         self.watches[source as usize] = None;
     }
 
     pub(crate) fn watch_due(&self, source: Source, now: u64) -> bool {
-        self.watches[source as usize].is_some_and(|p| p.at <= now)
+        self.watches[source as usize].and_then(|p| p.at).is_some_and(|at| at <= now)
     }
 
     pub(crate) fn startup_locked(&mut self, now: u64) {
@@ -67,7 +76,7 @@ impl Schedule {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<u64> {
-        self.watches.iter().flatten().map(|p| p.at).chain(self.startup_read.map(|(at, _)| at)).min()
+        self.watches.iter().flatten().filter_map(|p| p.at).chain(self.startup_read.map(|(at, _)| at)).min()
     }
 }
 
@@ -112,19 +121,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn healthy_watches_need_no_timer_and_success_resets_delay() {
+    fn opening_cancels_the_timer_and_rearming_resets_delay() {
         let mut s = Schedule::default();
         assert_eq!(s.next_deadline(), None);
         s.watch_failed(Source::Config, 10);
         assert_eq!(s.next_deadline(), Some(2_010));
         assert!(!s.watch_due(Source::Config, 2_009));
         assert!(s.watch_due(Source::Config, 2_010));
-        s.watch_failed(Source::Config, 2_010);
-        assert_eq!(s.next_deadline(), Some(6_010));
-        s.watch_armed(Source::Config);
+        s.watch_opened(Source::Config);
         assert_eq!(s.next_deadline(), None);
-        s.watch_failed(Source::Config, 7_000);
-        assert_eq!(s.next_deadline(), Some(9_000));
+        assert!(!s.watch_due(Source::Config, 3_000));
+        s.watch_failed(Source::Config, 3_000);
+        assert_eq!(s.next_deadline(), Some(7_000));
+        s.watch_opened(Source::Config);
+        s.reset_watch(Source::Config);
+        assert_eq!(s.next_deadline(), None);
+        s.watch_failed(Source::Config, 8_000);
+        assert_eq!(s.next_deadline(), Some(10_000));
     }
 
     #[test]
@@ -136,7 +149,7 @@ mod tests {
             assert_eq!(s.next_deadline(), Some(now + delay));
             s.watch_failed(Source::Taskband, now + 1);
             assert!(!s.watch_due(Source::Taskband, now + 2_000));
-            s.watch_armed(Source::Taskband);
+            s.reset_watch(Source::Taskband);
             now += delay;
         }
     }
@@ -153,7 +166,7 @@ mod tests {
         }
         assert!(!s.take_startup_attempt(1_000));
         assert_eq!(s.next_deadline(), Some(2_000));
-        s.watch_armed(Source::Config);
+        s.reset_watch(Source::Config);
         assert_eq!(s.next_deadline(), None);
     }
 

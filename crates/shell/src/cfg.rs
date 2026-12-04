@@ -30,16 +30,16 @@ pub(crate) fn startup_config() -> std::result::Result<Config, StartupLocked> {
         Ok(bytes) => {
             Ok(tessera_core::decode_config_bytes(&bytes).map(|text| Config::load_lenient(&text)).unwrap_or_default())
         }
-        Err(e)
-            if matches!(
-                e.raw_os_error().map(|code| WIN32_ERROR(code as u32)),
-                Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
-            ) =>
-        {
-            Err(StartupLocked)
-        }
+        Err(e) if is_lock_error(&e) => Err(StartupLocked),
         Err(_) => Ok(Config::default()),
     }
+}
+
+fn is_lock_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.raw_os_error().map(|code| WIN32_ERROR(code as u32)),
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+    )
 }
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
@@ -108,5 +108,22 @@ pub(crate) unsafe fn stock_icon(id: SHSTOCKICONID) -> HICON {
     match SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_LARGEICON, &mut info) {
         Ok(()) => info.hIcon,
         Err(_) => HICON::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn only_windows_sharing_and_lock_violations_need_a_retry() {
+        for code in [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION] {
+            assert!(is_lock_error(&Error::from_raw_os_error(code.0 as i32)));
+        }
+        for code in [ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND] {
+            assert!(!is_lock_error(&Error::from_raw_os_error(code.0 as i32)));
+        }
+        assert!(!is_lock_error(&Error::from(ErrorKind::WouldBlock)));
     }
 }

@@ -10,29 +10,22 @@
 //! keeps them in order of first appearance.
 
 mod blob;
-mod watch;
+pub(crate) mod watch;
 
 use blob::{parse_favorites, Found};
-pub(crate) use watch::{Wake, Watches};
 
 use std::path::{Path, PathBuf};
 
 use tessera_core::Slot;
 use windows::core::{w, Interface, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Storage::FileSystem::{
-    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE,
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-};
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
 const TASKBAND: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
 
-fn pinned_dir() -> PathBuf {
+pub(crate) fn pinned_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
         .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
 }
@@ -56,47 +49,6 @@ unsafe fn read_favorites() -> Option<Vec<u8>> {
     }
     let _ = RegCloseKey(key);
     out
-}
-
-struct Registry {
-    key: HKEY,
-    event: HANDLE,
-}
-
-impl Registry {
-    fn open() -> Option<Self> {
-        // SAFETY: TASKBAND is NUL-terminated and key is valid out storage. Both
-        // handles go into Self on success; close the event if opening the key fails.
-        unsafe {
-            let event = CreateEventW(None, false, false, None).ok()?;
-            let mut key = HKEY::default();
-            if RegOpenKeyExW(HKEY_CURRENT_USER, TASKBAND, None, KEY_NOTIFY, &mut key).is_err() {
-                let _ = CloseHandle(event);
-                return None;
-            }
-            let watch = Self { key, event };
-            watch.rearm().then_some(watch)
-        }
-    }
-
-    fn handle(&self) -> HANDLE {
-        self.event
-    }
-
-    fn rearm(&self) -> bool {
-        // SAFETY: Self owns the local key and event on the registering UI thread.
-        unsafe { RegNotifyChangeKeyValue(self.key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(self.event), true).is_ok() }
-    }
-}
-
-impl Drop for Registry {
-    fn drop(&mut self) {
-        // SAFETY: Self owns both handles. Close the key first to retire its event registration.
-        unsafe {
-            let _ = RegCloseKey(self.key);
-            let _ = CloseHandle(self.event);
-        }
-    }
 }
 
 /// Target exe of a `.lnk`, so windows can be grouped under its pin.
