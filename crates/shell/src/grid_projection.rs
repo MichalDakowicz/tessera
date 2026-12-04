@@ -72,7 +72,7 @@ impl GridIcon {
 
 impl Drop for GridIcon {
     fn drop(&mut self) {
-        // SAFETY: The stock icon is owned by this wrapper and is destroyed once.
+        // SAFETY: The icon is owned by this wrapper and is destroyed once.
         unsafe {
             let _ = DestroyIcon(self.handle());
         }
@@ -89,11 +89,11 @@ pub(crate) unsafe fn sync_icon(rebuild: bool) {
     unsafe { sync_icon_with(rebuild, || stock_icon(SIID_FOLDER)) }
 }
 
-/// `sync_icon` with the icon query passed in.
+/// Sync the shared icon using the supplied query.
 ///
 /// # Safety
 ///
-/// As `sync_icon`; `query` returns an `HICON` that the caller of `query` owns, or null.
+/// Call without a STATE borrow. The query must return an owned HICON or null.
 unsafe fn sync_icon_with(rebuild: bool, query: impl FnOnce() -> HICON) {
     let (load, old) = STATE.with(|s| {
         let mut s = s.borrow_mut();
