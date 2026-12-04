@@ -161,7 +161,14 @@ impl Config {
             clean &= serde_json::from_value::<PopoverStyle>(value.clone()).is_ok();
         }
         let theme = lenient_section::<Theme>(root.get("theme"), &mut clean);
-        let taskbar = lenient_section::<Taskbar>(root.get("taskbar"), &mut clean);
+        let mut taskbar_value = root.get("taskbar").cloned();
+        if let Some(serde_json::Value::Object(taskbar)) = &mut taskbar_value {
+            if let Some(status) = taskbar.get("status") {
+                let status = lenient_section::<Status>(Some(status), &mut clean);
+                taskbar.insert("status".into(), serde_json::to_value(status).unwrap());
+            }
+        }
+        let taskbar = lenient_section::<Taskbar>(taskbar_value.as_ref(), &mut clean);
         let search = lenient_section::<Search>(root.get("search"), &mut clean);
         let start = lenient_section::<Start>(root.get("start"), &mut clean);
         let grids = lenient_grids(root.get("grids"), &mut clean);
@@ -288,6 +295,34 @@ mod tests {
 }"##;
 
     #[test]
+    fn status_defaults_recovery_and_roundtrip() {
+        for text in ["{}", r#"{"taskbar":{"status":{}}}"#, OLD] {
+            let (config, clean) = Config::load_checked(text);
+            assert!(clean);
+            assert_eq!(config.taskbar.status, Status::default());
+        }
+        for key in ["volume", "network", "battery", "notifications"] {
+            let mut status =
+                serde_json::json!({"volume": false, "network": false, "battery": false, "notifications": false});
+            status[key] = serde_json::json!("bad");
+            let text = serde_json::json!({"taskbar": {"status": status}}).to_string();
+            let (config, clean) = Config::load_checked(&text);
+            assert!(!clean);
+            let result = serde_json::to_value(config.taskbar.status).unwrap();
+            for sibling in ["volume", "network", "battery", "notifications"] {
+                assert_eq!(result[sibling], sibling == key, "bad {key}, sibling {sibling}");
+            }
+        }
+        let (config, clean) = Config::load_checked(r#"{"taskbar":{"status":{"volume":false,"extra":true}}}"#);
+        assert!(!clean);
+        assert!(!config.taskbar.status.volume);
+        assert!(config.taskbar.status.network);
+        let (roundtrip, clean) = Config::load_checked(&config.to_json().unwrap());
+        assert!(clean);
+        assert_eq!(roundtrip, config);
+    }
+
+    #[test]
     fn roundtrip() {
         let mut c = Config::default();
         c.grids.push(Grid {
@@ -329,6 +364,7 @@ mod tests {
                 start_icon: StartIcon::Split,
                 show_clock: false,
                 clock: Clock { hour24: false, show_date: false },
+                status: Status { volume: false, ..Status::default() },
             },
             ..Config::default()
         };
