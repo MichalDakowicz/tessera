@@ -6,7 +6,7 @@
 
 use super::start_home::{selectable, Home, Line, Slot};
 use super::start_tile_face::Face;
-use super::start_tiles::{fit_ring, item, rfill};
+use super::start_tiles::{fit_ring, item};
 use super::*;
 use crate::popover::Px;
 
@@ -16,9 +16,9 @@ const MORE: [&str; 2] = ["Show all", "Show less"];
 /// Chevron right ("Show all") and up ("Show less").
 const CHEVRON: [&str; 2] = ["\u{E76C}", "\u{E70E}"];
 
-/// The action's inner padding, and the gap between its label and chevron.
-fn more_pad(item_radius: i32) -> i32 {
-    item_radius * 2
+/// The action's padding on each side, and the gap between its label and chevron.
+fn more_pad(item_pad: i32) -> i32 {
+    item_pad * 2
 }
 
 fn chevron_gap(chevron: i32) -> i32 {
@@ -29,29 +29,14 @@ fn chevron_gap(chevron: i32) -> i32 {
 pub(super) unsafe fn more_widths(p: &Px, caption: HFONT, chevron: HFONT) -> [i32; 2] {
     let w = |i: usize| {
         let label = wins::text_px(caption, MORE[i]) + chevron_gap(p.chevron) + wins::text_px(chevron, CHEVRON[i]);
-        label + more_pad(p.item_radius) * 2
+        label + more_pad(p.item_pad) * 2
     };
     [w(0), w(1)]
 }
 
-/// The scroll thumb's rectangle, when the content scrolls.
-fn thumb_rect(h: &Home, scroll: i32) -> Option<RECT> {
-    let m = &h.m;
-    let track = (h.view_top + m.thumb_inset, h.view_bottom - m.thumb_inset);
-    let (top, bottom) = start_scroll::thumb(
-        scroll,
-        h.max_scroll(),
-        h.view_bottom - h.view_top,
-        h.bottom - h.view_top,
-        track,
-        m.tile_h / 4,
-    )?;
-    let right = h.view_right() - m.thumb_inset;
-    Some(RECT { left: right - m.thumb_w, top, right, bottom })
-}
-
 /// Item fills on screen: pressed under a press in the content, hover under the mouse and on the
-/// selection, the focus ring once the keyboard moved it (`Start::keyed`); then the thumb.
+/// selection, the focus ring once the keyboard moved it (`Start::keyed`); then the thumb, inside
+/// the `line` px outline.
 pub(super) unsafe fn fills(
     g: &mut Option<logo::Round>,
     mem: HDC,
@@ -59,6 +44,7 @@ pub(super) unsafe fn fills(
     scroll: i32,
     st: &Start,
     sel: Option<usize>,
+    line: i32,
 ) {
     let k = &st.look.st.c;
     let pressing = st.press == Some(Press::Content);
@@ -80,9 +66,7 @@ pub(super) unsafe fn fills(
         let r = if ring.is_some() { fit_ring(r, h.view_top, h.view_bottom, &h.m) } else { r };
         item(g, mem, &r, colour.map(rgb), ring, &h.m);
     }
-    if let Some(r) = thumb_rect(h, scroll) {
-        rfill(g, mem, &r, rgb(k.scroll_thumb), None, h.m.thumb_w / 2);
-    }
+    start_home_thumb::paint(g, mem, h, scroll, k.scroll_thumb, line);
 }
 
 /// Headers, the action, tiles, recent rows and All lines on screen, over their fills.
@@ -205,3 +189,7 @@ unsafe fn extent(hdc: HDC, s: &str) -> i32 {
     let _ = GetTextExtentPoint32W(hdc, &buf[..n], &mut size);
     size.cx
 }
+
+#[cfg(test)]
+#[path = "start_square_tests.rs"]
+mod square_tests;

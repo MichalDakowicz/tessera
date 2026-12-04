@@ -13,6 +13,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Enter while Start slides in opens the result when ready unless IME composition begins
 - Pinned tiles in Start show a placeholder until their icon is ready
 - Settings picks a popover style: Windows 11, or Compact for a smaller Start menu and popups
+- Square popover style: square corners, one flat surface and a thin outline on Start and popups
 - Restores settings and Windows pin sync after interruptions and retries startup locks
 - Opens the settings window centred and fully clear of the taskbar
 - Keeps app alias icons and local SUBST drives working while skipping network paths

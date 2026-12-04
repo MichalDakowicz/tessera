@@ -29,13 +29,31 @@ fn follows_the_labeled_tile_tokens_at_each_dpi() {
 }
 
 #[test]
+fn label_padding_follows_item_pad_not_the_corner_radius() {
+    let inset = |px: &Px| {
+        let tile = Layout::new(px, 2, 4, (1000, 1000)).tile(px, 0).unwrap();
+        (tile.label.left - tile.cell.left, tile.cell.right - tile.label.right)
+    };
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..WINDOWS.metrics };
+        assert_eq!(inset(&Px::new(&style, 96)), (4, 4), "radius {item_radius}");
+    }
+    // The built styles keep the pixels they had when the inset was the corner radius.
+    for d in [&WINDOWS, &tessera_core::COMPACT] {
+        for (dpi, want) in [(96, 4), (120, 5), (144, 6)] {
+            assert_eq!(inset(&Px::new(&d.metrics, dpi)), (want, want), "{dpi}");
+        }
+    }
+}
+
+#[test]
 fn empty_and_single_slot_grids_have_no_empty_trailing_rows() {
     let px = metrics(96);
     let empty = Layout::new(&px, 12, 0, (2000, 1000));
     assert_eq!(empty.size.1, 8);
     assert_eq!(empty.visible_slots(), 0..0);
     assert!(empty.tile(&px, 0).is_none());
-    assert!(empty.thumb(&px).is_none());
+    assert!(empty.thumb(&px, 0).is_none());
     assert_eq!(empty.hit(&px, POINT { x: 8, y: 8 }, |_| true), None);
 
     let single = Layout::new(&px, 0, 1, (1000, 1000));
@@ -49,10 +67,10 @@ fn exact_fit_has_no_gutter_and_a_pixel_less_reflows() {
     let px = metrics(96);
     let exact = Layout::new(&px, 3, 6, (296, 176));
     assert_eq!((exact.cols, exact.size, exact.visible_slots()), (3, (296, 176), 0..6));
-    assert!(exact.thumb(&px).is_none());
+    assert!(exact.thumb(&px, 0).is_none());
     let narrow = Layout::new(&px, 3, 6, (295, 176));
     assert_eq!((narrow.cols, narrow.size, narrow.visible_slots()), (2, (202, 176), 0..4));
-    assert!(narrow.thumb(&px).is_some());
+    assert!(narrow.thumb(&px, 0).is_some());
 }
 
 #[test]
@@ -74,7 +92,7 @@ fn scrolls_by_wheel_notches_and_reveals_offscreen_slots() {
     let px = metrics(96);
     let mut layout = Layout::new(&px, 2, 9, (202, 176));
     assert_eq!((layout.cols, layout.size, layout.visible_slots()), (2, (202, 176), 0..4));
-    assert_eq!(layout.thumb(&px), Some(rect(196, 4, 198, 71)));
+    assert_eq!(layout.thumb(&px, 0), Some(rect(196, 4, 198, 71)));
     layout.wheel(-60);
     assert_eq!(layout.visible_slots(), 0..4);
     layout.wheel(-60);
@@ -83,7 +101,7 @@ fn scrolls_by_wheel_notches_and_reveals_offscreen_slots() {
     assert_eq!(layout.hit(&px, POINT { x: 7, y: 7 }, |_| true), Some(2));
     layout.reveal(8);
     assert_eq!(layout.visible_slots(), 6..9);
-    assert_eq!(layout.thumb(&px), Some(rect(196, 105, 198, 172)));
+    assert_eq!(layout.thumb(&px, 0), Some(rect(196, 105, 198, 172)));
     layout.wheel(-120);
     assert_eq!(layout.visible_slots(), 6..9);
     layout.wheel(120);
@@ -143,7 +161,7 @@ fn clamps_a_single_cell_to_a_cramped_viewport() {
     let mut layout = Layout::new(&px, 12, 3, (25, 16));
     assert_eq!((layout.cols, layout.size, layout.visible_slots()), (1, (25, 16), 0..1));
     assert_eq!(layout.tile(&px, 0).unwrap().cell, rect(4, 4, 19, 12));
-    assert_eq!(layout.thumb(&px), Some(rect(19, 4, 21, 12)));
+    assert_eq!(layout.thumb(&px, 0), Some(rect(19, 4, 21, 12)));
     layout.wheel(-120);
     assert_eq!(layout.hit(&px, POINT { x: 7, y: 7 }, |_| true), Some(1));
     let pixel = Layout::new(&px, 12, 3, (1, 1));
@@ -152,4 +170,25 @@ fn clamps_a_single_cell_to_a_cramped_viewport() {
     let hidden = Layout::new(&px, 12, 3, (0, 1));
     assert_eq!(hidden.visible_slots(), 0..0);
     assert_eq!(hidden.hit(&px, POINT { x: 0, y: 0 }, |_| true), None);
+}
+
+#[test]
+fn a_flush_thumb_stays_inside_a_painted_outline() {
+    for dpi in [96, 120, 144, 480] {
+        let px = Px::new(&tessera_core::SQUARE.metrics, dpi);
+        let layout = Layout::new(&px, 2, 40, (1000, 600));
+        let (w, h) = layout.size;
+        let span = |line| layout.thumb(&px, line).map(|t| (t.left, t.right)).unwrap();
+        assert_eq!(span(0), (w - px.thumb_w, w), "{dpi}");
+        assert_eq!(span(1), (w - 1 - px.thumb_w, w - 1), "{dpi}");
+        // It gives up the outline's column without moving onto the tiles.
+        assert!(span(1).0 >= layout.viewport.right, "{dpi}");
+        let t = layout.thumb(&px, 1).unwrap();
+        assert!(t.top >= 1 && t.bottom < h, "{dpi}");
+    }
+    for d in [&WINDOWS, &tessera_core::COMPACT] {
+        let px = Px::new(&d.metrics, 96);
+        let layout = Layout::new(&px, 2, 40, (1000, 600));
+        assert_eq!(layout.thumb(&px, 1), layout.thumb(&px, 0));
+    }
 }

@@ -144,8 +144,9 @@ impl Rows {
         view.hit(p.y, self.pad, self.row, len)
     }
 
-    /// The overlay scroll thumb in a `w` x `h` popup, or None when every row fits.
-    pub fn thumb(self, view: View, len: usize, w: i32, h: i32) -> Option<RECT> {
+    /// The overlay scroll thumb in a `w` x `h` popup, or None when every row fits. It keeps
+    /// clear of an outline covering `line` px of the client's edge.
+    pub fn thumb(self, view: View, len: usize, w: i32, h: i32, line: i32) -> Option<RECT> {
         if len <= view.shown || len == 0 {
             return None;
         }
@@ -154,7 +155,7 @@ impl Rows {
         let top = self.pad + track * view.top as i32 / len;
         let size = (track * view.shown as i32 / len).max(self.thumb_w * 4);
         let bottom = (top + size).min(self.pad + track);
-        let right = w - self.thumb_inset;
+        let right = w - self.thumb_inset.max(line);
         Some(RECT { left: right - self.thumb_w, top: bottom - size, right, bottom })
     }
 }
@@ -259,15 +260,15 @@ mod tests {
     fn thumb_shows_only_when_rows_scroll() {
         let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
         let v = View::new(3, 1000, r.row);
-        assert_eq!(r.thumb(v, 3, 240, r.height(3)), None);
+        assert_eq!(r.thumb(v, 3, 240, r.height(3), 0), None);
         // 4 of 8 rows shown: half the track, at the top, then at the bottom.
         let v = View::new(8, 4 * 40, 40);
         let h = r.height(4);
-        assert_eq!(r.thumb(v, 8, 300, h), Some(rect(294, 4, 296, 84)));
-        assert_eq!(r.thumb(v.scrolled(4, 8), 8, 300, h), Some(rect(294, 84, 296, 164)));
+        assert_eq!(r.thumb(v, 8, 300, h, 0), Some(rect(294, 4, 296, 84)));
+        assert_eq!(r.thumb(v.scrolled(4, 8), 8, 300, h, 0), Some(rect(294, 84, 296, 164)));
         // Very long lists keep a grabbable minimum and stay inside the track.
         let v = View::new(1000, 4 * 40, 40).scrolled(999, 1000);
-        assert_eq!(r.thumb(v, 1000, 300, h), Some(rect(294, 156, 296, 164)));
+        assert_eq!(r.thumb(v, 1000, 300, h, 0), Some(rect(294, 156, 296, 164)));
     }
 
     #[test]

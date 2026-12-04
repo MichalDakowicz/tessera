@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn unbuilt_and_unknown_styles_use_the_windows_definition() {
-        for style in [PopoverStyle::Square, PopoverStyle::Soft, PopoverStyle::Other("glass".into())] {
+        for style in [PopoverStyle::Soft, PopoverStyle::Other("glass".into())] {
             let resolved = def(&style);
             assert_eq!(resolved.metrics, WINDOWS.metrics, "{style:?}");
             assert_eq!(resolved.dark, WINDOWS.dark, "{style:?}");

@@ -24,7 +24,7 @@ fn resolves_the_compact_style() {
 
 #[test]
 fn pinned_columns_hold_at_every_dpi() {
-    for d in [&WINDOWS, &tessera_core::COMPACT] {
+    for d in [&WINDOWS, &tessera_core::COMPACT, &tessera_core::SQUARE] {
         for dpi in 96..=480 {
             let m = Px::new(&d.metrics, dpi);
             assert_eq!((m.start_w - 2 * m.content_x) / m.tile_w, 6, "width {} at {dpi}", d.metrics.start_w);
@@ -44,4 +44,21 @@ fn resolves_the_current_mode_and_accent() {
             assert_eq!(style.f, WINDOWS.flags);
         }
     });
+}
+
+#[test]
+fn square_keeps_the_windows_gap_on_every_edge_and_the_animation() {
+    use placement::{place, Kind};
+    use tessera_core::{Edge, SQUARE};
+    use windows::Win32::Foundation::RECT;
+
+    let m = Px::new(&SQUARE.metrics, 96);
+    assert_eq!((m.gap, SQUARE.flags.anim, SQUARE.flags.dwm_round), (12, true, false));
+    let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+    let button = RECT { left: 0, top: 1040, right: 48, bottom: 1080 };
+    let at = |edge| place(Kind::Flyout, edge, work, button, 240, 200, m.gap);
+    assert_eq!(at(Edge::Bottom).bottom, work.bottom - 12);
+    assert_eq!(at(Edge::Top).top, work.top + 12);
+    assert_eq!(at(Edge::Left).left, work.left + 12);
+    assert_eq!(at(Edge::Right).right, work.right - 12);
 }

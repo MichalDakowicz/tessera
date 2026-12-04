@@ -7,6 +7,7 @@ pub const COMPACT: PopoverDef = PopoverDef {
     metrics: PopoverMetrics {
         radius: 8,
         item_radius: 4,
+        item_pad: 4,
         gap: 8,
         flyout_pad: 2,
         flyout_min_w: 200,
@@ -17,6 +18,7 @@ pub const COMPACT: PopoverDef = PopoverDef {
         footer_h: 48,
         content_x: 16,
         field_h: 28,
+        field_radius: 14,
         field_x: 16,
         field_glyph: 10,
         field_text_x: 34,
@@ -42,6 +44,7 @@ pub const COMPACT: PopoverDef = PopoverDef {
         foot_btn: 32,
         foot_gap: 2,
         avatar: 24,
+        user_pad: 8,
         glyph: 14,
         chevron: 8,
         body_text: 13,

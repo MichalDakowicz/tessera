@@ -2,14 +2,15 @@
 //! with the system shadow, and reapplying the style when the theme or config changes.
 
 use super::*;
+use crate::popover::corners::Outline;
 
-/// How the open popup looks: its resolved popover style, the fonts made for it and whether DWM
-/// rounds and outlines the window. Made at open, replaced on a theme change, dropped at close.
+/// How the open popup looks: its resolved popover style, the fonts made for it and who
+/// outlines the window. Made at open, replaced on a theme change, dropped at close.
 pub(crate) struct Look {
     pub st: popover::Style,
     pub rows: popup_rows::Rows,
     pub fonts: popover::fonts::Fonts,
-    pub framed: bool,
+    pub outline: Outline,
 }
 
 impl Look {
@@ -18,7 +19,7 @@ impl Look {
     pub(crate) unsafe fn new(s: &State) -> Look {
         let st = popover::resolve(s);
         let fonts = popover::fonts::Fonts::flyout(&st.m, material::alpha_on(s, false));
-        Look { st, rows: popup_rows::Rows::new(&st.m), fonts, framed: false }
+        Look { st, rows: popup_rows::Rows::new(&st.m), fonts, outline: Outline::default() }
     }
 
     /// Rows draw in `body`, the empty-state text in `caption`; the bar's font stands in for
@@ -90,7 +91,7 @@ pub(crate) unsafe fn reapply() {
     }) else {
         return;
     };
-    look.framed = material::apply_popover(h, &look.st, look.st.c.flyout);
+    look.outline = material::apply_popover(h, &look.st, look.st.c.flyout);
     // The frame change sends messages; a popup closed meanwhile drops the new look here.
     let old = STATE.with(|s| {
         let mut s = s.borrow_mut();

@@ -13,6 +13,8 @@ pub(super) struct Metrics {
     /// Search band height, its 1 px divider included.
     pub(super) band: i32,
     pub(super) field_h: i32,
+    /// Search box corner radius, at most half its height.
+    pub(super) field_radius: i32,
     pub(super) field_x: i32,
     /// Search glyph box: its left inset in the pill and its size.
     pub(super) field_glyph: i32,
@@ -51,6 +53,8 @@ pub(super) struct Metrics {
     pub(super) row_pad: i32,
     /// Corner radius of hover, pressed and focus fills.
     pub(super) radius: i32,
+    /// Inset of tile labels and of the "Show all" action.
+    pub(super) item_pad: i32,
     /// Focus ring: outer width, and the inner ring of the surface colour.
     pub(super) ring: i32,
     pub(super) ring_gap: i32,
@@ -77,6 +81,8 @@ impl Metrics {
         Metrics {
             band: p.band_h,
             field_h: p.field_h,
+            // Rounding to pixels can put the radius 1 px past half the height.
+            field_radius: p.field_radius.min(p.field_h / 2),
             field_x: p.field_x,
             field_glyph: p.field_glyph,
             glyph: p.glyph,
@@ -103,6 +109,7 @@ impl Metrics {
             thumb_inset: p.thumb_inset,
             row_pad: (p.list_text_x - p.list_icon) / 2,
             radius: p.item_radius,
+            item_pad: p.item_pad,
             ring: p.focus_outer,
             ring_gap: p.focus_inner,
             pill_w: p.sel_pill_w,
@@ -112,7 +119,7 @@ impl Metrics {
             foot_pad: p.foot_pad,
             foot_gap: p.foot_gap,
             avatar: p.avatar,
-            user_pad: p.gap,
+            user_pad: p.user_pad,
         }
     }
 }
@@ -180,10 +187,10 @@ pub(super) fn tile_icon_rect(r: &RECT, m: &Metrics) -> RECT {
     RECT { left, top, right: left + m.tile_icon, bottom: top + m.tile_icon }
 }
 
-/// A tile's label box under its icon: two caption lines, inset by the corner radius.
+/// A tile's label box under its icon: two caption lines, inset by the item padding.
 pub(super) fn tile_label_rect(r: &RECT, m: &Metrics) -> RECT {
     let top = r.top + m.tile_icon_top + m.tile_icon + m.tile_label_gap;
-    RECT { left: r.left + m.radius, top, right: r.right - m.radius, bottom: r.bottom }
+    RECT { left: r.left + m.item_pad, top, right: r.right - m.item_pad, bottom: r.bottom }
 }
 
 /// The result rows shown for `len` results: as many as fit above the footer.
@@ -197,10 +204,12 @@ pub(super) fn row_rect(i: usize, c: &RECT, m: &Metrics) -> RECT {
     RECT { left: m.x, top: y, right: c.right - m.x, bottom: y + m.row }
 }
 
-/// The selected row's accent pill, at the row's left edge and centred on it.
+/// The selected row's accent pill, at the row's left edge and centred on it, never taller than
+/// it: a full-height pill follows a row the focus ring has inset.
 pub(super) fn pill_rect(r: &RECT, m: &Metrics) -> RECT {
-    let top = r.top + (r.bottom - r.top - m.pill_h) / 2;
-    RECT { left: r.left, top, right: r.left + m.pill_w, bottom: top + m.pill_h }
+    let h = m.pill_h.min(r.bottom - r.top);
+    let top = r.top + (r.bottom - r.top - h) / 2;
+    RECT { left: r.left, top, right: r.left + m.pill_w, bottom: top + h }
 }
 
 #[cfg(test)]

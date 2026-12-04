@@ -39,13 +39,20 @@ pub(crate) fn sync() {
     });
 }
 
+/// `feet` with the `selected` one last: the gap between buttons can be zero, and a neighbour's
+/// fill must not cover the selection's focus ring.
+fn paint_order(feet: &[Foot], selected: Option<Foot>) -> impl Iterator<Item = Foot> + '_ {
+    let last = feet.iter().copied().filter(move |&f| selected == Some(f));
+    feet.iter().copied().filter(move |&f| selected != Some(f)).chain(last)
+}
+
 /// The footer buttons' fills: pressed, or hover under the mouse and on the keyboard selection,
 /// which also gets the focus ring. All over the footer band. Then the initials circle when the
 /// account has no picture.
 pub(super) unsafe fn fills(g: &mut Option<logo::Round>, mem: HDC, c: &RECT, m: &Metrics, s: &State, st: &Start) {
     let k = &st.look.st.c;
     let acct = acct(s, st, m);
-    for &f in feet(acct) {
+    for f in paint_order(feet(acct), st.foot_sel) {
         let colour = if st.press == Some(Press::Foot(Some(f))) {
             Some(k.band_pressed)
         } else if st.foot_sel == Some(f) || st.foot_hover == Some(f) {
@@ -176,5 +183,19 @@ pub(super) unsafe fn activate(hwnd: HWND, f: Foot) {
             dismiss(hwnd, focus::Close::Launch);
         }
         Foot::Power => start_power::menu(hwnd, r, start_power::power_items(acct > 0), true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_button_paints_last() {
+        let all = [Foot::Account, Foot::Settings, Foot::Power];
+        let order = |sel| paint_order(&all, sel).collect::<Vec<_>>();
+        assert_eq!(order(None), all);
+        assert_eq!(order(Some(Foot::Settings)), [Foot::Account, Foot::Power, Foot::Settings]);
+        assert_eq!(order(Some(Foot::Power)), all);
     }
 }

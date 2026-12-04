@@ -1,5 +1,6 @@
 //! Start menu geometry tests, against the Windows popover style.
 
+use super::super::start_home::{Counts, Home, Slot};
 use super::*;
 use tessera_core::WINDOWS;
 
@@ -35,6 +36,58 @@ fn tile_parts_sit_where_windows_puts_them() {
     assert_eq!(tile_icon_rect(&first, &m), rect(64, 140, 96, 172));
     assert_eq!(tile_label_rect(&first, &m), rect(36, 180, 124, 212));
     assert_eq!(tile_cols(&CLIENT, &m), 6);
+}
+
+#[test]
+fn padding_does_not_follow_the_corner_radius() {
+    let tile = rect(32, 128, 128, 212);
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..WINDOWS.metrics };
+        let m = Metrics::new(&Px::new(&style, 96));
+        assert_eq!((m.radius, m.item_pad), (i32::from(item_radius), 4));
+        assert_eq!(tile_label_rect(&tile, &m), rect(36, 180, 124, 212));
+    }
+}
+
+#[test]
+fn show_all_padding_does_not_follow_the_corner_radius() {
+    for item_radius in [0, 12] {
+        let style = tessera_core::PopoverMetrics { item_radius, ..tessera_core::WINDOWS.metrics };
+        let m = Metrics::new(&crate::popover::Px::new(&style, 96));
+        let h = Home::new(
+            &CLIENT,
+            &m,
+            Counts { pins: 20, expanded: false, recent: 5, lines: 10, more_w: 80, rec_on: true },
+        );
+        assert_eq!(h.rect(Slot::More, 0), rect(506, 89, 586, 117), "radius {item_radius}");
+    }
+}
+
+#[test]
+fn built_styles_keep_their_pixels_at_every_dpi() {
+    for d in [&WINDOWS, &tessera_core::COMPACT] {
+        for dpi in 96..=480 {
+            let p = Px::new(&d.metrics, dpi);
+            let m = Metrics::new(&p);
+            // The search pill stays fully round; the paddings equal what they were borrowed from.
+            assert_eq!(m.field_radius, m.field_h / 2, "{dpi}");
+            assert_eq!((m.item_pad, m.user_pad), (p.item_radius, p.gap), "{dpi}");
+        }
+    }
+}
+
+#[test]
+fn the_search_box_radius_follows_the_style_up_to_half_its_height() {
+    for dpi in [96, 120, 144, 480] {
+        let radius = |field_radius| {
+            let style = tessera_core::PopoverMetrics { field_radius, ..WINDOWS.metrics };
+            let m = Metrics::new(&Px::new(&style, dpi));
+            (m.field_radius, m.field_h / 2)
+        };
+        assert_eq!(radius(0).0, 0, "{dpi}");
+        let (got, half) = radius(200);
+        assert_eq!(got, half, "{dpi}");
+    }
 }
 
 #[test]

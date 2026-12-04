@@ -16,6 +16,7 @@ crates/shell   tessera.exe, the resident process.
   bar.rs         bar window: wndproc, input, clock timer
   appbar.rs      Explorer app-bar registration and position negotiation
   events.rs      Explorer restart, display, DPI, and app-bar callbacks
+  dark_menu.rs   dark mode for Win32 context menus
   dpi.rs         bar fonts rebuilt for the current DPI
   fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
@@ -30,6 +31,9 @@ crates/shell   tessera.exe, the resident process.
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
   alpha.rs       per-pixel alpha recovery from black/white GDI passes
+  path_probe.rs  local fixed-drive path checks for shell probes
+  path_probe/classify.rs  classifies paths using a DOS drive lookup
+  path_probe_tests.rs  path probe unit tests
   pins.rs        Pin building and freeing, pin editing in the local Pinned grid
   grid_projection.rs  adjacent grid identities and shared stock icon lifetime
   grid_projection_tests.rs  adjacent grid projection, reload and icon lifetime tests
@@ -56,19 +60,24 @@ crates/shell   tessera.exe, the resident process.
   tooltip.rs     tessera's own tooltip window (`TesseraTip`) for bar buttons and clock
   focus.rs       restores focus to the previous app when a tessera menu closes
   menu.rs        bar context menu
-  popover.rs     shared popover style resolver and DWM frame
+  popover.rs     shared popover style resolver
   popover_tests.rs  popover style resolver unit tests
+  popover/corners.rs  DWM corners, who outlines the window, square ring, pill and thumb radii
   popover/fonts.rs      on-open GDI font handles owned by a popover
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
   popover/motion.rs     runs the animation on a window: layered alpha + move per frame, timer only while running
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
-  popup.rs       group and window-list popup window, scroll and input
+  popup.rs       group and window-list popup window procedure, state and close paths
+  popup_rows_input.rs  row popup hover, press, wheel and release handlers
   popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
   popup_open_tests.rs  popup open mode, swap order, repeat-click and focus unit tests
   popup_prepare.rs  prepares popup style, geometry and row icons before replacing the window
   popup_swap.rs  shows and paints a popup, destroying the one it replaces only afterwards
   popup_grid_model.rs  pure grid popup pages and navigation
+  folder_list.rs  one-shot folder preview enumeration and result notices
+  folder_list/path.rs  checks folder paths and metadata before enumeration
+  folder_list/tests.rs  folder listing and worker delivery tests
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_grid_layout.rs  pure flyout tile geometry, reflow, scrolling and hit testing
   popup_window.rs  popup window creation, state publish, material and placement, shared
@@ -80,11 +89,14 @@ crates/shell   tessera.exe, the resident process.
   popup_grid_icons.rs  grid tile icons: fallbacks and a two-viewport cache with linear eviction
   popup_grid_load.rs  grid icon lookups, one per wake, queued behind input and paint
   popup_grid_paint.rs  grid tiles, hover and pressed faces, focus ring and scroll thumb
+  popup_grid_layout_tests.rs  flyout tile geometry unit tests
+  popup_grid_model_tests.rs  grid popup page model unit tests
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
   start_click.rs   Start button click wiring: what the bar and menu saw, fed to the decision
+  start_click_debounce_tests.rs  Start click debounce unit tests
   start_click_state.rs  pure click toggle decision from press-start state, press-close debounce
   start_click_tests.rs  Start button click decision unit tests
   start_layout.rs  Start menu geometry from the popover style: band, pill, tile parts and row rects
@@ -92,7 +104,8 @@ crates/shell   tessera.exe, the resident process.
   start_home.rs    Start home view layout: Pinned, Recommended and All sections, flat slot numbers
   start_home_view.rs  home view visible slots, hit testing and scroll-into-view targets
   start_home_keys.rs  home view keyboard movement across sections and into the footer
-  start_home_paint.rs  home view painting: headers, Show all, tiles, recent rows, All list, thumb
+  start_home_paint.rs  home view painting: headers, Show all, tiles, recent rows, All list
+  start_home_thumb.rs  home view scroll thumb rectangle and fill
   start_home_tests.rs  home view layout, hit and keyboard unit tests
   start_all.rs     All list: installed apps A to Z under letter headers
   start_recent.rs  recent files from the Windows Recent folder, read on the scan thread
@@ -155,7 +168,7 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
 
 ## 1. Current scope (0.1.0, unreleased)
 
-What works now, per `UPDATE.md` and the merged PRs (#1 to #37):
+What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 
 - App bar on any screen edge (docked or floating with rounded corners and margin) that
   reserves its space; hideable Start button (left or centred) with a selectable picture
@@ -175,14 +188,20 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #37):
   guards, clean popup swaps (new popup shown before old closes), and open slide/fade + close
   fade animations (`WS_EX_LAYERED` and timer only while animating; instant when Windows
   animations are off).
+- Grids `next_to_start` and `next_to_tray`: nonempty grids draw as folder buttons beside Start or
+  the tray with tooltips when they fit. Clicking one opens a tile popup (same popover style,
+  open slide/fade and close fade) with mouse, hover, keyboard and launch; folder tiles open
+  Explorer. The same cell again, Esc or focus loss closes it.
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
-  custom accent/bar/text colours, icon size, corner radius, spacing, opacity, and
+  custom accent/bar/text colours, icon size, corner radius, spacing, opacity,
+  `theme.popover_style` `windows` | `compact` | `square` with a config dropdown, and
   `theme.backdrop` Solid / Acrylic / Mica on bar, popups, and Start (Acrylic/Mica blur
   is unverified on a PC with Windows blur off).
 - Start menu: drawn in the Windows 11 popover style, opens anchored to Start on every edge (with about half the scan CPU)
   with one foreground ask + one guarded retry (no `AttachThreadInput`) and an open slide/fade
   + close fade (`WS_EX_LAYERED` and timer only while animating, scan results/uncached icons
-  deferred until slide settles), toggles on Start click, closes on Esc and focus loss
+  deferred until slide settles), toggles on Start click with press-close debounce, holds Enter
+  until the slide settles, and closes on Esc and focus loss
   (handing focus back to the previous app). Keyboard navigation (arrows, Tab, Home, End,
   PageUp, PageDown, Enter; focus ring shown after key moves). Scrolling home view with
   Pinned (`StartMenu` grids, Show all/Show less), Recommended (up to 6 local recent files
@@ -196,11 +215,14 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #37):
   power actions close Start immediately and are verified by code review).
 - Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with
   Start icon picker), Start (`show_account` toggle), Grids, Search; live reload,
-  external-edit merge, and `config.json.bad` backup on parse error.
+  external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
+  recover after failures; the config watch recovers when the tessera folder is removed or renamed.
 
-In the schema but not honoured by the shell yet. Do not claim these work:
+Not honoured by the shell yet. Do not claim these work:
 
-- Grid placements `next_to_start` and `next_to_tray` (only `in_taskbar` and `start_menu`).
+- Grid popup parts that are still inert: group tiles, `open: contents` folder previews in the popup,
+  More rows, and the editor's placement choices for these grids.
+- Status-area configuration exists, but the status area is not built.
 
 Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
 bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk search index.
@@ -212,8 +234,8 @@ bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk s
   The clock ticks every 60 s. The animation timer runs only while a popover animates.
   The one-shot watch retry timer is armed only while a watch is down or the startup config
   is locked.
-- The one extra thread is the Start menu folder scan: short lived, posts its result back,
-  ends. Do not add resident threads.
+- The Start menu scan and the folder listing use two short-lived threads that post their
+  results and exit. There are no extra resident threads.
 - Allocate UI resources when something opens and free them when it closes (Start menu,
   popups, search index, icon caches).
 - Measure before and after anything that touches the resident shell: working set, CPU idle,
