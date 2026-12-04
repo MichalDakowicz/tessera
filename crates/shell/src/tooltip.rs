@@ -229,7 +229,7 @@ unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind, client: RECT) {
             Kind::Overflow => Tip::Overflow,
             Kind::Pin(i) => Tip::Button { title, count: n, name: s.pins.get(i).map_or("", |p| p.label.as_str()) },
             Kind::Win(_) => Tip::Button { title, count: n, name: "" },
-            Kind::Clock => Tip::Text(""),
+            Kind::Clock | Kind::Grid(_) => Tip::Text(""),
         };
         write(out, tip);
     });

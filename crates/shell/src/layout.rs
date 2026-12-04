@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "layout_zones.rs"]
+mod zones;
+
 pub(crate) fn sc(s: &State, px: i32) -> i32 {
     px * s.dpi as i32 / 96
 }
@@ -64,17 +67,17 @@ pub(crate) const TITLE_IN: i32 = 4;
 /// ...and ends this far before the end of the button.
 pub(crate) const TITLE_END: i32 = 6;
 
-/// Button rectangles in client coordinates: Start, pins, window groups, overflow, clock.
-/// The full bar breadth is the hit area; the visible face is inset by the painter.
-/// Buttons never reach the clock or the bar end: titles shrink first, then the buttons that
-/// still do not fit leave the bar and the last visible slot becomes `Kind::Overflow`.
-/// Start never overflows: it is placed first whenever it fits, and the rest share what is left.
 pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
+    compute_adjacent(i, &[], &[])
+}
+
+/// Button rectangles in visible client coordinates. Each side takes grid indices in visual
+/// order. The full bar breadth is the hit area; the painter insets the visible faces.
+pub(crate) fn compute_adjacent(i: &LayoutIn, leading: &[usize], trailing: &[usize]) -> Vec<Btn> {
     let horiz = is_horizontal(i.edge);
     let thick = thickness(i.icon, i.dpi);
     let bw = scale(i.icon + 20, i.dpi);
     let gap = scale(i.spacing, i.dpi);
-    let pad = scale(12, i.dpi);
     let mk = |pos: i32, len: i32| {
         if horiz {
             RECT { left: pos, top: 0, right: pos + len, bottom: i.h }
@@ -84,15 +87,15 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
     };
     // Pins, then window groups: the buttons that shrink and overflow. Start is never among them.
     let kind = |j: usize| if j < i.pins { Kind::Pin(j) } else { Kind::Win(j - i.pins) };
+    let total = if horiz { i.w } else { i.h };
     let clock_len = match (i.show_clock, horiz) {
         (false, _) => 0,
         (true, true) => scale(100, i.dpi),
         (true, false) => thick,
-    };
-    let total = if horiz { i.w } else { i.h };
+    }
+    .min(total);
     let clock_pos = total - clock_len;
-    // Buttons end one pad before the clock (or the bar end when the clock is hidden).
-    let limit = clock_pos - pad;
+    let zones = zones::Zones::new(i, clock_pos, bw, gap, leading.len(), trailing.len());
     // A titled button wants its preferred length across, or along a side bar the icon cell
     // plus its title written downwards; never more than the configured width.
     let full = scale(i.label_width, i.dpi).max(bw);
@@ -102,27 +105,29 @@ pub(crate) fn compute(i: &LayoutIn) -> Vec<Btn> {
         Some(_) if horiz => full,
         Some(t) => (bw - scale(TITLE_IN, i.dpi) + t + scale(TITLE_END, i.dpi)).min(full),
     };
-    // Start comes first and stays whenever it fits at all; the rest fit into what is left.
-    let start = i.show_start && limit - pad >= bw;
-    let avail = limit - pad - if start { bw + gap } else { 0 };
-    let f = overflow::fit(i.pins + i.wins, want, bw, min_label, gap, avail);
+    let f = overflow::fit(i.pins + i.wins, want, bw, min_label, gap, zones.middle_avail);
     let blen = |j: usize| want(j).min(f.cap);
-    let slots = start as usize + f.shown + f.overflow as usize;
-    let len = start as i32 * bw
-        + (0..f.shown).map(blen).sum::<i32>()
-        + f.overflow as i32 * bw
-        + (slots as i32 - 1).max(0) * gap;
-    // Left anchors the group at the start of the bar (the default); Center is the Windows 11 look.
-    let mut pos = pad;
-    if horiz && i.anchor == Anchor::Center {
-        pos = ((total - len) / 2).min(limit - len).max(pad);
+    let middle_slots = f.shown + f.overflow as usize;
+    let middle_len =
+        (0..f.shown).map(blen).sum::<i32>() + f.overflow as i32 * bw + (middle_slots as i32 - 1).max(0) * gap;
+    let origin = zones.origin(total, middle_len, horiz && i.anchor == Anchor::Center);
+    let mut v = Vec::with_capacity(zones.start as usize + zones.leading + middle_slots + zones.trailing + 1);
+    let mut pos = origin;
+    let start = zones.start.then_some(Kind::Start);
+    for kind in start.into_iter().chain(leading[..zones.leading].iter().copied().map(Kind::Grid)) {
+        v.push(Btn { r: mk(pos, bw), kind, label: false });
+        pos += bw + gap;
     }
-    let mut v = Vec::with_capacity(slots + 1);
-    let start = start.then_some((Kind::Start, bw));
+    pos = origin + zones.middle_offset;
     let shown = (0..f.shown).map(|j| (kind(j), blen(j)));
-    for (kind, l) in start.into_iter().chain(shown).chain(f.overflow.then_some((Kind::Overflow, bw))) {
+    for (kind, l) in shown.chain(f.overflow.then_some((Kind::Overflow, bw))) {
         v.push(Btn { r: mk(pos, l), kind, label: l > bw });
         pos += l + gap;
+    }
+    pos = zones.tray_pos;
+    for &index in &trailing[trailing.len() - zones.trailing..] {
+        v.push(Btn { r: mk(pos, bw), kind: Kind::Grid(index), label: false });
+        pos += bw + gap;
     }
     if i.show_clock {
         v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock, label: false });
