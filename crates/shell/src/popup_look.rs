@@ -67,7 +67,7 @@ pub(crate) const EMPTY: &str = "Empty group. Add items in tessera settings.";
 /// style asks for the system shadow; with DWM rounding on, Windows 11 draws it as the soft
 /// flyout shadow and follows the user's shadow setting.
 pub(crate) unsafe fn register(hinst: HINSTANCE) -> Result<()> {
-    let shadow = tessera_core::def(Default::default()).flags.dwm_shadow;
+    let shadow = tessera_core::def(&Default::default()).flags.dwm_shadow;
     let pc = WNDCLASSW {
         style: if shadow { CS_DROPSHADOW } else { WNDCLASS_STYLES(0) },
         lpfnWndProc: Some(popup_proc),

@@ -164,7 +164,7 @@ fn profile_start_scan() {
     let sections = std::env::var_os("TESSERA_PROFILE_PRE_SECTIONS").is_none();
     let recent_on = sections && start_recent::tracking();
     // Profile the configured Start view at 125% DPI. No window is created.
-    let style = popover::Px::new(&tessera_core::def(cfg.theme.popover_style).metrics, 120);
+    let style = popover::Px::new(&tessera_core::def(&cfg.theme.popover_style).metrics, 120);
     let recent_px = recent_on.then_some(style.row_icon);
     let avatar_px = cfg.start.show_account.then_some(style.avatar);
     // SAFETY: the test owns this COM apartment and starts GDI+ before any icon work. GDI+ and
