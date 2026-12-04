@@ -84,13 +84,13 @@ impl GridPopup {
     /// icons loaded.
     pub(crate) fn new(index: usize, grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
         let model = Model::open_grid(grid);
-        let (columns, extent, items) = model.page().map_or((1, 0, vec![]), |page| {
+        let (extent, items) = model.page().map_or((0, vec![]), |page| {
             let extent = page.extent();
             let items = page.slots[..extent].iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
-            (u8::try_from(page.columns).unwrap_or(u8::MAX), extent, items)
+            (extent, items)
         });
-        let layout = Layout::new(m, columns, extent, available);
-        GridPopup {
+        let layout = Layout::new(m, columns(&model), extent, available);
+        let mut popup = GridPopup {
             index,
             epoch: next_epoch(),
             model,
@@ -100,7 +100,9 @@ impl GridPopup {
             hover: None,
             down: None,
             ring: false,
-        }
+        };
+        popup.settle_focus();
+        popup
     }
 
     /// Scroll by a wheel delta; true when the first row changed.
@@ -115,6 +117,11 @@ impl GridPopup {
         }
         moved
     }
+}
+
+/// The configured columns of the open page.
+fn columns(model: &Model) -> u8 {
+    model.page().map_or(1, |page| u8::try_from(page.columns).unwrap_or(u8::MAX))
 }
 
 /// Scroll the open grid popup `hwnd`. The newly shown icons are posted for loading ahead of the

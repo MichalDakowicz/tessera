@@ -54,6 +54,25 @@ fn keys_move_focus_show_the_ring_and_leave_the_pointer_alone() {
 }
 
 #[test]
+fn focus_on_open_skips_groups_but_the_arrows_still_reach_them() {
+    let group = || Slot::Group { label: "More".into(), items: vec![app("x")] };
+    let mut p = popup(3, vec![group(), Slot::Empty, app("c")], (1000, 1000));
+    assert_eq!(p.focused(), Some(2), "Enter on a group would do nothing");
+    assert_eq!(p.navigate(Move::Left).new, Some(0), "a group still shows its name");
+    let only = popup(2, vec![Slot::Empty, group()], (1000, 1000));
+    assert_eq!(only.focused(), Some(1), "with nothing to launch the group keeps it");
+}
+
+#[test]
+fn focus_on_open_is_scrolled_into_view_past_leading_empty_rows() {
+    // One 84 px row fits under the 4 px pads; the first tile is on the third row.
+    let mut p = popup(1, vec![Slot::Empty, Slot::Empty, app("c"), app("d")], (200, 92));
+    assert_eq!(p.focused(), Some(2));
+    assert_eq!((p.layout.top(), p.layout.visible_slots()), (2, 2..3));
+    assert_eq!(p.activate(2), Some(app("c")), "Enter launches the tile on screen");
+}
+
+#[test]
 fn a_key_with_no_move_still_shows_the_ring() {
     let mut p = popup(1, vec![app("a")], (1000, 1000));
     assert!(!p.ring);

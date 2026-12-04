@@ -69,10 +69,33 @@ impl GridPopup {
         Nav { old, new: Some(to), scrolled }
     }
 
+    /// Whether Enter on tile `i` launches something: not a hole, and not a group, whose page
+    /// comes with grid unit 12. The arrows still stop on a group, to show its name.
+    fn launchable(&self, i: usize) -> bool {
+        self.model.page().is_some_and(|p| p.actionable(i) && !matches!(p.slots.get(i), Some(Slot::Group { .. })))
+    }
+
+    /// Focus on open: the first tile that launches (the page's own pick when none does),
+    /// scrolled into view so Enter never acts on a tile off screen.
+    pub(crate) fn settle_focus(&mut self) {
+        let first = (0..self.items.len()).find(|&i| self.launchable(i));
+        if let (Some(i), Some(page)) = (first, self.model.page_mut()) {
+            page.focus = Some(Focus::Tile(i));
+        }
+        self.reveal_focus();
+    }
+
+    /// Scroll the focused tile, if any, into view.
+    pub(crate) fn reveal_focus(&mut self) {
+        if let Some(i) = self.focused() {
+            self.layout.reveal(i);
+        }
+    }
+
     /// The slot tile `i` launches, or None for a tile that only opens a page (groups, which
     /// the group pages of grid unit 12 will handle) or no tile.
     pub(crate) fn activate(&mut self, i: usize) -> Option<Slot> {
-        if matches!(self.model.page()?.slots.get(i), Some(Slot::Group { .. })) {
+        if !self.launchable(i) {
             return None;
         }
         match self.model.activate(Focus::Tile(i)) {
