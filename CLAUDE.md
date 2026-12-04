@@ -80,6 +80,7 @@ crates/shell   tessera.exe, the resident process.
   start_window.rs  Start menu wndproc: keys, mouse, scan notices, teardown, hit testing
   start_activate.rs  Start results recompute and item activation (launch, Show all)
   start_paint.rs   Start menu painting: content, then bands, search pill and glyph, footer
+  start_tile_face.rs  pinned tile icon or neutral placeholder until its shell image loads
   start_tiles.rs   Start menu rounded item fills and focus ring, search result rows
   start_search.rs  Start menu indexing (apps, folders) and search ranking
   start_edit.rs    search box hint, IME state and painting (opaque and alpha)

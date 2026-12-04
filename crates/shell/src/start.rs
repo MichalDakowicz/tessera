@@ -72,6 +72,8 @@ mod start_scroll;
 mod start_search;
 #[path = "start_take.rs"]
 mod start_take;
+#[path = "start_tile_face.rs"]
+mod start_tile_face;
 #[path = "start_tiles.rs"]
 mod start_tiles;
 #[path = "start_tip.rs"]
