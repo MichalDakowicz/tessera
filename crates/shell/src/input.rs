@@ -12,10 +12,11 @@ pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
     with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind))
 }
 
-/// Whether clicking bar button `kind` opens a popup (overflow, group pin, or multi-window slot).
+/// Whether clicking bar button `kind` opens a popup (More with rows, group pin, or multi-window
+/// slot). `win_count` is the button's `popup_count`.
 pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
     match kind {
-        Kind::Overflow => true,
+        Kind::Overflow => win_count > 0,
         Kind::Pin(_) => is_group_pin || win_count > 1,
         Kind::Win(_) => win_count > 1,
         Kind::Start | Kind::Clock | Kind::Grid(_) => false,
@@ -33,6 +34,8 @@ pub(crate) enum PopupBarPress {
 fn popup_bar_press_action(hit: Option<Kind>, is_group_pin: bool, win_count: usize) -> PopupBarPress {
     match hit {
         None | Some(Kind::Clock) => PopupBarPress::CancelAndRestore,
+        // An empty More has nothing to list, so it counts as blank bar.
+        Some(Kind::Overflow) if win_count == 0 => PopupBarPress::CancelAndRestore,
         Some(Kind::Start) => PopupBarPress::StartButton,
         Some(k) if button_opens_popup(k, is_group_pin, win_count) => PopupBarPress::Swap,
         Some(_) => PopupBarPress::PassThrough,
@@ -55,9 +58,17 @@ pub(crate) unsafe fn popup_bar_press(bar: HWND) -> PopupBarPress {
     with_bar_layout(client_rect(bar), |s, layout| {
         let hit = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind);
         let is_group_pin = matches!(hit, Some(Kind::Pin(i)) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
-        let count = hit.map_or(0, |k| layout.groups.of_kind(k).len());
+        let count = hit.map_or(0, |k| popup_count(s, layout, k));
         popup_bar_press_action(hit, is_group_pin, count)
     })
+}
+
+/// Windows behind bar button `kind`; for More, the rows its popup would list.
+fn popup_count(s: &State, layout: &bar_layout::BarLayout, kind: Kind) -> usize {
+    match kind {
+        Kind::Overflow => hidden(s, layout).map_or(0, |(pins, wins)| pins.len() + wins.len()),
+        _ => layout.groups.of_kind(kind).len(),
+    }
 }
 
 pub(crate) unsafe fn open_start() {
