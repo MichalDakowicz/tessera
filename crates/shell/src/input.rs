@@ -12,10 +12,11 @@ pub(crate) unsafe fn hit(hwnd: HWND, lparam: LPARAM) -> Option<Kind> {
     with_bar_layout(c, |_, layout| layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind))
 }
 
-/// Whether clicking bar button `kind` opens a popup (overflow, group pin, or multi-window slot).
+/// Whether clicking bar button `kind` opens a popup (More with rows, group pin, or multi-window
+/// slot). `win_count` is the button's `popup_count`.
 pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usize) -> bool {
     match kind {
-        Kind::Overflow => true,
+        Kind::Overflow => win_count > 0,
         Kind::Pin(_) => is_group_pin || win_count > 1,
         Kind::Win(_) => win_count > 1,
         Kind::Start | Kind::Clock | Kind::Grid(_) => false,
@@ -35,8 +36,16 @@ pub(crate) unsafe fn keep_popup_active(bar: HWND) -> bool {
     with_bar_layout(client_rect(bar), |s, layout| {
         let Some(k) = layout.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind) else { return false };
         let is_group_pin = matches!(k, Kind::Pin(i) if s.pins.get(i).is_some_and(|pin| pin.target.is_none()));
-        button_opens_popup(k, is_group_pin, layout.groups.of_kind(k).len())
+        button_opens_popup(k, is_group_pin, popup_count(s, layout, k))
     })
+}
+
+/// Windows behind bar button `kind`; for More, the rows its popup would list.
+fn popup_count(s: &State, layout: &bar_layout::BarLayout, kind: Kind) -> usize {
+    match kind {
+        Kind::Overflow => hidden(s, layout).map_or(0, |(pins, wins)| pins.len() + wins.len()),
+        _ => layout.groups.of_kind(kind).len(),
+    }
 }
 
 pub(crate) unsafe fn open_start() {
@@ -143,7 +152,8 @@ mod tests {
 
     #[test]
     fn button_opens_popup_matches_only_popup_opening_slots() {
-        assert!(button_opens_popup(Kind::Overflow, false, 0));
+        assert!(!button_opens_popup(Kind::Overflow, false, 0), "empty More acts like a plain button");
+        assert!(button_opens_popup(Kind::Overflow, false, 1));
         assert!(button_opens_popup(Kind::Pin(0), true, 0), "group pin always opens a popup");
         assert!(!button_opens_popup(Kind::Pin(0), false, 0), "unopened app pin launches");
         assert!(!button_opens_popup(Kind::Pin(0), false, 1), "single-window pin toggles");
@@ -170,6 +180,7 @@ mod tests {
         with_bar_layout(client, |s, layout| {
             assert!(layout.buttons.iter().any(|b| b.kind == Kind::Overflow));
             assert!(hidden(s, layout).is_none());
+            assert!(!button_opens_popup(Kind::Overflow, false, popup_count(s, layout, Kind::Overflow)));
         });
     }
 
