@@ -18,7 +18,7 @@ pub(crate) fn button_opens_popup(kind: Kind, is_group_pin: bool, win_count: usiz
         Kind::Overflow => true,
         Kind::Pin(_) => is_group_pin || win_count > 1,
         Kind::Win(_) => win_count > 1,
-        Kind::Start | Kind::Clock => false,
+        Kind::Start | Kind::Clock | Kind::Grid(_) => false,
     }
 }
 
@@ -91,7 +91,7 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
                 show_list(hwnd, pins, wins, r);
             }
         }
-        Kind::Clock => {}
+        Kind::Clock | Kind::Grid(_) => {}
     }
 }
 

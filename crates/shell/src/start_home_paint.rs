@@ -5,6 +5,7 @@
 //! scrolls under them.
 
 use super::start_home::{selectable, Home, Line, Slot};
+use super::start_tile_face::Face;
 use super::start_tiles::{fit_ring, item, rfill};
 use super::*;
 use crate::popover::{corners, Px};
@@ -146,12 +147,14 @@ unsafe fn tiles(mem: HDC, h: &Home, scroll: i32, s: &State, st: &Start) {
     for (i, t) in shown.clone().zip(s.start_tiles.get(shown).unwrap_or_default()) {
         let r = h.rect(Slot::Tile(i), scroll);
         let icon_r = tile_icon_rect(&r, m);
-        // Looked up from the live tile, so a reload since cannot mismatch them. The pin icon is
-        // drawn only before the loader has run; the tile cache is never trimmed while Start is
-        // open, and the loader moves a shell-less tile's scaled pin icon into it.
-        match start_icons::tile_icon(st, t, px).filter(|i| i.is_drawable()) {
-            Some(icon) => icon.draw(mem, &icon_r, px, 0),
-            None => draw_icon(mem, t.icon, &icon_r, px, None),
+        // Looked up from the live tile, so a reload since cannot mismatch them. The tile cache
+        // is never trimmed while Start is open, and the loader moves a shell-less tile's scaled
+        // pin icon into it.
+        match start_tile_face::of(st, t, px) {
+            Face::Shell(icon) => icon.draw(mem, &icon_r, px, 0),
+            Face::Pin => draw_icon(mem, t.icon, &icon_r, px, None),
+            // Filled under the text pass (see `start_tile_face::placeholders`).
+            Face::Placeholder => {}
         }
         let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
         text(mem, &t.label, &mut tile_label_rect(&r, m), flags);

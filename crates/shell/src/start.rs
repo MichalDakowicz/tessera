@@ -22,6 +22,8 @@ mod start_all;
 mod start_apps;
 #[path = "start_click.rs"]
 mod start_click;
+#[path = "start_enter.rs"]
+mod start_enter;
 #[path = "start_fg.rs"]
 mod start_fg;
 #[path = "start_footer.rs"]
@@ -70,6 +72,8 @@ mod start_scroll;
 mod start_search;
 #[path = "start_take.rs"]
 mod start_take;
+#[path = "start_tile_face.rs"]
+mod start_tile_face;
 #[path = "start_tiles.rs"]
 mod start_tiles;
 #[path = "start_tip.rs"]
@@ -130,6 +134,8 @@ struct Start {
     foot_hover: Option<Foot>,
     press: Option<Press>,
     foot_sel: Option<Foot>,
+    /// An Enter pressed during the open slide.
+    enter: start_enter::Held,
     /// The signed-in account for the footer (name and picture), `None` when
     /// `start.show_account` was off at open. Freed on close.
     account: Option<start_user::Account>,
@@ -190,7 +196,7 @@ unsafe fn finish_fade() {
 
 pub(crate) use start_click::{
     cancel as start_cancel, mouse_activate as start_mouse_activate, press as start_press, release as start_release,
-    Act as StartAct,
+    reset as start_reset, Act as StartAct,
 };
 
 /// Open the menu at `button` unless it is open already.
@@ -261,8 +267,8 @@ unsafe fn dismiss_with(hwnd: HWND, why: focus::Close, allow_fade: bool) {
     if cap == hwnd || cap == edit {
         let _ = ReleaseCapture();
     }
-    if matches!(why, focus::Close::Activated(_)) {
-        start_click::lost_activation(GetWindow(hwnd, GW_OWNER).unwrap_or_default());
+    if let focus::Close::Activated(taker) = why {
+        start_click::lost_activation(taker == focus::Taker::Bar);
     }
     // While the menu is still foreground, so Windows lets the hand-back through.
     focus::hand_back(prev, why);

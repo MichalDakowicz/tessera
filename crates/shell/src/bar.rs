@@ -122,7 +122,8 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             let up = hit(hwnd, lparam);
             pointer::released(hwnd);
             // Decided from the menu as it was at the press (see `start_click`).
-            let start_act = start::start_release(matches!(up, Some(Kind::Start)));
+            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            let start_act = start::start_release(matches!(up, Some(Kind::Start)), shift);
             if STATE.with(|s| s.borrow().drag.is_none()) && GetCapture() == hwnd {
                 let _ = ReleaseCapture();
             }
@@ -135,7 +136,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 let _ = ReleaseCapture();
             }
             if matches!(up, Some(Kind::Start)) {
-                match start_act.with_shift(GetKeyState(VK_SHIFT.0 as i32) < 0) {
+                match start_act {
                     start::StartAct::Open => left_click(hwnd, Kind::Start),
                     start::StartAct::Close => start::close_menu(),
                     start::StartAct::System => {
@@ -192,7 +193,13 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        // A right or middle press comes between two Start clicks (see `start_click`).
+        WM_MBUTTONDOWN => {
+            start::start_reset();
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_RBUTTONDOWN => {
+            start::start_reset();
             pointer::hide_tip();
             focus::bar_menu_press(false);
             DefWindowProcW(hwnd, msg, wparam, lparam)

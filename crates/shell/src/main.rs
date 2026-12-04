@@ -54,6 +54,10 @@ mod pins;
 mod pointer;
 mod popover;
 mod popup;
+#[allow(dead_code)] // Unit 7 wires tile geometry into the open popup.
+mod popup_grid_layout;
+#[allow(dead_code)] // Used from unit 7 on.
+mod popup_grid_model;
 mod popup_look;
 mod popup_open;
 mod popup_paint;
@@ -78,7 +82,7 @@ mod winpins;
 mod wins;
 
 use bar::*;
-use bar_layout::{with_bar_layout, BarLayout};
+use bar_layout::with_bar_layout;
 use cfg::*;
 use groups::*;
 use input::*;
@@ -202,6 +206,8 @@ enum Kind {
     Start,
     Pin(usize),
     Win(usize),
+    /// Index in the configured grids.
+    Grid(usize),
     /// Lists the buttons that do not fit on the bar.
     Overflow,
     Clock,

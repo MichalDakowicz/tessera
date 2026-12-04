@@ -35,7 +35,7 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
             let icon = if img.is_none() { stock_icon(SIID_APPLICATION) } else { HICON::default() };
             Some(Pin { aumid: Some(aumid.to_string()), img, icon, ..blank(name, Some(path.clone())) })
         }
-        Slot::App { path, label } | Slot::Folder { path, label } => {
+        Slot::App { path, label } | Slot::Folder { path, label, .. } => {
             let resolved = resolve(path);
             let is_app = matches!(s, Slot::App { .. });
             let is_lnk = resolved.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
