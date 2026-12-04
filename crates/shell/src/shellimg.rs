@@ -16,6 +16,7 @@ use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
 
+use super::cfg::path_probe;
 use super::logo::Img;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -73,6 +74,9 @@ unsafe fn item_image(parsing_name: &str, px: i32) -> Option<Img> {
 ///
 /// COM and GDI+ must be initialized on the calling thread.
 pub unsafe fn from_path(path: &Path, px: i32) -> Option<Img> {
+    if !path_probe::is_fixed(path) {
+        return None;
+    }
     item_image(&path.to_string_lossy(), px)
 }
 

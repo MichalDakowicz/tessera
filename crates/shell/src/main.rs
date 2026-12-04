@@ -35,6 +35,7 @@ mod bar_layout;
 mod bar_paint_bench;
 mod cfg;
 mod clock;
+mod dark_menu;
 mod dpi;
 mod events;
 mod focus;
@@ -295,6 +296,7 @@ fn main() -> Result<()> {
         });
         watches.set_pin_sync(config.taskbar.sync_windows_pins);
         apply_config(hwnd, config, true);
+        dark_menu::sync(STATE.with(|s| s.borrow().pal.dark));
         events::start(hwnd);
         material::apply(hwnd, true);
 

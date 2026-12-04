@@ -107,6 +107,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         }
         (icon_px(&s), logo_px(&s), s.img_px)
     });
+    dark_menu::sync(pal.dark);
     if dragging {
         // Pin indexes changed under the drag. No borrow is held: this sends WM_CAPTURECHANGED.
         let _ = ReleaseCapture();

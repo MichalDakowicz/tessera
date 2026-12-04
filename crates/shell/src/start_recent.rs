@@ -35,6 +35,8 @@ pub(super) struct Recent {
 /// The caller checks `tracking` first. Only existing files on a local fixed drive are listed.
 /// Icons are made at `px`, the row icon size.
 pub(super) fn read(cancel: &AtomicBool, px: i32) -> Vec<Recent> {
+    #[cfg(test)]
+    let listing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentListing);
     let cancelled = || cancel.load(Ordering::Relaxed);
     let Some(dir) = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Recent")) else {
         return vec![];
@@ -50,6 +52,8 @@ pub(super) fn read(cancel: &AtomicBool, px: i32) -> Vec<Recent> {
     };
     let Some(links) = until(rd.flatten(), shortcut, cancelled) else { return vec![] };
     let links = newest(links, CANDIDATES);
+    #[cfg(test)]
+    drop(listing);
     if cancelled() {
         return vec![];
     }
@@ -120,12 +124,18 @@ fn newest(mut links: Vec<(i64, PathBuf)>, n: usize) -> Vec<(i64, PathBuf)> {
 }
 
 /// One row per target (case-insensitive), first (newest) kept, at most `max`.
-/// Stops early, with what it has, once `cancelled`.
-fn dedupe(found: impl Iterator<Item = (i64, String)>, max: usize, cancelled: impl Fn() -> bool) -> Vec<(i64, String)> {
+/// Stops early, with what it has, once `cancelled`. Check the cap before pulling the next
+/// target: finding it may load every remaining shortcut if none of them point at a local file.
+fn dedupe(
+    mut found: impl Iterator<Item = (i64, String)>,
+    max: usize,
+    cancelled: impl Fn() -> bool,
+) -> Vec<(i64, String)> {
     let mut seen: Vec<String> = Vec::with_capacity(max);
     let mut out = Vec::with_capacity(max);
-    for (t, path) in found {
-        if out.len() == max || cancelled() {
+    while out.len() < max {
+        let Some((t, path)) = found.next() else { break };
+        if cancelled() {
             break;
         }
         let key = path.to_lowercase();
@@ -155,10 +165,20 @@ mod tests {
     }
 
     #[test]
-    fn one_row_per_target_newest_kept() {
-        let found = [(9, r"C:\a.txt"), (8, r"C:\A.TXT"), (7, r"C:\b.txt"), (6, r"C:\c.txt"), (5, r"C:\d.txt")];
-        let got = dedupe(found.iter().map(|&(t, p)| (t, p.to_string())), 3, || false);
-        assert_eq!(got, vec![(9, r"C:\a.txt".into()), (7, r"C:\b.txt".into()), (6, r"C:\c.txt".into())]);
+    fn dedupe_keeps_tied_rows_and_stops_at_six() {
+        // The resolver sees shortcuts in sorted order. Empty targets stand in for stale links.
+        let links = [(9, "a"), (9, ""), (8, "A"), (8, "b"), (8, "c"), (7, "d"), (6, "e"), (5, ""), (4, "f"), (3, "")];
+        let expected = [(9, "a"), (8, "b"), (8, "c"), (7, "d"), (6, "e"), (4, "f")];
+        for (candidates, rows, reads) in [(&links[..], 6, 9), (&links[..8], 5, 8)] {
+            let mut attempted = 0;
+            let found = candidates.iter().filter_map(|&(t, p)| {
+                attempted += 1;
+                (!p.is_empty()).then(|| (t, p.to_owned()))
+            });
+            let selected = dedupe(found, MAX, || false);
+            assert!(selected.iter().map(|(t, p)| (*t, p.as_str())).eq(expected[..rows].iter().copied()));
+            assert_eq!(attempted, reads);
+        }
     }
 
     #[test]

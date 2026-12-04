@@ -1,6 +1,13 @@
 //! Config loading and small helpers shared by the shell: paths, strings, icons.
 
 use super::*;
+use windows::Win32::Storage::FileSystem::{
+    FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, GetFileAttributesW,
+    FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_FLAGS, WIN32_FIND_DATAW,
+};
+
+#[path = "path_probe.rs"]
+pub(super) mod path_probe;
 
 pub(crate) fn config_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("tessera")
@@ -46,17 +53,53 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Resolve a bare name like `notepad.exe` through PATH so its icon can load.
+/// Read a component's own attributes. Callers check each parent first.
+pub(crate) fn attrs_of(path: &str) -> u32 {
+    let w = wide(path);
+    // SAFETY: the terminated buffer outlives the call.
+    unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) }
+}
+
+/// Read a reparse tag from the parent directory's entry without opening the component itself.
+pub(crate) fn tag_of(path: &str) -> Option<u32> {
+    let w = wide(path);
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: w is terminated and the basic info level writes a WIN32_FIND_DATAW.
+    // The caller has rejected wildcards. Close the search handle after reading this entry.
+    unsafe {
+        let handle = FindFirstFileExW(
+            PCWSTR(w.as_ptr()),
+            FindExInfoBasic,
+            std::ptr::from_mut(&mut data).cast(),
+            FindExSearchNameMatch,
+            None,
+            FIND_FIRST_EX_FLAGS(0),
+        )
+        .ok()?;
+        let _ = FindClose(handle);
+    }
+    (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0).then_some(data.dwReserved0)
+}
+
+/// Resolve a bare name like `notepad.exe` through local files and app execution aliases.
 pub(crate) fn resolve(path: &str) -> PathBuf {
+    resolve_with(path, || (std::env::current_dir().ok(), std::env::var_os("PATH")), path_probe::is_plain_file)
+}
+
+fn resolve_with(
+    path: &str,
+    search: impl FnOnce() -> (Option<PathBuf>, Option<std::ffi::OsString>),
+    is_plain_file: impl Fn(&Path) -> bool,
+) -> PathBuf {
     let p = Path::new(path);
-    if p.components().count() > 1 || p.exists() {
+    if !path_probe::is_bare(path) {
         return p.to_path_buf();
     }
-    std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())
+    let (cwd, search) = search();
+    cwd.into_iter()
+        .chain(search.iter().flat_map(std::env::split_paths))
         .map(|d| d.join(path))
-        .find(|c| c.exists())
+        .find(|c| is_plain_file(c))
         .unwrap_or_else(|| p.to_path_buf())
 }
 
@@ -66,9 +109,12 @@ pub(crate) fn file_name_lower(p: &Path) -> String {
 
 /// # Safety
 ///
-/// `wp` is NUL-terminated for `SHGetFileInfoW`; the returned `HICON` (when valid) is owned by the
-/// caller and must be freed with `DestroyIcon`.
+/// COM must be initialized. The returned `HICON` (when valid) is owned by the caller and must
+/// be freed with `DestroyIcon`.
 pub(crate) unsafe fn file_icon(p: &Path) -> HICON {
+    if !path_probe::is_fixed(p) {
+        return HICON::default();
+    }
     let wp = wide(&p.to_string_lossy());
     let mut info = SHFILEINFOW::default();
     SHGetFileInfoW(
