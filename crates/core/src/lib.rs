@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 mod file;
+mod folder_open;
 mod palette;
 mod pins;
 mod popover;
@@ -19,6 +20,7 @@ mod taskbar;
 mod theme;
 
 pub use file::*;
+pub use folder_open::FolderOpen;
 pub use palette::*;
 pub use pins::*;
 pub use popover::*;
@@ -70,6 +72,12 @@ pub enum Slot {
     Folder {
         path: String,
         label: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "folder_open::deserialize",
+            skip_serializing_if = "FolderOpen::is_default"
+        )]
+        open: FolderOpen,
     },
     /// One slot that opens a popup of several items.
     Group {
@@ -601,7 +609,7 @@ mod tests {
             slots: vec![
                 Slot::Empty,
                 Slot::App { path: "a".into(), label: None },
-                Slot::Folder { path: "f".into(), label: Some("F".into()) },
+                Slot::Folder { path: "f".into(), label: Some("F".into()), open: FolderOpen::default() },
                 Slot::Group {
                     label: "G".into(),
                     items: vec![Slot::Empty, Slot::App { path: "b".into(), label: None }],
