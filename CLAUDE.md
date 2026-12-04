@@ -117,6 +117,7 @@ crates/shell   tessera.exe, the resident process.
   start_enter.rs   Enter on Start, held until the open slide settles
   start_fg.rs      Start menu foreground: one ask on open, one guarded retry
   start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
+  start_footer_paint.rs  Start menu footer fills, glyphs and account painting
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down
   start_user.rs    footer account: display name, initials, picture decoded when the scan reads it
