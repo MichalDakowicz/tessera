@@ -70,6 +70,7 @@ mod popup_open;
 mod popup_paint;
 mod popup_prepare;
 mod popup_rows;
+mod popup_rows_input;
 mod popup_swap;
 mod popup_window;
 mod reload;
