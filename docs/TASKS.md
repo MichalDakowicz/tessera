@@ -37,7 +37,7 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [x] stale pin index if config reload pumps during popup open (PR #25)
 - [x] Store app icons fetched on UI thread during paint (measure) — deferred result row icon loading, PR #20 (a397b68)
 - [x] unsafe blocks across the shell lack stated invariants (chore after merges) — PR #17 (b966f60, 79bd77c, e0a7878, 473250e, e487701)
-- [ ] Files over 200 lines on main: main.rs 349, bar.rs 221, paint.rs 238, tooltip.rs 256, layout_tests.rs 224, start_window.rs 235
+- [ ] Files over 200 lines on main: 36 in crates/shell, worst alpha.rs 434, material.rs 413, main.rs 349, start_window.rs 235
 - [x] Start open costs ~0.4 s CPU (app index rebuilt per open) — PR #19 (2fba871)
 - [x] search rows allocate per paint — PR #20 (a397b68)
 - [ ] heap not returned after heavy configs
@@ -76,8 +76,6 @@ Ticked only after build, checks, test and audit passed. Evidence and commit afte
 - [ ] Windows-style two-line tile labels need 50 px at 150 % versus a 48 px tile
 - [ ] Popover label-height constants come from an unrecorded GDI probe; add the probe as an ignored test
 - [ ] Enter during the slide and Shift+click Start are not verified on screen
-- [ ] Dark bar right-click menu is not verified on screen
-- [ ] Resident private memory is about 14 MB after use versus the 10 MB idle target
 
 ## 3. Start menu (`feat/start-menu`)
 - [x] anchoring on all edges, focus loss, keyboard — PR #15 (45fdaf6, 1bac394, 77fc43c, 75436b0)
