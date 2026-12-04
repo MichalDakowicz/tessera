@@ -196,7 +196,7 @@ unsafe fn finish_fade() {
 
 pub(crate) use start_click::{
     cancel as start_cancel, mouse_activate as start_mouse_activate, press as start_press, release as start_release,
-    Act as StartAct,
+    reset as start_reset, Act as StartAct,
 };
 
 /// Open the menu at `button` unless it is open already.
@@ -267,8 +267,8 @@ unsafe fn dismiss_with(hwnd: HWND, why: focus::Close, allow_fade: bool) {
     if cap == hwnd || cap == edit {
         let _ = ReleaseCapture();
     }
-    if matches!(why, focus::Close::Activated(_)) {
-        start_click::lost_activation(GetWindow(hwnd, GW_OWNER).unwrap_or_default());
+    if let focus::Close::Activated(taker) = why {
+        start_click::lost_activation(taker == focus::Taker::Bar);
     }
     // While the menu is still foreground, so Windows lets the hand-back through.
     focus::hand_back(prev, why);
