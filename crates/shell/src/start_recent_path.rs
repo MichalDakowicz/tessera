@@ -5,15 +5,10 @@
 //! never opened, so nothing downloads them. Only attributes and directory entries are read, each
 //! component from the root down, and nothing is ever opened.
 
-use windows::core::PCWSTR;
-use windows::Win32::Storage::FileSystem::{
-    FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, GetDriveTypeW, GetFileAttributesW,
-    FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_FLAGS,
-    INVALID_FILE_ATTRIBUTES, WIN32_FIND_DATAW,
-};
-use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
+use std::path::Path;
 
-use super::wide;
+use super::cfg::path_probe::{file_chain, is_fixed, is_plain_drive_path};
+use super::cfg::{attrs_of, tag_of};
 
 /// `IO_REPARSE_TAG_CLOUD`; `IO_REPARSE_TAG_CLOUD_1` to `_F` set bits 12 to 15 of it.
 const TAG_CLOUD: u32 = 0x9000_001A;
@@ -41,46 +36,10 @@ pub(super) fn local_file(path: &str) -> bool {
 pub(super) fn local(path: &str) -> Option<Local> {
     #[cfg(test)]
     let _timing = super::start_apps::profile::measure(super::start_apps::profile::Phase::RecentPath);
-    let root = local_root(path)?;
-    // SAFETY: `root` is a terminated "X:\" string that outlives the call; nothing is opened.
-    if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
+    if !is_plain_drive_path(path) || !is_fixed(Path::new(path)) {
         return None;
     }
     chain(path, attrs_of, tag_of)
-}
-
-/// The component's own attributes; a link's, not its target's.
-fn attrs_of(p: &str) -> u32 {
-    let w = wide(p);
-    // SAFETY: `w` is terminated and outlives the call. `GetFileAttributesW` reports a link's own
-    // attributes and does not follow the last component; every component above it was already
-    // checked not to redirect.
-    unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) }
-}
-
-/// The reparse tag of a component, read from its parent folder's directory entry, so the
-/// component itself is not opened (a cloud file is not hydrated). `None` unless the entry still
-/// says it is a reparse point, as `dwReserved0` holds the tag only then.
-fn tag_of(p: &str) -> Option<u32> {
-    let w = wide(p);
-    let mut data = WIN32_FIND_DATAW::default();
-    // SAFETY: `w` is terminated and outlives the call, `data` is a live WIN32_FIND_DATAW as the
-    // basic info level expects, and the path has no wildcard (`prefixes` rejects them), so the
-    // search matches this one entry. The handle is closed before returning.
-    let found = unsafe {
-        let h = FindFirstFileExW(
-            PCWSTR(w.as_ptr()),
-            FindExInfoBasic,
-            std::ptr::from_mut(&mut data).cast(),
-            FindExSearchNameMatch,
-            None,
-            FIND_FIRST_EX_FLAGS(0),
-        )
-        .ok()?;
-        let _ = FindClose(h);
-        data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-    };
-    found.then_some(data.dwReserved0)
 }
 
 /// Whether a reparse tag is a cloud files tag (`IO_REPARSE_TAG_CLOUD` or `_1` to `_F`).
@@ -93,58 +52,22 @@ fn cloud_tag(tag: u32) -> bool {
 /// `tag`). Stops at the first failure, so nothing past a redirecting reparse point is ever
 /// looked up.
 fn chain(path: &str, attrs: impl Fn(&str) -> u32, tag: impl Fn(&str) -> Option<u32>) -> Option<Local> {
-    let parts = prefixes(path)?;
-    let last = parts.len().checked_sub(1)?;
     let mut kind = Local::Plain;
-    for (i, p) in parts.iter().enumerate() {
-        let a = attrs(p);
-        let dir = a & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-        if a == INVALID_FILE_ATTRIBUTES || a & FILE_ATTRIBUTE_DEVICE.0 != 0 || dir != (i < last) {
-            return None;
-        }
-        if a & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-            if !tag(p).is_some_and(cloud_tag) {
-                return None;
-            }
-            kind = Local::Cloud;
-        }
-    }
-    Some(kind)
-}
-
-/// Each path from the first folder down to the file itself ("C:\a", "C:\a\b", "C:\a\b\c.txt").
-/// `None` for an empty, "." or ".." component, which could step around a checked folder, or a
-/// wildcard character, which would turn a directory lookup into a search.
-fn prefixes(path: &str) -> Option<Vec<&str>> {
-    let rest = path.get(3..)?;
-    if rest.contains(['*', '?', '<', '>', '"']) {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut end = 3;
-    for part in rest.split(['\\', '/']) {
-        if part.is_empty() || part == "." || part == ".." {
-            return None;
-        }
-        end += part.len();
-        out.push(&path[..end]);
-        end += 1;
-    }
-    Some(out)
-}
-
-/// The terminated drive root ("C:\") of a plain drive-letter path, with no stream or other
-/// colon after the drive.
-pub(super) fn local_root(path: &str) -> Option<[u16; 4]> {
-    let b = path.as_bytes();
-    let d = *b.first().filter(|c| c.is_ascii_alphabetic())?;
-    let plain = b.get(1) == Some(&b':') && matches!(b.get(2), Some(b'\\' | b'/')) && !b[2..].contains(&b':');
-    plain.then_some([d.into(), 58, 92, 0])
+    let found = file_chain(path, attrs, |p| {
+        kind = Local::Cloud;
+        tag(p).is_some_and(cloud_tag)
+    });
+    found.then_some(kind)
 }
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
+    };
+
     use super::*;
+    use crate::cfg::path_probe::prefixes;
 
     const DIR: u32 = FILE_ATTRIBUTE_DIRECTORY.0;
     const LINK: u32 = FILE_ATTRIBUTE_REPARSE_POINT.0;
@@ -152,12 +75,12 @@ mod tests {
 
     #[test]
     fn only_plain_drive_letter_paths_have_a_root() {
-        assert_eq!(local_root(r"C:\x.txt"), Some([67, 58, 92, 0]));
-        assert_eq!(local_root(r"\\server\share\x.txt"), None);
-        assert_eq!(local_root(r"\\?\C:\x.txt"), None);
-        assert_eq!(local_root(r"\\.\C:"), None);
-        assert_eq!(local_root("C:x"), None);
-        assert_eq!(local_root(r"C:\x.txt:secret"), None);
+        assert!(is_plain_drive_path(r"C:\x.txt"));
+        assert!(!is_plain_drive_path(r"\\server\share\x.txt"));
+        assert!(!is_plain_drive_path(r"\\?\C:\x.txt"));
+        assert!(!is_plain_drive_path(r"\\.\C:"));
+        assert!(!is_plain_drive_path("C:x"));
+        assert!(!is_plain_drive_path(r"C:\x.txt:secret"));
     }
 
     #[test]
