@@ -103,10 +103,12 @@ pub(super) unsafe fn activate(hwnd: HWND, i: usize) {
     });
     match path {
         Some(p) if recent && !start_recent::local_file(&p) => pins::beep(),
-        Some(p) => {
+        // `ShellExecuteW` pumps messages while the menu is still up: one launch per open.
+        Some(p) if start_enter::claim(hwnd) => {
             open_path(&p);
             dismiss(hwnd, focus::Close::Launch);
         }
+        Some(_) => {}
         None => {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
