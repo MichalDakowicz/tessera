@@ -166,6 +166,8 @@ pub(super) unsafe fn activate(hwnd: HWND, f: Foot) {
         // A hidden account has no menu; `sync` and the key handlers keep the selection off it.
         Foot::Account if acct == 0 => {}
         Foot::Account => start_power::menu(hwnd, r, &start_power::ACCOUNT, false),
+        // Something already launched from this menu.
+        Foot::Settings if !start_enter::claim(hwnd) => {}
         Foot::Settings => {
             // Launch while Start is still foreground, so the new window may take the
             // foreground, then close Start.

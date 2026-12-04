@@ -13,6 +13,20 @@ pub(crate) struct Fit {
     pub overflow: bool,
 }
 
+pub(crate) fn icon_slots(avail: i32, bw: i32, gap: i32) -> usize {
+    if avail < bw {
+        0
+    } else {
+        ((avail + gap) / (bw + gap)) as usize
+    }
+}
+
+/// More already fits in the middle. Count the icons that can precede it.
+pub(crate) fn fit_reserved(n: usize, bw: i32, gap: i32, avail: i32) -> Fit {
+    let shown = n.min(icon_slots(avail - bw - gap, bw, gap));
+    Fit { cap: bw, shown, overflow: true }
+}
+
 /// Fit `n` buttons into `avail` px. `len(j)` is the length button `j` wants: `bw` for an
 /// icon-only button, more for a titled one (at most its preferred length).
 ///
@@ -47,8 +61,11 @@ pub(crate) fn fit(n: usize, len: impl Fn(usize) -> i32, bw: i32, min_label: i32,
     if need(bw) <= avail {
         return Fit { cap: bw, shown: n, overflow: false };
     }
-    let slots = if avail < bw { 0 } else { ((avail + gap) / (bw + gap)) as usize };
-    Fit { cap: bw, shown: slots.saturating_sub(1), overflow: slots > 0 }
+    if avail < bw {
+        Fit { cap: bw, shown: 0, overflow: false }
+    } else {
+        fit_reserved(n, bw, gap, avail)
+    }
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ pub const DEFAULT_ACCENT: &str = "#22D3EE";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
-    #[serde(default, deserialize_with = "crate::popover::lenient")]
+    #[serde(default)]
     pub popover_style: crate::PopoverStyle,
     pub mode: ThemeMode,
     pub accent: String,
