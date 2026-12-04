@@ -1,16 +1,11 @@
 //! Resolved style shared by Start and the anchored flyouts.
 
-use std::mem::size_of_val;
-
 use tessera_core::{def, popover_palette, PopoverFlags, PopoverMetrics, PopoverPalette};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-};
 
-use crate::{theme, State};
+use crate::State;
 
 pub(crate) mod animation;
+pub(crate) mod corners;
 pub(crate) mod fonts;
 pub(crate) mod motion;
 pub(crate) mod placement;
@@ -29,6 +24,7 @@ pub(crate) struct Style {
 pub(crate) struct Px {
     pub radius: i32,
     pub item_radius: i32,
+    pub item_pad: i32,
     pub gap: i32,
     pub flyout_pad: i32,
     pub flyout_min_w: i32,
@@ -39,6 +35,7 @@ pub(crate) struct Px {
     pub footer_h: i32,
     pub content_x: i32,
     pub field_h: i32,
+    pub field_radius: i32,
     pub field_x: i32,
     pub field_glyph: i32,
     pub field_text_x: i32,
@@ -64,6 +61,7 @@ pub(crate) struct Px {
     pub foot_btn: i32,
     pub foot_gap: i32,
     pub avatar: i32,
+    pub user_pad: i32,
     pub glyph: i32,
     pub chevron: i32,
     pub body_text: i32,
@@ -82,6 +80,7 @@ impl Px {
         Self {
             radius: px(m.radius),
             item_radius: px(m.item_radius),
+            item_pad: px(m.item_pad),
             gap: px(m.gap),
             flyout_pad: px(m.flyout_pad),
             flyout_min_w: px(m.flyout_min_w),
@@ -92,6 +91,7 @@ impl Px {
             footer_h: px(m.footer_h),
             content_x: px(m.content_x),
             field_h: px(m.field_h),
+            field_radius: px(m.field_radius),
             field_x: px(m.field_x),
             field_glyph: px(m.field_glyph),
             field_text_x: px(m.field_text_x),
@@ -117,6 +117,7 @@ impl Px {
             foot_btn: px(m.foot_btn),
             foot_gap: px(m.foot_gap),
             avatar: px(m.avatar),
+            user_pad: px(m.user_pad),
             glyph: px(m.glyph),
             chevron: px(m.chevron),
             body_text: px(m.body_text),
@@ -135,36 +136,6 @@ pub(crate) fn resolve(s: &State) -> Style {
     let theme = &s.cfg.theme;
     let d = def(&theme.popover_style);
     Style { m: Px::new(&d.metrics, s.dpi), c: popover_palette(theme, s.pal.dark, s.pal.accent), f: d.flags }
-}
-
-/// Request DWM rounding and, if accepted, the palette's border. The result reports whether
-/// DWM accepted rounding. For the system shadow, register the class with CS_DROPSHADOW when
-/// `st.f.dwm_shadow` is set. Windows then follows the user's shadow preference.
-///
-/// `hwnd` must be a live popover window. The attribute pointers remain valid for each call.
-pub(crate) unsafe fn frame(hwnd: HWND, st: &Style) -> bool {
-    if !st.f.dwm_round {
-        return false;
-    }
-    let corner = DWMWCP_ROUND;
-    if DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_WINDOW_CORNER_PREFERENCE,
-        std::ptr::from_ref(&corner).cast(),
-        size_of_val(&corner) as u32,
-    )
-    .is_err()
-    {
-        return false;
-    }
-    let border = theme::rgb(st.c.border);
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_BORDER_COLOR,
-        std::ptr::from_ref(&border).cast(),
-        size_of_val(&border) as u32,
-    );
-    true
 }
 
 #[cfg(test)]

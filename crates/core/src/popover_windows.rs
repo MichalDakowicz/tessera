@@ -4,6 +4,7 @@ pub const WINDOWS: PopoverDef = PopoverDef {
     metrics: PopoverMetrics {
         radius: 8,
         item_radius: 4,
+        item_pad: 4,
         gap: 12,
         flyout_pad: 4,
         flyout_min_w: 240,
@@ -14,6 +15,7 @@ pub const WINDOWS: PopoverDef = PopoverDef {
         footer_h: 64,
         content_x: 32,
         field_h: 32,
+        field_radius: 16,
         field_x: 32,
         field_glyph: 16,
         field_text_x: 44,
@@ -39,6 +41,7 @@ pub const WINDOWS: PopoverDef = PopoverDef {
         foot_btn: 40,
         foot_gap: 4,
         avatar: 32,
+        user_pad: 12,
         glyph: 16,
         chevron: 8,
         body_text: 14,

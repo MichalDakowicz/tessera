@@ -190,13 +190,13 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     drop(stale);
     // From here every return destroys the replaced popup.
     let retired = (mode == OpenMode::ReplaceNow).then(|| Retired::new(previous));
-    let framed = material::apply_popover(p, &style, style.c.flyout);
+    let outline = material::apply_popover(p, &style, style.c.flyout);
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         // Only if this popup is still the open one (the frame change sends messages).
         if s.popup_hwnd == p {
             if let Some(l) = s.popup_look.as_mut() {
-                l.framed = framed;
+                l.outline = outline;
             }
         }
     });

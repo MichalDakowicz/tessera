@@ -107,7 +107,7 @@ impl Layout {
         let left = cell.left + (self.cell_w - px.tile_icon) / 2;
         let top = cell.top + px.tile_icon_top;
         let icon = RECT { left, top, right: left + px.tile_icon, bottom: top + px.tile_icon };
-        let label_inset = px.item_radius.min((self.cell_w - 1) / 2);
+        let label_inset = px.item_pad.min((self.cell_w - 1) / 2);
         let label = RECT {
             left: cell.left + label_inset,
             top: (icon.bottom + px.tile_label_gap).min(cell.bottom),

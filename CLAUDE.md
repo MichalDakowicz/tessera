@@ -59,8 +59,9 @@ crates/shell   tessera.exe, the resident process.
   tooltip.rs     tessera's own tooltip window (`TesseraTip`) for bar buttons and clock
   focus.rs       restores focus to the previous app when a tessera menu closes
   menu.rs        bar context menu
-  popover.rs     shared popover style resolver and DWM frame
+  popover.rs     shared popover style resolver
   popover_tests.rs  popover style resolver unit tests
+  popover/corners.rs  DWM corners, who outlines the window, square ring, pill and thumb radii
   popover/fonts.rs      on-open GDI font handles owned by a popover
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
