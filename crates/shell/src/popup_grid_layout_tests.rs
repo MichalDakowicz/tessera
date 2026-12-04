@@ -173,18 +173,18 @@ fn clamps_a_single_cell_to_a_cramped_viewport() {
 }
 
 #[test]
-fn a_flush_thumb_stays_inside_a_painted_outline() {
+fn a_flush_thumb_keeps_a_gap_inside_a_painted_outline() {
     for dpi in [96, 120, 144, 480] {
         let px = Px::new(&tessera_core::SQUARE.metrics, dpi);
         let layout = Layout::new(&px, 2, 40, (1000, 600));
         let (w, h) = layout.size;
         let span = |line| layout.thumb(&px, line).map(|t| (t.left, t.right)).unwrap();
         assert_eq!(span(0), (w - px.thumb_w, w), "{dpi}");
-        assert_eq!(span(1), (w - 1 - px.thumb_w, w - 1), "{dpi}");
-        // It gives up the outline's column without moving onto the tiles.
+        assert_eq!(span(1), (w - 2 - px.thumb_w, w - 2), "{dpi}: the outline column, then a gap");
+        // It gives up those columns without moving onto the tiles.
         assert!(span(1).0 >= layout.viewport.right, "{dpi}");
         let t = layout.thumb(&px, 1).unwrap();
-        assert!(t.top >= 1 && t.bottom < h, "{dpi}");
+        assert!(t.top >= 2 && t.bottom <= h - 2, "{dpi}");
     }
     for d in [&WINDOWS, &tessera_core::COMPACT] {
         let px = Px::new(&d.metrics, 96);

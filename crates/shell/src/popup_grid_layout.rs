@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use windows::Win32::Foundation::{POINT, RECT};
 
-use crate::{popover::Px, popup_rows::View};
+use crate::{popover::Px, popup_rows, popup_rows::View};
 
 /// A row-major view of the original slots, including holes.
 #[derive(Clone, Copy, Debug)]
@@ -43,7 +43,9 @@ impl Layout {
         let fit_rows = (inner_h / tile_h).max(1) as usize;
         // The pad already covers part or all of the thumb's inset.
         let gutter = if slots.div_ceil(cols) > fit_rows && inner_h > 0 {
-            (px.thumb_w + (px.thumb_inset - pad_x).max(0)).min((inner_w - 1).max(0))
+            // Room for a gap inside an outline the client may carry (`thumb`).
+            let inset = px.thumb_inset.max(popup_rows::OUTLINE_CLEAR);
+            (px.thumb_w + (inset - pad_x).max(0)).min((inner_w - 1).max(0))
         } else {
             0
         };
@@ -128,18 +130,20 @@ impl Layout {
         (index < self.slots && contains(face(px, self.cell(index)), p) && occupied(index)).then_some(index)
     }
 
-    /// The scroll thumb, clear of an outline covering `line` px of the client's edge.
+    /// The scroll thumb, with a gap inside an outline covering `line` px of the client's edge.
     pub fn thumb(&self, px: &Px, line: i32) -> Option<RECT> {
-        let track = self.viewport.bottom - self.viewport.top;
+        let clear = popup_rows::outline_clear(line);
+        let lo = self.viewport.top.max(clear);
+        let track = self.viewport.bottom.min(self.size.1 - clear) - lo;
         let gutter = self.size.0 - self.viewport.right - self.viewport.left;
         let width = px.thumb_w.min(gutter);
-        if self.rows <= self.view.shown || track == 0 || width == 0 {
+        if self.rows <= self.view.shown || track <= 0 || width == 0 {
             return None;
         }
-        let right = (self.size.0 - px.thumb_inset.max(line)).max(self.viewport.right + width);
+        let right = (self.size.0 - px.thumb_inset.max(clear)).max(self.viewport.right + width);
         let fraction = |span: i32, part: usize, total: usize| (i64::from(span) * part as i64 / total as i64) as i32;
         let height = fraction(track, self.view.shown, self.rows).clamp((px.thumb_w * 4).min(track), track);
-        let top = self.viewport.top + fraction(track - height, self.view.top, self.rows - self.view.shown);
+        let top = lo + fraction(track - height, self.view.top, self.rows - self.view.shown);
         Some(RECT { left: right - width, top, right, bottom: top + height })
     }
 }

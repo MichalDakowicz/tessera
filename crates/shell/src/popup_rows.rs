@@ -10,6 +10,21 @@ use crate::popover::Px;
 /// One mouse wheel notch, as Windows reports it.
 const NOTCH: i32 = 120;
 
+/// The most px of a client edge a scroll thumb keeps clear of: the 1 px outline tessera draws
+/// itself (square corners) and a 1 px gap inside it.
+pub(crate) const OUTLINE_CLEAR: i32 = 2;
+
+/// Px of each client edge a scroll thumb keeps clear of, for an outline covering `line` px of
+/// it: none without one (DWM's outline and `WS_BORDER` lie outside the client), else the
+/// outline and a 1 px gap, so the thumb never touches it.
+pub(crate) fn outline_clear(line: i32) -> i32 {
+    if line > 0 {
+        line + 1
+    } else {
+        0
+    }
+}
+
 /// Scroll state of the open popup, in whole rows.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(crate) struct View {
@@ -150,12 +165,14 @@ impl Rows {
         if len <= view.shown || len == 0 {
             return None;
         }
-        let track = h - 2 * self.pad;
+        let clear = outline_clear(line);
+        let (lo, hi) = (self.pad.max(clear), (h - self.pad).min(h - clear));
+        let track = hi - lo;
         let len = len as i32;
-        let top = self.pad + track * view.top as i32 / len;
+        let top = lo + track * view.top as i32 / len;
         let size = (track * view.shown as i32 / len).max(self.thumb_w * 4);
-        let bottom = (top + size).min(self.pad + track);
-        let right = w - self.thumb_inset.max(line);
+        let bottom = (top + size).min(hi);
+        let right = w - self.thumb_inset.max(clear);
         Some(RECT { left: right - self.thumb_w, top: bottom - size, right, bottom })
     }
 }
@@ -269,6 +286,20 @@ mod tests {
         // Very long lists keep a grabbable minimum and stay inside the track.
         let v = View::new(1000, 4 * 40, 40).scrolled(999, 1000);
         assert_eq!(r.thumb(v, 1000, 300, h, 0), Some(rect(294, 156, 296, 164)));
+    }
+
+    #[test]
+    fn thumb_leaves_a_gap_inside_a_client_outline() {
+        let r = Rows::new(&Px::new(&tessera_core::SQUARE.metrics, 96));
+        let v = View::new(8, 4 * r.row, r.row);
+        let (w, h) = (300, r.height(4));
+        let flush = r.thumb(v, 8, w, h, 0).unwrap();
+        assert_eq!(flush.right, w, "no outline: flush with the edge");
+        let t = r.thumb(v, 8, w, h, 1).unwrap();
+        assert_eq!(t.right, w - 2, "the outline column, then a 1 px gap");
+        assert!(t.top >= 2 && t.bottom <= h - 2, "{t:?}");
+        let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
+        assert_eq!(r.thumb(v, 8, w, h, 1), r.thumb(v, 8, w, h, 0), "the inset already clears it");
     }
 
     #[test]
