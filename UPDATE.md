@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Opens the settings window centred and fully clear of the taskbar
 - Keeps app alias icons and local SUBST drives working while skipping network paths
 - Uses generic icons for unavailable drives and network shares to keep pins and Start responsive
 - Shows taskbar and Start context menus in dark mode when the theme is dark
