@@ -19,7 +19,8 @@ crates/shell   tessera.exe, the resident process.
   dpi.rs         bar fonts rebuilt for the current DPI
   fullscreen.rs  demote the bar below fullscreen apps on its display, restore after
   cfg.rs         config loading and small helpers (paths, strings, colours, icons)
-  reload.rs      config diffing and partial reload (pins, palette, material, fonts)
+  reload.rs      partial config reload (pins, palette, material, fonts)
+  reload_diff.rs  config diff and cached Start logo decisions
   reload_tests.rs  config reload diff unit tests
   theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape

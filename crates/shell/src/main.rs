@@ -60,6 +60,7 @@ mod popup_prepare;
 mod popup_rows;
 mod popup_swap;
 mod reload;
+mod reload_diff;
 #[cfg(test)]
 mod reload_memory;
 mod shellimg;
