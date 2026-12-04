@@ -2,6 +2,7 @@
 //! thumb inside the painted outline.
 
 use super::super::start_home::Counts;
+use super::super::start_home_thumb::thumb_rect;
 use super::super::start_layout::tests::sample;
 use super::*;
 use crate::popover::Px;

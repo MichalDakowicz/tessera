@@ -6,9 +6,9 @@
 
 use super::start_home::{selectable, Home, Line, Slot};
 use super::start_tile_face::Face;
-use super::start_tiles::{fit_ring, item, rfill};
+use super::start_tiles::{fit_ring, item};
 use super::*;
-use crate::popover::{corners, Px};
+use crate::popover::Px;
 
 const EMPTY_PINS: &str = "Pin items with a Start menu grid in tessera settings";
 const EMPTY_RECENT: &str = "Files you open show up here";
@@ -32,23 +32,6 @@ pub(super) unsafe fn more_widths(p: &Px, caption: HFONT, chevron: HFONT) -> [i32
         label + more_pad(p.item_pad) * 2
     };
     [w(0), w(1)]
-}
-
-/// The scroll thumb's rectangle, when the content scrolls. It keeps clear of an outline
-/// covering `line` px of the client's edge.
-fn thumb_rect(h: &Home, scroll: i32, line: i32) -> Option<RECT> {
-    let m = &h.m;
-    let track = (h.view_top + m.thumb_inset, h.view_bottom - m.thumb_inset);
-    let (top, bottom) = start_scroll::thumb(
-        scroll,
-        h.max_scroll(),
-        h.view_bottom - h.view_top,
-        h.bottom - h.view_top,
-        track,
-        m.tile_h / 4,
-    )?;
-    let right = h.view_right() - m.thumb_inset.max(line);
-    Some(RECT { left: right - m.thumb_w, top, right, bottom })
 }
 
 /// Item fills on screen: pressed under a press in the content, hover under the mouse and on the
@@ -83,9 +66,7 @@ pub(super) unsafe fn fills(
         let r = if ring.is_some() { fit_ring(r, h.view_top, h.view_bottom, &h.m) } else { r };
         item(g, mem, &r, colour.map(rgb), ring, &h.m);
     }
-    if let Some(r) = thumb_rect(h, scroll, line) {
-        rfill(g, mem, &r, rgb(k.scroll_thumb), None, corners::cap(h.m.radius, h.m.thumb_w));
-    }
+    start_home_thumb::paint(g, mem, h, scroll, k.scroll_thumb, line);
 }
 
 /// Headers, the action, tiles, recent rows and All lines on screen, over their fills.

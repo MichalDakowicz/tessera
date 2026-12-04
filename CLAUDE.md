@@ -86,7 +86,8 @@ crates/shell   tessera.exe, the resident process.
   start_home.rs    Start home view layout: Pinned, Recommended and All sections, flat slot numbers
   start_home_view.rs  home view visible slots, hit testing and scroll-into-view targets
   start_home_keys.rs  home view keyboard movement across sections and into the footer
-  start_home_paint.rs  home view painting: headers, Show all, tiles, recent rows, All list, thumb
+  start_home_paint.rs  home view painting: headers, Show all, tiles, recent rows, All list
+  start_home_thumb.rs  home view scroll thumb rectangle and fill
   start_home_tests.rs  home view layout, hit and keyboard unit tests
   start_all.rs     All list: installed apps A to Z under letter headers
   start_recent.rs  recent files from the Windows Recent folder, read on the scan thread
