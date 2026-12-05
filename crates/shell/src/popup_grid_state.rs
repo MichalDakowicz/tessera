@@ -5,7 +5,7 @@
 use super::*;
 use popup_grid::GridPopup;
 use popup_grid_model::{Activation, Focus};
-use popup_grid_nav::{in_view, target, Move};
+use popup_grid_nav::{from_view, in_view, target, Move};
 
 /// Where keyboard focus went.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,7 +53,12 @@ impl GridPopup {
         self.ring = true;
         let rows = self.layout.visible_slots().len().div_ceil(self.layout.cols);
         let Some(page) = self.model.page() else { return Nav { old, new: old, scrolled: false } };
-        let to = target(self.layout.cols, self.items.len(), old, mv, rows, |i| page.actionable(i));
+        let (cols, len, ok) = (self.layout.cols, self.items.len(), |i| page.actionable(i));
+        let to = match (old, self.anchor) {
+            // A scroll left nothing focused: go on from what is on screen.
+            (None, Some(anchor)) => from_view(cols, len, self.layout.visible_slots(), anchor, mv, ok),
+            _ => target(cols, len, old, mv, rows, ok),
+        };
         let Some(to) = to else { return Nav { old, new: old, scrolled: false } };
         if let Some(page) = self.model.page_mut() {
             page.focus = Some(Focus::Tile(to));
@@ -88,11 +93,12 @@ impl GridPopup {
 
     /// After a scroll, move focus off a tile that left the view to the nearest one on screen in
     /// its column (else the first on screen, else none), so Enter and Space act only on a tile
-    /// the user can see.
+    /// the user can see. A view with no tile keeps the anchor, so the next one gets focus back.
     pub(crate) fn keep_focus_in_view(&mut self) {
-        let (Some(from), Some(page)) = (self.focused(), self.model.page()) else { return };
+        self.anchor = self.focused().or(self.anchor);
+        let (Some(from), Some(page)) = (self.anchor, self.model.page()) else { return };
         let to = in_view(self.layout.cols, self.layout.visible_slots(), from, |i| page.actionable(i));
-        if let (true, Some(page)) = (to != Some(from), self.model.page_mut()) {
+        if let Some(page) = self.model.page_mut() {
             page.focus = to.map(Focus::Tile);
         }
     }

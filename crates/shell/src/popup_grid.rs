@@ -72,6 +72,8 @@ pub(crate) struct GridPopup {
     pub down: Option<usize>,
     /// Draw the focus ring on the page's focused tile (after keyboard use).
     pub ring: bool,
+    /// The tile focus was on at the last wheel scroll, kept while a scroll leaves none focused.
+    pub anchor: Option<usize>,
 }
 
 /// A new epoch, never used before on this thread.
@@ -100,6 +102,7 @@ impl GridPopup {
             hover: None,
             down: None,
             ring: false,
+            anchor: None,
         };
         popup.settle_focus();
         popup

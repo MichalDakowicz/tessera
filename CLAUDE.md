@@ -86,6 +86,7 @@ crates/shell   tessera.exe, the resident process.
   popup_grid_input.rs  grid popup mouse, hover, tile tooltip and key handlers
   popup_grid_state.rs  grid popup pointer, focus and activation state, no window needed
   popup_grid_nav.rs  pure keyboard movement over grid tiles
+  popup_grid_nav_tests.rs  grid popup keyboard movement unit tests
   popup_grid_icons.rs  grid tile icons: fallbacks and a two-viewport cache with linear eviction
   popup_grid_load.rs  grid icon lookups, one per wake, queued behind input and paint
   popup_grid_paint.rs  grid tiles, hover and pressed faces, focus ring and scroll thumb

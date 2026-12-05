@@ -99,3 +99,45 @@ fn a_refit_keeps_the_focused_tile_in_view() {
     assert!(popup.fit(&px(), (200, 100)));
     assert_eq!(popup.layout.visible_slots(), 3..4);
 }
+
+/// One column with an empty second row, in a view of one row.
+fn gapped() -> GridPopup {
+    let slots = vec![app("a.exe", None), Slot::Empty, app("b.exe", None), app("c.exe", None)];
+    GridPopup::new(0, &grid(1, slots), &px(), (200, 92))
+}
+
+#[test]
+fn scrolling_past_an_empty_row_restores_focus_on_the_next_tile() {
+    let mut popup = gapped();
+    assert!(popup.scroll(-120));
+    assert_eq!((popup.layout.visible_slots(), popup.focused()), (1..2, None), "nothing to act on");
+    assert!(popup.scroll(-120));
+    assert_eq!(popup.focused(), Some(2));
+    assert!(!popup.ring, "the wheel shows no ring");
+    assert_eq!(popup.activate(2), Some(app("b.exe", None)));
+    assert_eq!(popup.navigate(popup_grid_nav::Move::Down).new, Some(3), "on from b, not back to a");
+    assert_eq!((popup.layout.visible_slots(), popup.ring), (3..4, true));
+}
+
+#[test]
+fn an_arrow_on_an_empty_row_goes_on_from_the_view() {
+    use popup_grid_nav::Move;
+    for (mv, to) in [(Move::Down, 2), (Move::Right, 2), (Move::Up, 0), (Move::Left, 0)] {
+        let mut popup = gapped();
+        assert!(popup.scroll(-120));
+        assert_eq!(popup.navigate(mv).new, Some(to), "{mv:?}");
+        assert_eq!(popup.layout.visible_slots(), to..to + 1);
+    }
+}
+
+#[test]
+fn focus_comes_back_in_the_column_it_left() {
+    let mut slots = vec![app("a", None), app("b", None), Slot::Empty, Slot::Empty];
+    slots.extend([app("c", None), app("d", None)]);
+    let mut popup = GridPopup::new(0, &grid(2, slots), &px(), (300, 92));
+    popup.navigate(popup_grid_nav::Move::Right);
+    assert!(popup.scroll(-120));
+    assert_eq!(popup.focused(), None);
+    assert!(popup.scroll(-120));
+    assert_eq!((popup.focused(), popup.ring), (Some(5), true), "the ring a key showed stays");
+}
