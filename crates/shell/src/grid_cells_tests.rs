@@ -5,6 +5,10 @@ use super::*;
 const EDGES: [Edge; 4] = [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right];
 
 fn install(edge: Edge) {
+    install_styled(edge, tessera_core::ButtonStyle::Windows);
+}
+
+fn install_styled(edge: Edge, style: tessera_core::ButtonStyle) {
     let grid = |placement, name: &str| Grid {
         name: name.into(),
         placement,
@@ -17,6 +21,7 @@ fn install(edge: Edge) {
         ..Default::default()
     };
     cfg.taskbar.position = edge;
+    cfg.taskbar.button_style = style;
     cfg.taskbar.show_clock = false;
     cfg.taskbar.floating = false;
     cfg.theme.backdrop = tessera_core::Backdrop::Solid;
@@ -72,17 +77,21 @@ fn cells_draw_the_icon_with_hover_and_pressed_faces_on_every_edge() {
         // shell, and then gives the generic application icon.
         install(Edge::Bottom);
         grid_projection::sync_icon(true);
-        for edge in EDGES {
-            install(edge);
+        let styles = [tessera_core::ButtonStyle::Windows, tessera_core::ButtonStyle::Classic];
+        for (edge, style) in EDGES.into_iter().flat_map(|e| styles.clone().map(|s| (e, s))) {
+            let classic = style.is_classic();
+            install_styled(edge, style);
             let c = client(edge);
             let pal = STATE.with(|s| s.borrow().pal);
+            let look = tessera_core::button_colours(&pal);
+            let (hover_c, pressed_c) = if classic { (pal.hover, pal.pressed) } else { (look.hover, look.pressed) };
             let found = cells(c);
             assert_eq!(found.len(), 2);
             for &(kind, r) in &found {
                 for (hover, pressed, colour) in [
                     (None, None, pal.bar_bg),
-                    (Some(kind), None, pal.hover),
-                    (Some(kind), Some(kind), pal.pressed),
+                    (Some(kind), None, hover_c),
+                    (Some(kind), Some(kind), pressed_c),
                     // Dragged off a held cell: plain again.
                     (None, Some(kind), pal.bar_bg),
                 ] {

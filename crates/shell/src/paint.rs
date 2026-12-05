@@ -44,7 +44,7 @@ pub(crate) unsafe fn round_fill(hdc: HDC, r: &RECT, c: COLORREF, radius: i32) {
 }
 
 /// Corner radius limited to half the shorter side of `r`, so large radii stay a valid shape.
-fn face_radius(radius: i32, r: &RECT) -> i32 {
+pub(crate) fn face_radius(radius: i32, r: &RECT) -> i32 {
     radius.min((r.right - r.left).min(r.bottom - r.top) / 2).max(0)
 }
 
@@ -90,9 +90,9 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
 
             let px = icon_px(s);
             let horiz = is_horizontal(edge);
-            let radius = sc(s, s.cfg.theme.corner_radius as i32);
             let inset = sc(s, 4);
-            let pill = sc(s, 4);
+            // The Windows 11 look unless the classic one is picked.
+            let look = (!s.cfg.taskbar.button_style.is_classic()).then(|| face_windows::Look::new(s));
             for b in &layout.buttons {
                 let mut r = b.r;
                 // Full bar height is the hit area; the visible face is inset.
@@ -102,80 +102,30 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     RECT { left: r.left + inset, right: r.right - inset, ..r }
                 };
                 let face_state = s.pointer.face(b.kind);
-                let hovered = face_state != pointer::Face::Plain;
                 let ws = g.of_kind(b.kind);
                 let is_active = ws.iter().any(|&j| s.wins[j].hwnd == s.active);
-                // A selected or hovered group of several windows is drawn as a stack: the
-                // front face takes 89% of the width and the full height, and a dimmer
-                // card 30% wide and 72% tall peeks out behind it on the right.
                 let many = ws.len() > 1;
-                let mut front = face;
-                let stacked = many && horiz && (is_active || hovered);
-                if stacked {
-                    // A titled button keeps the peek of an icon button, not one scaled to its width.
-                    let fh = face.bottom - face.top;
-                    let fw = (face.right - face.left).min(sc(s, s.cfg.taskbar.icon_size as i32 + 20));
-                    front.right = face.right - (fw - fw * 89 / 100);
-                    let back = RECT {
-                        left: face.right - fw * 30 / 100,
-                        right: face.right,
-                        top: face.top + fh * 14 / 100,
-                        bottom: face.bottom - fh * 14 / 100,
-                    };
-                    logo::fill_round(
-                        mem,
-                        &back,
-                        rgb(p.back_card).0,
-                        Some(rgb(p.back_card_edge).0),
-                        face_radius(radius, &back),
-                    );
-                    // A 1 px gap in the bar colour splits the two cards.
-                    let gap = RECT {
-                        left: front.right,
-                        right: front.right + sc(s, 1).max(1),
-                        top: back.top - 1,
-                        bottom: back.bottom + 1,
-                    };
-                    fill(mem, &gap, bg);
-                    // Keep the icon centred on the front face.
-                    r.right -= face.right - front.right;
-                }
-                // Faces carry a faint lighter border, like the default taskbar.
-                // A held button shows pressed even when it is the active one.
-                let fill_c = match face_state {
-                    pointer::Face::Pressed => Some(p.pressed),
-                    _ if is_active => Some(p.active),
-                    pointer::Face::Hover => Some(p.hover),
-                    pointer::Face::Plain => None,
-                };
-                if let Some(c) = fill_c {
-                    logo::fill_round(mem, &front, rgb(c).0, Some(rgb(p.face_edge).0), face_radius(radius, &front));
-                }
-                // Running indicator: short dim pill, long accent pill when active, under the icon.
-                let ir = labels::icon_rect(s, &Btn { r, ..*b }, horiz);
-                let rr = ir;
-                let indicator = |running: bool, active: bool| {
-                    if !running {
-                        return;
+                // `plate` is where the pill sits, `front` where a title goes.
+                let (plate, front) = match &look {
+                    Some(l) => {
+                        let stacked = many && (is_active || face_state != pointer::Face::Plain);
+                        let fill = face_geom::fill(face_state, is_active);
+                        let front = face_windows::plate(mem, l, b.r, horiz, stacked, fill, bg);
+                        (face_geom::plate(b.r, &l.m, horiz), front)
                     }
-                    let len = if active { sc(s, 24) } else { sc(s, 8) };
-                    let (cx, cy) = ((rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2);
-                    let ir = if horiz {
-                        RECT {
-                            left: cx - len / 2,
-                            top: rr.bottom - pill - sc(s, 6),
-                            right: cx + len / 2,
-                            bottom: rr.bottom - sc(s, 6),
-                        }
-                    } else {
-                        RECT {
-                            left: rr.left + sc(s, 6),
-                            top: cy - len / 2,
-                            right: rr.left + sc(s, 6) + pill,
-                            bottom: cy + len / 2,
-                        }
-                    };
-                    round_fill(mem, &ir, rgb(if active { p.indicator_active } else { p.indicator }), pill / 2);
+                    None => {
+                        let (front, icon_r) =
+                            face_classic::plate(mem, s, face, r, horiz, many, is_active, face_state, bg);
+                        r = icon_r;
+                        (face, front)
+                    }
+                };
+                let ir = labels::icon_rect(s, &Btn { r, ..*b }, horiz);
+                // Pins and windows carry the running indicator, drawn over the icon.
+                let running = match b.kind {
+                    Kind::Pin(_) => Some(!ws.is_empty()),
+                    Kind::Win(_) => Some(true),
+                    _ => None,
                 };
                 match b.kind {
                     Kind::Start => {
@@ -202,7 +152,6 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                         } else {
                             draw_icon(mem, p.icon, &ir, px, None);
                         }
-                        indicator(!ws.is_empty(), is_active);
                     }
                     Kind::Win(_) => {
                         let first = &s.wins[ws[0]];
@@ -215,7 +164,6 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                             ),
                             None => draw_icon(mem, first.icon, &ir, px, None),
                         }
-                        indicator(true, is_active);
                     }
                     Kind::Overflow => labels::draw_overflow(mem, &face),
                     Kind::Grid(_) => {
@@ -225,6 +173,12 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     }
                     Kind::Clock => {
                         clock::draw(mem, &r, &now, &s.cfg, horiz, sc(s, if horiz { 10 } else { 3 }), &mut clock_lines);
+                    }
+                }
+                if let Some(run) = running {
+                    match &look {
+                        Some(l) => face_windows::pill(mem, l, plate, edge, run, is_active),
+                        None => face_classic::indicator(mem, s, ir, horiz, run, is_active),
                     }
                 }
                 if let Some(j) = labels::title_win(&s.wins, s.active, b.kind, g).filter(|_| b.label) {

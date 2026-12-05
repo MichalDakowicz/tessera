@@ -76,6 +76,34 @@ impl Round {
     }
 }
 
+impl Round {
+    /// Fill `r` (0x00BBGGRR) edge to edge, with no half-pixel inset: a small shape such as a
+    /// 3 px pill then covers whole pixel rows instead of fading its first and last.
+    ///
+    /// # Safety
+    ///
+    /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
+    pub unsafe fn fill_exact(&mut self, r: &RECT, rgb: u32, radius: i32) {
+        let path = self.path;
+        GdipResetPath(path);
+        let (x, y) = (r.left as f32, r.top as f32);
+        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        let d = ((radius * 2) as f32).min(w).min(h);
+        if d <= 0.5 {
+            GdipAddPathRectangle(path, x, y, w, h);
+        } else {
+            GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+            GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
+            GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+            GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+            GdipClosePathFigure(path);
+        }
+        GdipSetSolidFillColor(self.brush, argb(rgb));
+        GdipFillPath(self.g, self.brush as *mut GpBrush, path);
+        GdipFlush(self.g, FlushIntentionFlush);
+    }
+}
+
 impl Drop for Round {
     fn drop(&mut self) {
         // SAFETY: each pointer is null or an object this value made and nothing else frees.

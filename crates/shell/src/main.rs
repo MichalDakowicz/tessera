@@ -38,6 +38,9 @@ mod clock;
 mod dark_menu;
 mod dpi;
 mod events;
+mod face_classic;
+mod face_geom;
+mod face_windows;
 mod focus;
 #[allow(dead_code)] // Unit 14 connects folder scans to the popup lifecycle.
 mod folder_list;
