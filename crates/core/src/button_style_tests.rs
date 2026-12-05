@@ -1,0 +1,87 @@
+use super::*;
+use crate::{palette, Config, Theme, ThemeMode};
+
+fn pal(mode: ThemeMode) -> Palette {
+    palette(&Theme { mode, ..Theme::default() }, true, None)
+}
+
+#[test]
+fn missing_style_is_windows_and_written_back() {
+    let (cfg, clean) = Config::load_checked(r#"{"taskbar":{"icon_size":32}}"#);
+    assert!(clean);
+    assert_eq!(cfg.taskbar.button_style, ButtonStyle::Windows);
+    assert!(!cfg.taskbar.button_style.is_classic());
+    let json: serde_json::Value = serde_json::from_str(&cfg.to_json().unwrap()).unwrap();
+    assert_eq!(json["taskbar"]["button_style"], "windows");
+}
+
+#[test]
+fn names_round_trip_and_unknown_draws_as_windows() {
+    for (text, style) in [
+        ("windows", ButtonStyle::Windows),
+        ("classic", ButtonStyle::Classic),
+        ("glass", ButtonStyle::Other("glass".into())),
+    ] {
+        let src = format!(r#"{{"taskbar":{{"button_style":"{text}"}}}}"#);
+        let (cfg, clean) = Config::load_checked(&src);
+        assert!(clean);
+        assert_eq!(cfg.taskbar.button_style, style);
+        assert_eq!(cfg.taskbar.button_style.name(), text);
+        let (back, _) = Config::load_checked(&cfg.to_json().unwrap());
+        assert_eq!(back.taskbar.button_style, style);
+    }
+    assert!(ButtonStyle::Classic.is_classic());
+    assert!(!ButtonStyle::Other("classic ".into()).is_classic());
+}
+
+#[test]
+fn dark_colours_match_the_windows_11_taskbar() {
+    // Measured on the Windows 11 dark taskbar over #1C1C1C.
+    let c = button_colours(&pal(ThemeMode::Dark));
+    assert_eq!((c.active, c.edge_top, c.edge), (0x292929, 0x383838, 0x2F2F2F));
+    assert_eq!((c.hover, c.pressed), (0x2D2D2D, 0x242424));
+    assert!(c.hover > c.active && c.pressed < c.active);
+    assert_eq!((c.pill, c.pill_active), (0x8E8E8E, 0x22D3EE));
+}
+
+#[test]
+fn light_colours_whiten_plates_and_darken_the_outline() {
+    let p = pal(ThemeMode::Light);
+    let c = button_colours(&p);
+    assert_eq!((c.active, c.hover, c.pressed), (0xFBFBFB, 0xFEFEFE, 0xF5F5F5));
+    assert_eq!((c.edge_top, c.edge), (0xE4E4E4, 0xDADADA));
+    assert_eq!(c.pill, p.indicator);
+}
+
+#[test]
+fn custom_bar_colour_picks_the_side_by_luma() {
+    let mut th = Theme { mode: ThemeMode::Light, ..Theme::default() };
+    th.background = Some("#102030".into());
+    let p = palette(&th, false, None);
+    assert!(bar_is_dark(&p));
+    let c = button_colours(&p);
+    assert!(luma(c.active) > luma(p.bar_bg) && luma(c.hover) > luma(c.active));
+    th.background = Some("#E8E0D0".into());
+    let p = palette(&th, true, None);
+    assert!(!bar_is_dark(&p));
+    assert!(luma(button_colours(&p).edge) < luma(p.bar_bg));
+}
+
+#[test]
+fn accent_pill_shade_reads_light_2_and_dark_1() {
+    // The default blue accent's `AccentPalette`.
+    let v = [
+        0x99, 0xEB, 0xFF, 0, 0x4C, 0xC2, 0xFF, 0, 0x00, 0x91, 0xF8, 0, 0x00, 0x78, 0xD4, 0, 0x00, 0x67, 0xC0, 0, 0x00,
+        0x3E, 0x92, 0, 0x00, 0x1A, 0x68, 0, 0xF7, 0x63, 0x0C, 0,
+    ];
+    assert_eq!(accent_pill_shade(&v, true), Some(0x4CC2FF));
+    assert_eq!(accent_pill_shade(&v, false), Some(0x0067C0));
+    assert_eq!(accent_pill_shade(&v[..16], false), None);
+    assert_eq!(accent_pill_shade(&[], true), None);
+}
+
+#[test]
+fn accent_pill_defaults_to_the_accent() {
+    let p = pal(ThemeMode::Dark);
+    assert_eq!(p.accent_pill, p.accent);
+}

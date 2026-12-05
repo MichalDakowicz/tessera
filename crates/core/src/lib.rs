@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+mod button_style;
 mod file;
 mod folder_open;
 mod palette;
@@ -22,6 +23,7 @@ mod strict;
 mod taskbar;
 mod theme;
 
+pub use button_style::*;
 pub use file::*;
 pub use folder_open::FolderOpen;
 pub use palette::*;
@@ -385,6 +387,7 @@ mod tests {
                 floating: true,
                 margin: 20,
                 labels: Labels::Titles,
+                button_style: ButtonStyle::Classic,
                 label_width: 200,
                 show_start: false,
                 start_icon: StartIcon::Split,
