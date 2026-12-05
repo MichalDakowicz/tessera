@@ -1,13 +1,17 @@
 //! Prepare the popup's style, geometry and row icons before replacing the current window.
 
 use super::*;
+use std::rc::Rc;
+
+/// A popup's row images, freed with the popup. Every grid row shares one folder bitmap.
+pub(crate) type RowImages = Vec<Option<Rc<logo::Img>>>;
 
 pub(super) struct Content {
     pub look: Look,
     pub view: popup_rows::View,
     pub width: i32,
     pub height: i32,
-    pub images: Vec<Option<logo::Img>>,
+    pub images: RowImages,
     pub generation: u64,
 }
 
@@ -35,14 +39,14 @@ pub(super) unsafe fn prepare(
             let images = if missing.is_empty() { vec![] } else { (0..items.len()).map(|_| None).collect() };
             (items.len(), images, missing)
         } else {
-            // Scale the bar's pin and window images, and the grid folder icon, to the row icon size
-            // once per popup. GDI only: nothing is pumped under the borrow.
+            // Scale the bar's pin and window images, and the one folder icon of the grid rows, to
+            // the row icon size once per popup. GDI only: nothing is pumped under the borrow.
+            let folder = s.grid_icon.as_ref().filter(|_| !grids.is_empty());
+            let folder = folder.and_then(|i| logo::from_hicon(i.handle(), rows.icon)).map(Rc::new);
             let images: Vec<_> = popup_more::rows(grids, pins, wins)
                 .map(|row| match popup_more::face(&s, row) {
-                    (_, Some(img), _) => logo::rescale(img, rows.icon),
-                    (icon, None, _) if matches!(row, popup_more::Row::Grid(_)) && !icon.is_invalid() => {
-                        logo::from_hicon(icon, rows.icon)
-                    }
+                    (_, Some(img), _) => logo::rescale(img, rows.icon).map(Rc::new),
+                    (icon, None, _) if matches!(row, popup_more::Row::Grid(_)) && !icon.is_invalid() => folder.clone(),
                     _ => None,
                 })
                 .collect();
@@ -59,7 +63,12 @@ pub(super) unsafe fn prepare(
         content.images[i] = aumid
             .as_deref()
             .and_then(|a| shellimg::from_aumid(a, px))
-            .or_else(|| shellimg::from_path(&resolve(&target), px));
+            .or_else(|| shellimg::from_path(&resolve(&target), px))
+            .map(Rc::new);
     }
     content
 }
+
+#[cfg(test)]
+#[path = "popup_prepare_tests.rs"]
+mod tests;

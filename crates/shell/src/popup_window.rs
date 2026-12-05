@@ -32,7 +32,7 @@ pub(super) struct Body {
     pub grids: popup_more::Grids,
     pub overflow: bool,
     pub view: popup_rows::View,
-    pub images: Vec<Option<logo::Img>>,
+    pub images: popup_prepare::RowImages,
     pub grid: Option<Box<popup_grid::GridPopup>>,
 }
 

@@ -194,7 +194,7 @@ struct State {
     popup_overflow: bool,
     /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
     /// or for a group the shell images of items whose file icon failed (parallel to its items).
-    popup_imgs: Vec<Option<logo::Img>>,
+    popup_imgs: popup_prepare::RowImages,
     /// Page, geometry and icons of an open grid popup; `popup` is None then.
     popup_grid: Option<Box<popup_grid::GridPopup>>,
     /// Resolved style, row metrics and fonts of the open popup.
