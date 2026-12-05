@@ -25,15 +25,15 @@ impl Drop for Opening {
 }
 
 /// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
-/// anchored to the button's screen rect.
-pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
-    open(bar, pin, Default::default(), vec![], wins, button, false);
+/// anchored to the screen rect of bar button `at`.
+pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, at: Kind, button: RECT) {
+    open(bar, pin, Default::default(), vec![], wins, (at, button), false);
 }
 
 /// Open the overflow popup: rows for the hidden grids next to Start, the hidden `pins`, the
-/// hidden windows, then the hidden grids next to the tray.
+/// hidden windows, then the hidden grids next to the tray. `button` is More's screen rect.
 pub(crate) unsafe fn show_list(bar: HWND, grids: popup_more::Grids, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
-    open(bar, 0, grids, pins, wins, button, true);
+    open(bar, 0, grids, pins, wins, (Kind::Overflow, button), true);
 }
 
 /// How `open` proceeds once `prepare()` has finished.
@@ -54,6 +54,27 @@ pub(super) fn open_mode(was_replacing: bool, still_open: bool) -> OpenMode {
         (false, _) => OpenMode::Animate,
         (true, true) => OpenMode::ReplaceNow,
         (true, false) => OpenMode::Abort,
+    }
+}
+
+/// What becomes of a prepared popup once its hidden window exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Publish {
+    Go,
+    /// Destroy the new window; no open popup is waiting to be replaced by it.
+    Drop,
+    /// Destroy the new window and cancel the popup it was to replace, which hands focus back.
+    Cancel,
+}
+
+/// Decide from the invoking button's rect now (`anchor`, None once it is off the bar) against
+/// the one the popup was prepared for, and whether the content read is still `current`.
+pub(super) fn publish(mode: OpenMode, anchor: Option<RECT>, button: RECT, current: bool) -> Publish {
+    match mode {
+        OpenMode::Abort => Publish::Drop,
+        _ if current && anchor == Some(button) => Publish::Go,
+        OpenMode::ReplaceNow => Publish::Cancel,
+        OpenMode::Animate => Publish::Drop,
     }
 }
 
@@ -95,7 +116,7 @@ unsafe fn open(
     grids: popup_more::Grids,
     pins: Vec<usize>,
     wins: Vec<HWND>,
-    button: RECT,
+    (kind, button): (Kind, RECT),
     overflow: bool,
 ) {
     let Some(_opening) = Opening::begin() else { return };
@@ -116,7 +137,7 @@ unsafe fn open(
         return;
     }
     let (width, height, generation) = (content.width, content.height, content.generation);
-    let at = Placing { bar, previous, was_replacing, button, edge, work, width, height, generation };
+    let at = Placing { bar, previous, was_replacing, kind, button, edge, work, width, height, generation };
     let popup = Some((pin, None));
     let (view, images) = (content.view, content.images);
     popup_window::show(at, content.look, Body { popup, wins, pins, grids, overflow, view, images, grid: None });

@@ -1,5 +1,5 @@
-//! Unit tests for `popup_open`: repeat-click reset, focus inheritance, open mode, swap order and
-//! outer size.
+//! Unit tests for `popup_open`: repeat-click reset, focus inheritance, open mode, publish decision,
+//! swap order and outer size.
 
 use super::*;
 use popup_swap::{steps, Step};
@@ -59,6 +59,22 @@ fn open_mode_animates_fresh_replaces_live_and_aborts_dismissed() {
     assert_eq!(open_mode(false, true), OpenMode::Animate);
     assert_eq!(open_mode(true, true), OpenMode::ReplaceNow);
     assert_eq!(open_mode(true, false), OpenMode::Abort);
+}
+
+#[test]
+fn a_moved_or_gone_button_never_publishes_the_prepared_popup() {
+    let button = RECT { left: 10, right: 50, bottom: 40, ..Default::default() };
+    let moved = RECT { left: 58, right: 98, ..button };
+    let fresh = |anchor, current| publish(OpenMode::Animate, anchor, button, current);
+    let swap = |anchor, current| publish(OpenMode::ReplaceNow, anchor, button, current);
+    assert_eq!(fresh(Some(button), true), Publish::Go);
+    assert_eq!(swap(Some(button), true), Publish::Go);
+    // A swap hands focus back through the popup it leaves; a fresh open took none.
+    for (anchor, current) in [(Some(moved), true), (None, true), (Some(button), false)] {
+        assert_eq!(swap(anchor, current), Publish::Cancel, "{anchor:?} {current}");
+        assert_eq!(fresh(anchor, current), Publish::Drop, "{anchor:?} {current}");
+    }
+    assert_eq!(publish(OpenMode::Abort, Some(button), button, true), Publish::Drop);
 }
 
 #[test]

@@ -142,7 +142,7 @@ pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
     if button_opens_popup(Kind::Pin(i), target.is_none(), wins.len()) {
         if let Some(r) = button_screen_rect(hwnd, at) {
             let (pin, list) = if target.is_none() { (i, vec![]) } else { (0, wins) };
-            show_popup(hwnd, pin, list, r);
+            show_popup(hwnd, pin, list, at, r);
         }
     } else if let Some(w) = wins.first().copied() {
         toggle(w, active);
@@ -155,7 +155,7 @@ pub(crate) unsafe fn open_pin(hwnd: HWND, i: usize, at: Kind) {
 pub(crate) unsafe fn click_windows(bar: HWND, kind: Kind, wins: Vec<HWND>, active: HWND) {
     if button_opens_popup(Kind::Win(0), false, wins.len()) {
         if let Some(r) = button_screen_rect(bar, kind) {
-            show_popup(bar, 0, wins, r);
+            show_popup(bar, 0, wins, kind, r);
         }
     } else if let Some(w) = wins.first().copied() {
         toggle(w, active);

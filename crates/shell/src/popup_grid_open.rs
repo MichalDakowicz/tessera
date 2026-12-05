@@ -44,13 +44,13 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, at: Kind, button: RECT) 
         return;
     }
     // The bar may have moved or laid its buttons out again meanwhile: the content was made for
-    // the button as it was (a reload that changed the grids is caught by the generation in
-    // `popup_window::show`).
+    // the button as it was. `popup_window::show` checks again once the window exists, and
+    // catches a reload that changed the grids by the generation.
     if input::button_screen_rect(bar, at) != Some(button) {
         return;
     }
     let (width, height) = grid.layout.size;
-    let at = Placing { bar, previous, was_replacing, button, edge, work, width, height, generation };
+    let at = Placing { bar, previous, was_replacing, kind: at, button, edge, work, width, height, generation };
     let Some(p) = popup_window::show(at, look, Body { grid: Some(grid), ..Default::default() }) else { return };
     // Without a slide, get the fallback icons on screen before the shell loads start.
     let _ = UpdateWindow(p);
