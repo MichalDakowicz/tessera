@@ -64,7 +64,8 @@ fn title(model: &popup_grid_model::Model) -> String {
 }
 
 /// The open grid popup `hwnd` shows another page: end its open slide, place it again at the
-/// page's size, centred on its button as at open, and repaint it, then load the page's icons.
+/// page's size, centred on its button as at open against the work area of the bar's monitor as
+/// it is now, and repaint it, then load the page's icons.
 ///
 /// # Safety
 ///
@@ -73,11 +74,22 @@ pub(crate) unsafe fn changed(hwnd: HWND) {
     tooltip::hide();
     // A running slide would move the window back to where it was placed for the page before.
     popover::motion::settle(hwnd);
+    // The popup's owner is the bar. The work area may have changed since the popup opened (a
+    // display, DPI or another app bar): one monitor query, and the area kept at open without it.
+    let area = match GetWindow(hwnd, GW_OWNER) {
+        Ok(bar) if !bar.0.is_null() => Some(popup_window::anchor_area(bar)),
+        _ => None,
+    };
     let at = STATE.with(|s| {
-        let s = s.borrow();
-        let (g, l) = (s.popup_grid.as_ref()?, s.popup_look.as_ref()?);
+        let mut s = s.borrow_mut();
+        let s = &mut *s;
+        let (g, l) = (s.popup_grid.as_mut()?, s.popup_look.as_ref()?);
+        if s.popup_hwnd != hwnd {
+            return None;
+        }
+        g.area = area.or(g.area);
         let (edge, work) = g.area?;
-        (s.popup_hwnd == hwnd).then_some((edge, work, s.popup_anchor, l.st.m.gap, g.layout.size))
+        Some((edge, work, s.popup_anchor, l.st.m.gap, g.layout.size))
     });
     if let Some((edge, work, button, gap, (w, h))) = at {
         // The frame takes the outline from the client on the opaque path, as at open.
