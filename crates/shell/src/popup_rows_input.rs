@@ -4,20 +4,17 @@
 
 use super::*;
 
-/// Whether clicking a popup row opens a replacement popup (so the current popup stays open for
-/// `popup_open` to replace without animation, instead of starting a close fade first).
+/// Whether clicking a popup row that stands for bar button `kind` (a grid, pin or window group)
+/// opens a replacement popup, so the current popup stays open for `popup_open` to replace without
+/// animation instead of starting a close fade first.
 pub(crate) fn row_reopens_popup(
     overflow: bool,
     has_bar: bool,
-    pin_row: bool,
+    kind: Kind,
     is_group_pin: bool,
     win_count: usize,
 ) -> bool {
-    if !overflow || !has_bar {
-        return false;
-    }
-    let kind = if pin_row { Kind::Pin(0) } else { Kind::Win(0) };
-    button_opens_popup(kind, is_group_pin, win_count)
+    overflow && has_bar && button_opens_popup(kind, is_group_pin, win_count)
 }
 
 /// The row under client point `p` in a popup `w` wide.
@@ -109,7 +106,8 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
     // A window row does what its bar button does (focus, or minimise the foreground
     // window); in the overflow popup it stands for its group and opens it like the group
     // button. A group row launches its item; an overflow pin row does what clicking the
-    // pin does. Both reopen anchored to the overflow button.
+    // pin does, and an overflow grid row opens the grid's tiles. Each reopens anchored to the
+    // overflow button.
     let chosen = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let pressed = s.popup_down.take();
@@ -120,17 +118,20 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
         let (active, overflow) = (s.popup_prev, s.popup_overflow);
         if !is_list(&s) {
             let t = s.pins.get(pin).and_then(|p| p.items.get(i)).and_then(|it| it.target.clone());
-            Some((None, t, None, active, overflow))
-        } else if i < s.popup_pins.len() {
-            Some((None, None, Some(s.popup_pins[i]), active, overflow))
-        } else {
-            Some((s.popup_wins.get(i - s.popup_pins.len()).copied(), None, None, active, overflow))
+            return Some((None, t, active, overflow));
         }
+        popup_more::row(&s, i).map(|row| (Some(row), None, active, overflow))
     });
     release_capture(hwnd);
-    let Some((win, target, pin_row, active, overflow)) = chosen else {
+    let Some((row, target, active, overflow)) = chosen else {
         let _ = InvalidateRect(Some(hwnd), None, false);
         return;
+    };
+    let (win, pin_row, grid_row) = match row {
+        Some(popup_more::Row::Win(h)) => (Some(h), None, None),
+        Some(popup_more::Row::Pin(i)) => (None, Some(i), None),
+        Some(popup_more::Row::Grid(i)) => (None, None, Some(i)),
+        None => (None, None, None),
     };
     let bar = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
     let has_bar = !bar.0.is_null();
@@ -145,9 +146,10 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
         }),
         None => (false, 0),
     };
-    let reopens = match (win, pin_row) {
-        (Some(_), _) => row_reopens_popup(overflow, has_bar, false, false, ws.len()),
-        (_, Some(_)) => row_reopens_popup(overflow, has_bar, true, is_group_pin, pin_wins),
+    let reopens = match (win, pin_row, grid_row) {
+        (Some(_), _, _) => row_reopens_popup(overflow, has_bar, Kind::Win(0), false, ws.len()),
+        (_, Some(i), _) => row_reopens_popup(overflow, has_bar, Kind::Pin(i), is_group_pin, pin_wins),
+        (_, _, Some(i)) => row_reopens_popup(overflow, has_bar, Kind::Grid(i), false, 0),
         _ => false,
     };
     if !reopens {
@@ -160,6 +162,12 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
     }
     if let Some(i) = pin_row.filter(|_| has_bar) {
         open_pin(bar, i, Kind::Overflow);
+    }
+    // A grid row replaces More with the grid's tiles, anchored to More.
+    if let Some(i) = grid_row.filter(|_| has_bar) {
+        if let Some(r) = button_screen_rect(bar, Kind::Overflow) {
+            popup_grid_open::show_grid(bar, i, Kind::Overflow, r);
+        }
     }
     if let Some(t) = target {
         shell_open(None, &t);
@@ -190,19 +198,22 @@ mod tests {
 
     #[test]
     fn row_reopens_popup_defers_close_only_for_overflow_popup_rows() {
+        let (pin, win, grid) = (Kind::Pin(0), Kind::Win(0), Kind::Grid(0));
         // Overflow rows that open another popup stay open for ReplaceNow.
-        assert!(row_reopens_popup(true, true, true, true, 0), "overflow group pin");
-        assert!(row_reopens_popup(true, true, true, false, 2), "overflow multi-window app pin");
-        assert!(row_reopens_popup(true, true, false, false, 2), "overflow multi-window group");
+        assert!(row_reopens_popup(true, true, pin, true, 0), "overflow group pin");
+        assert!(row_reopens_popup(true, true, pin, false, 2), "overflow multi-window app pin");
+        assert!(row_reopens_popup(true, true, win, false, 2), "overflow multi-window group");
+        assert!(row_reopens_popup(true, true, grid, false, 0), "overflow grid opens its tiles");
         // Overflow rows that launch or toggle close first.
-        assert!(!row_reopens_popup(true, true, true, false, 0), "overflow unopened app pin launches");
-        assert!(!row_reopens_popup(true, true, true, false, 1), "overflow single-window app pin toggles");
-        assert!(!row_reopens_popup(true, true, false, false, 0), "overflow empty group");
-        assert!(!row_reopens_popup(true, true, false, false, 1), "overflow single-window group toggles");
+        assert!(!row_reopens_popup(true, true, pin, false, 0), "overflow unopened app pin launches");
+        assert!(!row_reopens_popup(true, true, pin, false, 1), "overflow single-window app pin toggles");
+        assert!(!row_reopens_popup(true, true, win, false, 0), "overflow empty group");
+        assert!(!row_reopens_popup(true, true, win, false, 1), "overflow single-window group toggles");
         // Non-overflow popups or popups without an owner bar always close first.
-        assert!(!row_reopens_popup(false, true, true, true, 2));
-        assert!(!row_reopens_popup(false, true, false, false, 2));
-        assert!(!row_reopens_popup(true, false, true, true, 2));
-        assert!(!row_reopens_popup(true, false, false, false, 2));
+        assert!(!row_reopens_popup(false, true, pin, true, 2));
+        assert!(!row_reopens_popup(false, true, win, false, 2));
+        assert!(!row_reopens_popup(true, false, pin, true, 2));
+        assert!(!row_reopens_popup(true, false, win, false, 2));
+        assert!(!row_reopens_popup(true, false, grid, false, 0));
     }
 }

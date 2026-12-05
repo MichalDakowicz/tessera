@@ -29,6 +29,7 @@ pub(super) struct Body {
     pub popup: Option<(usize, Option<usize>)>,
     pub wins: Vec<HWND>,
     pub pins: Vec<usize>,
+    pub grids: popup_more::Grids,
     pub overflow: bool,
     pub view: popup_rows::View,
     pub images: Vec<Option<logo::Img>>,
@@ -135,6 +136,7 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
         s.popup_anchor = button;
         s.popup_wins = body.wins;
         s.popup_pins = body.pins;
+        s.popup_grids = body.grids;
         s.popup_overflow = body.overflow;
         s.popup_view = body.view;
         (

@@ -27,12 +27,13 @@ impl Drop for Opening {
 /// Open the popup for group pin `pin`, or for `wins` when that is non-empty,
 /// anchored to the button's screen rect.
 pub(crate) unsafe fn show_popup(bar: HWND, pin: usize, wins: Vec<HWND>, button: RECT) {
-    open(bar, pin, vec![], wins, button, false);
+    open(bar, pin, Default::default(), vec![], wins, button, false);
 }
 
-/// Open the overflow popup: rows for the hidden `pins`, then the hidden windows.
-pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
-    open(bar, 0, pins, wins, button, true);
+/// Open the overflow popup: rows for the hidden grids next to Start, the hidden `pins`, the
+/// hidden windows, then the hidden grids next to the tray.
+pub(crate) unsafe fn show_list(bar: HWND, grids: popup_more::Grids, pins: Vec<usize>, wins: Vec<HWND>, button: RECT) {
+    open(bar, 0, grids, pins, wins, button, true);
 }
 
 /// How `open` proceeds once `prepare()` has finished.
@@ -88,7 +89,15 @@ fn reset_group(hwnd: HWND, pin: usize, button: RECT) -> bool {
     })
 }
 
-unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT, overflow: bool) {
+unsafe fn open(
+    bar: HWND,
+    pin: usize,
+    grids: popup_more::Grids,
+    pins: Vec<usize>,
+    wins: Vec<HWND>,
+    button: RECT,
+    overflow: bool,
+) {
     let Some(_opening) = Opening::begin() else { return };
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
     let was_replacing = is_popup_open(previous);
@@ -100,7 +109,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     }
     let (edge, work) = popup_window::anchor_area(bar);
     // A replacement's icon lookups can take time. Prepare them with the old popup still visible.
-    let content = prepare(pin, &pins, &wins, work.bottom - work.top);
+    let content = prepare(pin, &grids, &pins, &wins, work.bottom - work.top);
     // `prepare` can pump messages during shell icon calls. If the previous popup was dismissed
     // meanwhile, abort and drop the prepared resources rather than taking focus with a new popup.
     if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {
@@ -110,7 +119,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     let at = Placing { bar, previous, was_replacing, button, edge, work, width, height, generation };
     let popup = Some((pin, None));
     let (view, images) = (content.view, content.images);
-    popup_window::show(at, content.look, Body { popup, wins, pins, overflow, view, images, grid: None });
+    popup_window::show(at, content.look, Body { popup, wins, pins, grids, overflow, view, images, grid: None });
 }
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.

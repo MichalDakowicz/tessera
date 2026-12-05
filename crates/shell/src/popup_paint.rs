@@ -106,16 +106,9 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                     row(i, it.icon, img, &it.label);
                 }
             } else {
-                // Overflow pins first, then windows; each row is (icon, image, text).
-                let empty = String::new();
-                // A row whose pin or window is gone stays as a blank row, so indices keep matching.
-                let pins = s.popup_pins.iter().map(|&i| {
-                    s.pins.get(i).map_or((HICON::default(), None, &empty), |p| (p.icon, p.img.as_ref(), &p.label))
-                });
-                let wins = s.popup_wins.iter().map(|h| s.wins.iter().find(|w| w.hwnd == *h));
-                let wins =
-                    wins.map(|w| w.map_or((HICON::default(), None, &empty), |w| (w.icon, w.img.as_ref(), &w.title)));
-                for (i, (icon, img, label)) in pins.chain(wins).enumerate().skip(shown.start).take(shown.len()) {
+                // Listed grids, pins and windows in row order; each row is (icon, image, text).
+                let faces = popup_more::listed(&s).map(|row| popup_more::face(&s, row));
+                for (i, (icon, img, label)) in faces.enumerate().skip(shown.start).take(shown.len()) {
                     // The bar's image may be a different size; use the copy scaled when the popup opened.
                     row(i, icon, s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(img), label);
                 }

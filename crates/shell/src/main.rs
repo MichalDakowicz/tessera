@@ -68,6 +68,7 @@ mod popup_grid_open;
 mod popup_grid_paint;
 mod popup_grid_state;
 mod popup_look;
+mod popup_more;
 mod popup_open;
 mod popup_paint;
 mod popup_prepare;
@@ -187,6 +188,8 @@ struct State {
     popup_wins: Vec<HWND>,
     /// Pins listed before `popup_wins` by the overflow popup.
     popup_pins: Vec<usize>,
+    /// Adjacent grids the overflow popup lists before the pins and after the windows.
+    popup_grids: popup_more::Grids,
     /// The popup is the overflow list: each of `popup_wins` stands for its window group.
     popup_overflow: bool,
     /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
@@ -259,6 +262,7 @@ thread_local! {
         drag_cancelled: false,
         popup_wins: vec![],
         popup_pins: vec![],
+        popup_grids: popup_more::Grids::NONE,
         popup_overflow: false,
         popup_imgs: vec![],
         popup_grid: None,

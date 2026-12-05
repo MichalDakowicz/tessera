@@ -33,7 +33,7 @@ fn button_opens_popup_matches_only_popup_opening_slots() {
 }
 
 #[test]
-fn more_has_no_popup_rows_when_only_adjacent_grids_overflow() {
+fn more_lists_adjacent_grids_that_overflow() {
     let grid = Grid {
         name: "Adjacent".into(),
         placement: Placement::NextToStart,
@@ -46,9 +46,17 @@ fn more_has_no_popup_rows_when_only_adjacent_grids_overflow() {
     let client = RECT { right: 320, bottom: 48, ..Default::default() };
     with_bar_layout(client, |s, layout| {
         assert!(layout.buttons.iter().any(|b| b.kind == Kind::Overflow));
-        assert!(hidden(s, layout).is_none());
+        let (grids, pins, wins) = hidden(s, layout).expect("hidden grids are More rows");
+        assert!(pins.is_empty() && wins.is_empty());
+        // Every grid is on the bar or listed, never both; the listed ones are in config order.
+        for g in 0..4 {
+            let listed = grids.lead.contains(&g);
+            assert!(listed != layout.buttons.iter().any(|b| b.kind == Kind::Grid(g)), "grid {g}");
+        }
+        assert!(grids.lead.windows(2).all(|w| w[0] < w[1]) && grids.trail.is_empty());
         let count = popup_count(s, layout, Kind::Overflow);
-        assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, count), PopupBarPress::CancelAndRestore);
+        assert_eq!(count, grids.len());
+        assert_eq!(popup_bar_press_action(Some(Kind::Overflow), false, count), PopupBarPress::Swap);
     });
 }
 

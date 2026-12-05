@@ -6,15 +6,16 @@ use popup_grid::GridPopup;
 use popup_open::{is_popup_open, open_mode, OpenMode, Opening};
 use popup_window::{Body, Placing};
 
-/// Open the popup for the configured grid `index`, anchored to the button's screen rect, in place
-/// of any popup that is open (the new one is shown before the old closes). A click on the button
-/// of the grid whose popup is open closes it instead.
+/// Open the popup for the configured grid `index`, anchored to the screen rect of bar button `at`
+/// (the grid's own, or More when it lists the grid), in place of any popup that is open (the new
+/// one is shown before the old closes). A click on the button of the grid whose popup is open
+/// closes it instead.
 ///
 /// # Safety
 ///
 /// `bar` must be the live bar window on the COM/GDI+-initialized UI thread, with no STATE borrow
 /// held.
-pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
+pub(crate) unsafe fn show_grid(bar: HWND, index: usize, at: Kind, button: RECT) {
     let Some(_opening) = Opening::begin() else { return };
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
     let was_replacing = is_popup_open(previous);
@@ -45,7 +46,7 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
     // The bar may have moved or laid its buttons out again meanwhile: the content was made for
     // the button as it was (a reload that changed the grids is caught by the generation in
     // `popup_window::show`).
-    if input::button_screen_rect(bar, Kind::Grid(index)) != Some(button) {
+    if input::button_screen_rect(bar, at) != Some(button) {
         return;
     }
     let (width, height) = grid.layout.size;

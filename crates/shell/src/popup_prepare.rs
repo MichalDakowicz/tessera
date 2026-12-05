@@ -13,13 +13,19 @@ pub(super) struct Content {
 
 /// Read live pin and window resources under a borrow, then ask the shell for missing group
 /// icons outside it. The caller checks the pin generation before publishing the rows.
-pub(super) unsafe fn prepare(pin: usize, pins: &[usize], wins: &[HWND], work_h: i32) -> Content {
+pub(super) unsafe fn prepare(
+    pin: usize,
+    grids: &popup_more::Grids,
+    pins: &[usize],
+    wins: &[HWND],
+    work_h: i32,
+) -> Content {
     let (mut content, missing) = STATE.with(|s| {
         let s = s.borrow();
         let look = Look::new(&s);
         let rows = look.rows;
         let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
-        let (len, images, missing) = if pins.is_empty() && wins.is_empty() {
+        let (len, images, missing) = if grids.is_empty() && pins.is_empty() && wins.is_empty() {
             let missing: Vec<_> = items
                 .iter()
                 .enumerate()
@@ -29,14 +35,21 @@ pub(super) unsafe fn prepare(pin: usize, pins: &[usize], wins: &[HWND], work_h: 
             let images = if missing.is_empty() { vec![] } else { (0..items.len()).map(|_| None).collect() };
             (items.len(), images, missing)
         } else {
-            // Scale the bar's pin and window images to the row icon size once per popup.
-            let pin_imgs = pins.iter().map(|&i| s.pins.get(i).and_then(|p| p.img.as_ref()));
-            let win_imgs = wins.iter().map(|h| s.wins.iter().find(|w| w.hwnd == *h).and_then(|w| w.img.as_ref()));
-            let images = pin_imgs.chain(win_imgs).map(|i| i.and_then(|i| logo::rescale(i, rows.icon))).collect();
-            (pins.len() + wins.len(), images, vec![])
+            // Scale the bar's pin and window images, and the grid folder icon, to the row icon size
+            // once per popup. GDI only: nothing is pumped under the borrow.
+            let images: Vec<_> = popup_more::rows(grids, pins, wins)
+                .map(|row| match popup_more::face(&s, row) {
+                    (_, Some(img), _) => logo::rescale(img, rows.icon),
+                    (icon, None, _) if matches!(row, popup_more::Row::Grid(_)) && !icon.is_invalid() => {
+                        logo::from_hicon(icon, rows.icon)
+                    }
+                    _ => None,
+                })
+                .collect();
+            (images.len(), images, vec![])
         };
         let view = popup_rows::View::new(len, rows.avail(work_h, look.st.m.gap), rows.row);
-        let width = look.width(&s, pin, pins, wins, len);
+        let width = look.width(&s, pin, popup_more::rows(grids, pins, wins), len);
         let height = rows.height(view.shown);
         (Content { look, view, width, height, images, generation: s.pins_generation }, missing)
     });
