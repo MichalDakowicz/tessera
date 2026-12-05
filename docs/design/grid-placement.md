@@ -401,6 +401,19 @@ the combined layout tests: `next_to_tray` before status, and More with both.
    keep holes before that slot. Configured columns set the popup width within the
    work area, and configured rows only bound the editor matrix.
 
+### 2026-12-05, grid unit 12 (low impact)
+
+1. A group page's Back row is one control across the popup: a back arrow and the
+   group's name in `body_text`, like the sub-pages of Windows 11 quick settings,
+   with a `divider` under it. It stays put while the tiles scroll.
+2. A group page focuses its first app or folder tile; an empty group focuses Back
+   and shows "Empty group" in the tile area. On the grid page a group tile can take
+   focus on open, since Enter opens it.
+3. Up or Left past the first row or tile reaches Back, and Tab and Shift+Tab pass
+   through it on their way round. Escape still closes the whole popup.
+4. A page change during the open slide ends the slide at once, then places the
+   window again for the new page's size.
+
 ## 8. Later
 
 - Add Up/Down and keyboard activation within the More popup.
