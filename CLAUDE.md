@@ -92,6 +92,7 @@ crates/shell   tessera.exe, the resident process.
   popup_grid_layout_tests.rs  flyout tile geometry unit tests
   popup_grid_model_tests.rs  grid popup page model unit tests
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
+  popup_rows_tests.rs  popup row metrics, scrolling, hit and thumb unit tests
   popup_paint.rs popup painting: group items, window and overflow rows
   start.rs       Start menu: state, open (show), icon cache, theme hooks
   start_open.rs    Start menu window and edit creation
