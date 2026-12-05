@@ -48,28 +48,29 @@ pub(crate) unsafe fn plate(
     // One GDI+ graphics for every shape of this plate.
     let Some(mut round) = logo::Round::new(hdc) else { return plate };
     if !stacked {
-        outlined(hdc, &mut round, look, &plate, colour);
+        outlined(&mut round, look, &plate, colour);
         return plate;
     }
     let st = face_geom::stack(plate, &look.m, horiz);
-    outlined(hdc, &mut round, look, &st.back, colour);
+    outlined(&mut round, look, &st.back, colour);
     // Edge to edge, so the gap is whole pixels wide.
     round.fill_exact(&st.cut, bg.0, face_radius(look.radius, &st.cut));
-    outlined(hdc, &mut round, look, &st.front, colour);
+    outlined(&mut round, look, &st.front, colour);
     st.front
 }
 
 /// A plate with the Windows elevation outline: a 1 px `edge` border, and a straight top row
-/// in `edge_top` between the corners, where the light catches it.
+/// in `edge_top` between the corners, where the light catches it. Both go through `round`, so
+/// they land in order on the DC while its GDI+ graphics is live.
 ///
 /// # Safety
 ///
-/// `hdc` is the live DC `round` was made for, with its bitmap selected.
-unsafe fn outlined(hdc: HDC, round: &mut logo::Round, look: &Look, r: &RECT, colour: u32) {
+/// The DC `round` was made for is live, with this pass's bitmap selected.
+unsafe fn outlined(round: &mut logo::Round, look: &Look, r: &RECT, colour: u32) {
     let radius = face_radius(look.radius, r);
     round.fill(r, rgb(colour).0, Some(rgb(look.c.edge).0), radius);
     let top = RECT { left: r.left + radius, right: r.right - radius, top: r.top, bottom: r.top + 1 };
-    fill(hdc, &top, rgb(look.c.edge_top));
+    round.fill_exact(&top, rgb(look.c.edge_top).0, 0);
 }
 
 /// The running pill of a pin or window button on `plate`: accent and long when focused,
