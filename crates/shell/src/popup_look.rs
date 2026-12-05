@@ -40,10 +40,16 @@ impl Look {
         Some(self.fonts.caption).filter(|f| !f.is_invalid()).unwrap_or(fallback)
     }
 
-    /// Popup width for group `pin`'s items, or for the listed pins and windows: wide enough
-    /// for the widest row text, or for the empty-state text, within the style's bounds.
+    /// Popup width for group `pin`'s items, or for the `listed` rows when there are any: wide
+    /// enough for the widest row text, or for the empty-state text, within the style's bounds.
     /// Measured once per open in a private memory DC; nothing is pumped.
-    pub(crate) unsafe fn width(&self, s: &State, pin: usize, pins: &[usize], wins: &[HWND], len: usize) -> i32 {
+    pub(crate) unsafe fn width(
+        &self,
+        s: &State,
+        pin: usize,
+        listed: impl Iterator<Item = popup_more::Row>,
+        len: usize,
+    ) -> i32 {
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
             return self.rows.min_w;
@@ -54,12 +60,12 @@ impl Look {
             SelectObject(dc, old);
             w
         };
+        let mut listed = listed.peekable();
         let w = if len == 0 {
             self.rows.empty_width(measure(self.caption(s.font), &mut std::iter::once(EMPTY)))
-        } else if !pins.is_empty() || !wins.is_empty() {
-            let pins = pins.iter().filter_map(|&i| s.pins.get(i)).map(|p| p.label.as_str());
-            let wins = wins.iter().filter_map(|h| s.wins.iter().find(|w| w.hwnd == *h));
-            self.rows.width(measure(self.body(s.font), &mut pins.chain(wins.map(|w| w.title.as_str()))))
+        } else if listed.peek().is_some() {
+            let mut labels = listed.map(|row| popup_more::face(s, row).2);
+            self.rows.width(measure(self.body(s.font), &mut labels))
         } else {
             let items = s.pins.get(pin).map_or(&[][..], |p| &p.items[..]);
             self.rows.width(measure(self.body(s.font), &mut items.iter().map(|it| it.label.as_str())))
