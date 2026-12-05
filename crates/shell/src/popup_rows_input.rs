@@ -17,6 +17,13 @@ pub(crate) fn row_reopens_popup(
     overflow && has_bar && button_opens_popup(kind, is_group_pin, win_count)
 }
 
+/// Whether a row popup closes once the replacement its row asked for has been tried: only if it
+/// is `still_open`, so nothing replaced it. A grid row whose swap failed keeps More open, as
+/// closing it here would not hand the focus it holds back.
+fn close_after_row(reopens: bool, grid_row: bool, still_open: bool) -> bool {
+    reopens && !grid_row && still_open
+}
+
 /// The row under client point `p` in a popup `w` wide.
 pub(crate) fn hit_row(s: &State, p: POINT, w: i32) -> Option<usize> {
     let (Some((pin, _)), Some(rows)) = (s.popup, s.popup_look.as_ref().map(|l| l.rows)) else { return None };
@@ -172,8 +179,12 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
     if let Some(t) = target {
         shell_open(None, &t);
     }
-    if reopens && STATE.with(|s| s.borrow().popup_hwnd == hwnd) && !is_closing(hwnd) {
+    let still_open = STATE.with(|s| s.borrow().popup_hwnd == hwnd) && !is_closing(hwnd);
+    if close_after_row(reopens, grid_row.is_some(), still_open) {
         close_once(hwnd);
+    } else if still_open {
+        // The swap failed: the row is no longer pressed.
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
 

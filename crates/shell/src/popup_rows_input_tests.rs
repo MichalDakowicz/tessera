@@ -1,4 +1,5 @@
-//! Unit tests for `popup_rows_input`: which row clicks keep the popup open for a swap.
+//! Unit tests for `popup_rows_input`: which row clicks keep the popup open for a swap, and
+//! what happens to it when the swap fails.
 
 use super::*;
 
@@ -21,4 +22,14 @@ fn row_reopens_popup_defers_close_only_for_overflow_popup_rows() {
     assert!(!row_reopens_popup(true, false, pin, true, 2));
     assert!(!row_reopens_popup(true, false, win, false, 2));
     assert!(!row_reopens_popup(true, false, grid, false, 0));
+}
+
+#[test]
+fn a_failed_grid_swap_keeps_more_open() {
+    assert!(!close_after_row(true, true, true), "More keeps the focus and stays");
+    assert!(close_after_row(true, false, true), "a pin or window row's popup that did not open");
+    // Replaced, closing or closed already, and rows that closed it before acting.
+    assert!(!close_after_row(true, false, false));
+    assert!(!close_after_row(true, true, false));
+    assert!(!close_after_row(false, false, true));
 }
