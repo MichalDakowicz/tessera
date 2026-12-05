@@ -140,7 +140,13 @@ impl Layout {
         if self.rows <= self.view.shown || track <= 0 || width == 0 {
             return None;
         }
-        let right = (self.size.0 - px.thumb_inset.max(clear)).max(self.viewport.right + width);
+        // Off the tiles and clear of the outline: a gutter too narrow for both narrows the
+        // thumb, and one with no column left between them shows none.
+        let right = (self.size.0 - px.thumb_inset.max(clear)).max(self.viewport.right + width).min(self.size.0 - clear);
+        let width = width.min(right - self.viewport.right);
+        if width <= 0 {
+            return None;
+        }
         let fraction = |span: i32, part: usize, total: usize| (i64::from(span) * part as i64 / total as i64) as i32;
         let height = fraction(track, self.view.shown, self.rows).clamp((px.thumb_w * 4).min(track), track);
         let top = lo + fraction(track - height, self.view.top, self.rows - self.view.shown);

@@ -186,6 +186,12 @@ fn a_flush_thumb_keeps_a_gap_inside_a_painted_outline() {
         let t = layout.thumb(&px, 1).unwrap();
         assert!(t.top >= 2 && t.bottom <= h - 2, "{dpi}");
     }
+    // A 4 px client: a 1 px tile and a 1 px gutter, which the outline's gap needs.
+    let px = Px::new(&tessera_core::SQUARE.metrics, 96);
+    let tiny = Layout::new(&px, 1, 3, (4, 100));
+    assert_eq!((tiny.size.0, tiny.viewport.right), (4, 2));
+    assert_eq!(tiny.thumb(&px, 1), None, "no column clear of the tile, the gap and the outline");
+    assert_eq!(tiny.thumb(&px, 0).map(|t| (t.left, t.right)), Some((3, 4)), "flush");
     for d in [&WINDOWS, &tessera_core::COMPACT] {
         let px = Px::new(&d.metrics, 96);
         let layout = Layout::new(&px, 2, 40, (1000, 600));

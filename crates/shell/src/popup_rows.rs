@@ -168,11 +168,16 @@ impl Rows {
         let clear = outline_clear(line);
         let (lo, hi) = (self.pad.max(clear), (h - self.pad).min(h - clear));
         let track = hi - lo;
+        let right = w - self.thumb_inset.max(clear);
+        // No room clear of the edges and their outline: no thumb, rather than one over it.
+        if track <= 0 || right - self.thumb_w < clear {
+            return None;
+        }
         let len = len as i32;
         let top = lo + track * view.top as i32 / len;
-        let size = (track * view.shown as i32 / len).max(self.thumb_w * 4);
+        // The grabbable minimum gives way to a short track, so the gap holds at the top too.
+        let size = (track * view.shown as i32 / len).max(self.thumb_w * 4).min(track);
         let bottom = (top + size).min(hi);
-        let right = w - self.thumb_inset.max(clear);
         Some(RECT { left: right - self.thumb_w, top: bottom - size, right, bottom })
     }
 }
@@ -300,6 +305,20 @@ mod tests {
         assert!(t.top >= 2 && t.bottom <= h - 2, "{t:?}");
         let r = Rows::new(&Px::new(&WINDOWS.metrics, 96));
         assert_eq!(r.thumb(v, 8, w, h, 1), r.thumb(v, 8, w, h, 0), "the inset already clears it");
+    }
+
+    #[test]
+    fn a_cramped_thumb_keeps_the_gap_or_hides() {
+        let r = Rows::new(&Px::new(&tessera_core::SQUARE.metrics, 96));
+        let v = View::new(8, 4 * r.row, r.row);
+        let lo = r.pad.max(2);
+        // A track shorter than the grabbable minimum: the thumb fills it, gap and all.
+        let h = 2 * lo + r.thumb_w * 2;
+        let t = r.thumb(v, 8, 300, h, 1).unwrap();
+        assert_eq!((t.top, t.bottom), (lo, h - lo), "{t:?}");
+        assert_eq!(r.thumb(v.scrolled(4, 8), 8, 300, h, 1).map(|t| (t.top, t.bottom)), Some((lo, h - lo)));
+        assert_eq!(r.thumb(v, 8, 300, 2 * lo, 1), None, "no track");
+        assert_eq!(r.thumb(v, 8, 3, 200, 1), None, "no column clear of the outline");
     }
 
     #[test]
