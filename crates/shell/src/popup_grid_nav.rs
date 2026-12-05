@@ -1,6 +1,8 @@
 //! Keyboard movement over the grid popup's tiles: index maths on a row-major slot list, with no
 //! window and no allocation. A slot can take focus when `ok` says so (not a hole, not disabled).
 
+use std::ops::Range;
+
 /// One navigation key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Move {
@@ -60,6 +62,18 @@ pub(crate) fn target(
         }
     };
     to.filter(|&t| Some(t) != from)
+}
+
+/// Where focus on `from` goes once only the `visible` slots are on screen, so a key never acts
+/// on a tile out of sight: `from` itself while shown, else the shown slot that is `ok` nearest
+/// to it in its column, else the first shown one. None when nothing shown can take focus.
+pub(crate) fn in_view(cols: usize, visible: Range<usize>, from: usize, ok: impl Fn(usize) -> bool) -> Option<usize> {
+    if visible.contains(&from) {
+        return Some(from);
+    }
+    let cols = cols.max(1);
+    let column = visible.clone().filter(|&j| j % cols == from % cols && ok(j));
+    column.min_by_key(|&j| (j / cols).abs_diff(from / cols)).or_else(|| visible.clone().find(|&j| ok(j)))
 }
 
 /// The slot in the nearest row below (or above) `from` that has one `ok`, in the column closest
@@ -145,6 +159,19 @@ mod tests {
         assert_eq!(go(None, Prev), Some(9));
         assert_eq!(target(3, 4, None, Down, 1, |_| false), None, "nothing can take focus");
         assert_eq!(go(Some(40), Right), Some(0), "a stale focus counts as none");
+    }
+
+    #[test]
+    fn focus_scrolled_out_of_sight_moves_to_its_column_on_screen() {
+        // Rows 1 and 2 shown: 3 4 5 / 6 . 8
+        assert_eq!(in_view(3, 3..9, 4, ok), Some(4), "still shown: it stays");
+        assert_eq!(in_view(3, 3..9, 0, ok), Some(3), "above: the nearest row in its column");
+        assert_eq!(in_view(3, 3..9, 9, ok), Some(6), "below: the nearest row in its column");
+        assert_eq!(in_view(3, 3..9, 2, ok), Some(5));
+        // Row 2 alone: its middle column is a hole, so the first shown tile takes focus.
+        assert_eq!(in_view(3, 6..9, 1, ok), Some(6));
+        assert_eq!(in_view(3, 6..9, 0, |_| false), None, "nothing shown can take focus");
+        assert_eq!(in_view(3, 0..0, 4, ok), None, "nothing shown");
     }
 
     #[test]

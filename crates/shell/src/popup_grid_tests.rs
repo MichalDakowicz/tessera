@@ -59,6 +59,23 @@ fn the_wheel_scrolls_whole_rows_and_forgets_the_pointer() {
 }
 
 #[test]
+fn the_wheel_keeps_focus_on_a_tile_on_screen() {
+    let g = grid(2, (0..12).map(|i| app(&format!("{i}.exe"), None)).collect());
+    // Two rows of two columns fit.
+    let mut popup = GridPopup::new(0, &g, &px(), (300, 176));
+    assert_eq!((popup.focused(), popup.layout.visible_slots()), (Some(0), 0..4));
+    assert!(popup.scroll(-240));
+    assert_eq!(popup.layout.visible_slots(), 4..8);
+    assert_eq!(popup.focused(), Some(4), "the nearest tile on screen in its column");
+    popup.navigate(popup_grid_nav::Move::Right);
+    assert!(popup.scroll(-480), "to the bottom");
+    assert_eq!((popup.layout.visible_slots(), popup.focused()), (8..12, Some(9)));
+    assert_eq!(popup.activate(9), Some(app("9.exe", None)), "Enter launches the tile on screen");
+    assert!(popup.scroll(120));
+    assert_eq!(popup.focused(), Some(9), "a tile still on screen keeps focus");
+}
+
+#[test]
 fn a_frame_that_takes_the_padding_refits_the_tiles_to_the_client_left() {
     // 3 px across: a 1 px pad around a 1 px tile. A 2 px frame leaves a 1 px client.
     let g = grid(2, vec![app("a.exe", None), app("b.exe", None)]);

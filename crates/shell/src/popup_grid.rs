@@ -130,6 +130,7 @@ impl GridPopup {
             // The tiles moved under the pointer; its next move finds the new one.
             (self.hover, self.down) = (None, None);
             self.icons.evict(self.layout.visible_slots(), self.layout.cols);
+            self.keep_focus_in_view();
         }
         moved
     }

@@ -5,7 +5,7 @@
 use super::*;
 use popup_grid::GridPopup;
 use popup_grid_model::{Activation, Focus};
-use popup_grid_nav::{target, Move};
+use popup_grid_nav::{in_view, target, Move};
 
 /// Where keyboard focus went.
 #[derive(Debug, PartialEq, Eq)]
@@ -84,6 +84,17 @@ impl GridPopup {
             page.focus = Some(Focus::Tile(i));
         }
         self.reveal_focus();
+    }
+
+    /// After a scroll, move focus off a tile that left the view to the nearest one on screen in
+    /// its column (else the first on screen, else none), so Enter and Space act only on a tile
+    /// the user can see.
+    pub(crate) fn keep_focus_in_view(&mut self) {
+        let (Some(from), Some(page)) = (self.focused(), self.model.page()) else { return };
+        let to = in_view(self.layout.cols, self.layout.visible_slots(), from, |i| page.actionable(i));
+        if let (true, Some(page)) = (to != Some(from), self.model.page_mut()) {
+            page.focus = to.map(Focus::Tile);
+        }
     }
 
     /// Scroll the focused tile, if any, into view.

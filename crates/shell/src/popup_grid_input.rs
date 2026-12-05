@@ -180,7 +180,9 @@ unsafe fn key(hwnd: HWND, wparam: WPARAM) -> Option<LRESULT> {
         let nav = mv.and_then(|m| s.popup_grid.as_mut().map(|g| g.navigate(m)));
         let slot = if activate {
             let g = s.popup_grid.as_mut()?;
-            g.focused().and_then(|i| g.activate(i))
+            // Only a tile on screen: the wheel moves focus along, this is the backstop.
+            let shown = g.focused().filter(|i| g.layout.visible_slots().contains(i));
+            shown.and_then(|i| g.activate(i))
         } else {
             None
         };
