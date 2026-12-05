@@ -68,6 +68,8 @@ pub struct ButtonColours {
     pub pill_active: u32,
     /// Pill under a running app that is not focused.
     pub pill: u32,
+    /// The line along the bar's inner edge.
+    pub bar_line: u32,
 }
 
 /// Per channel blend of `a` towards `b` by `pm` per mille, rounded.
@@ -92,6 +94,10 @@ pub fn bar_is_dark(p: &Palette) -> bool {
 
 const WHITE: u32 = 0xFF_FFFF;
 
+/// The Fluent default surface stroke, #757575, which Windows 11 draws at 40 % along the inner
+/// edge of its taskbar in both themes: #404040 over the dark bar.
+const STROKE: u32 = 0x75_7575;
+
 /// Whitening a light bar is only visible with this much room below white in every channel;
 /// a whiter bar darkens its plates instead.
 const WHITEN_ROOM: u32 = 12;
@@ -115,7 +121,8 @@ pub fn button_colours(p: &Palette) -> ButtonColours {
     } else {
         (blend(bg, fg, 50), blend(bg, fg, 75), blend(bg, fg, 30), blend(bg, fg, 90), blend(bg, fg, 140))
     };
-    ButtonColours { active, hover, pressed, edge_top, edge, pill_active: p.accent_pill, pill: p.indicator }
+    let bar_line = blend(bg, STROKE, 400);
+    ButtonColours { active, hover, pressed, edge_top, edge, pill_active: p.accent_pill, pill: p.indicator, bar_line }
 }
 
 /// The accent shade Windows draws taskbar pills with, from the 32-byte `AccentPalette`

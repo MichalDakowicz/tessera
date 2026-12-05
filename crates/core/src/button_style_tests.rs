@@ -42,6 +42,8 @@ fn dark_colours_match_the_windows_11_taskbar() {
     assert_eq!((c.hover, c.pressed), (0x2D2D2D, 0x242424));
     assert!(c.hover > c.active && c.pressed < c.active);
     assert_eq!((c.pill, c.pill_active), (0x8E8E8E, 0x22D3EE));
+    // The taskbar's top line on the same capture.
+    assert_eq!(c.bar_line, 0x404040);
 }
 
 #[test]
@@ -51,6 +53,8 @@ fn light_colours_whiten_plates_and_darken_the_outline() {
     assert_eq!((c.active, c.hover, c.pressed), (0xFBFBFB, 0xFEFEFE, 0xF5F5F5));
     assert_eq!((c.edge_top, c.edge), (0xE4E4E4, 0xDADADA));
     assert_eq!(c.pill, p.indicator);
+    // The same 40 % #757575 stroke over the light bar.
+    assert_eq!(c.bar_line, 0xBFBFBF);
 }
 
 #[test]

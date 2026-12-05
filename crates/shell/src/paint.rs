@@ -87,9 +87,10 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                 Edge::Left => RECT { left: client.right - 1, ..client },
                 Edge::Right => RECT { right: 1, ..client },
             };
-            // A floating bar gets its own outline from the alpha pass instead.
+            // A floating bar gets its own outline from the alpha pass instead. The Windows look
+            // draws the line Windows 11 draws along its taskbar.
             if !s.cfg.taskbar.floating {
-                fill(mem, &line, rgb(p.bar_edge));
+                fill(mem, &line, rgb(look.as_ref().map_or(p.bar_edge, |l| l.c.bar_line)));
             }
 
             let horiz = is_horizontal(edge);

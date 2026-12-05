@@ -102,3 +102,36 @@ fn classic_keeps_its_face_and_long_bar() {
     let cx = (b.left + b.right) / 2;
     assert!((40..56).any(|y| at(cx, y) == p.indicator_active));
 }
+
+/// The line along the bar's inner edge: Windows 11's #404040 on the dark bar and its light
+/// counterpart in the Windows look, the palette's edge colour in the classic one.
+#[test]
+fn bar_line_matches_windows_11_in_the_windows_look() {
+    let line = |style: ButtonStyle, edge: Edge, light: bool| {
+        let _bar = install(style, edge, 1, true, PLAIN);
+        if light {
+            configure(|c| c.theme.mode = tessera_core::ThemeMode::Light);
+        }
+        let c = client(edge);
+        let s = shoot(c, "line");
+        let (x, y) = match edge {
+            Edge::Bottom => (c.right - 2, 0),
+            Edge::Top => (c.right - 2, c.bottom - 1),
+            Edge::Left => (c.right - 1, c.bottom - 2),
+            Edge::Right => (0, c.bottom - 2),
+        };
+        // One pixel further in is the bar.
+        let inner = match edge {
+            Edge::Bottom => s.rgb(x, y + 1),
+            Edge::Top => s.rgb(x, y - 1),
+            Edge::Left => s.rgb(x - 1, y),
+            Edge::Right => s.rgb(x + 1, y),
+        };
+        (s.rgb(x, y), inner)
+    };
+    for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+        assert_eq!(line(ButtonStyle::Windows, edge, false), (0x404040, BG), "{edge:?}");
+    }
+    assert_eq!(line(ButtonStyle::Windows, Edge::Bottom, true), (0xBFBFBF, 0xF0F0F0));
+    assert_eq!(line(ButtonStyle::Classic, Edge::Bottom, false), (0x2D2D2D, BG));
+}
