@@ -1,0 +1,24 @@
+//! Unit tests for `popup_rows_input`: which row clicks keep the popup open for a swap.
+
+use super::*;
+
+#[test]
+fn row_reopens_popup_defers_close_only_for_overflow_popup_rows() {
+    let (pin, win, grid) = (Kind::Pin(0), Kind::Win(0), Kind::Grid(0));
+    // Overflow rows that open another popup stay open for ReplaceNow.
+    assert!(row_reopens_popup(true, true, pin, true, 0), "overflow group pin");
+    assert!(row_reopens_popup(true, true, pin, false, 2), "overflow multi-window app pin");
+    assert!(row_reopens_popup(true, true, win, false, 2), "overflow multi-window group");
+    assert!(row_reopens_popup(true, true, grid, false, 0), "overflow grid opens its tiles");
+    // Overflow rows that launch or toggle close first.
+    assert!(!row_reopens_popup(true, true, pin, false, 0), "overflow unopened app pin launches");
+    assert!(!row_reopens_popup(true, true, pin, false, 1), "overflow single-window app pin toggles");
+    assert!(!row_reopens_popup(true, true, win, false, 0), "overflow empty group");
+    assert!(!row_reopens_popup(true, true, win, false, 1), "overflow single-window group toggles");
+    // Non-overflow popups or popups without an owner bar always close first.
+    assert!(!row_reopens_popup(false, true, pin, true, 2));
+    assert!(!row_reopens_popup(false, true, win, false, 2));
+    assert!(!row_reopens_popup(true, false, pin, true, 2));
+    assert!(!row_reopens_popup(true, false, win, false, 2));
+    assert!(!row_reopens_popup(true, false, grid, false, 0));
+}
