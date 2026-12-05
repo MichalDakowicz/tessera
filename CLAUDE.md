@@ -55,7 +55,9 @@ crates/shell   tessera.exe, the resident process.
   face_windows.rs  Windows 11 button look (default): outlined plate, group stack, pill
   face_geom.rs   pure plate, stack and pill geometry and state rules of the Windows look
   face_geom_tests.rs  Windows look geometry unit tests (125 % reference metrics)
+  face_render_fixture.rs  offscreen bar fixture for the look tests: test STATE, 32-bit DIB paint
   face_render_tests.rs  offscreen paint of the Windows and classic looks against a capture
+  face_render_mode_tests.rs  offscreen paint on the alpha path, light and white bars, and titles
   face_classic.rs  classic button look (`button_style: classic`), kept as an option, needs work
   input.rs       hit testing and left clicks
   input_tests.rs  popup bar-press routing unit tests
