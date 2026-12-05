@@ -151,6 +151,33 @@ pub(crate) fn from_view(
     }
 }
 
+/// `from_view` on a page whose Back row sits above the tiles, so Back stays in the way round: a
+/// Tab or Shift+Tab that would wrap past the end of the tiles stops on Back, and Up, Left or
+/// PageUp with no tile that way reach it, as `with_back` does from a focused tile.
+pub(crate) fn from_view_back(
+    cols: usize,
+    len: usize,
+    visible: Range<usize>,
+    anchor: usize,
+    mv: Move,
+    ok: impl Fn(usize) -> bool,
+) -> Option<Spot> {
+    let shown = !matches!(mv, Move::First | Move::Last) && in_view(cols, visible.clone(), anchor, &ok).is_some();
+    let to = from_view(cols, len, visible.clone(), anchor, mv, &ok);
+    let back = !shown
+        && match mv {
+            Move::Next => to.is_none_or(|t| t < visible.start),
+            Move::Prev => to.is_none_or(|t| t >= visible.start),
+            Move::Up | Move::Left | Move::PageUp => to.is_none(),
+            _ => false,
+        };
+    if back {
+        Some(Spot::Back)
+    } else {
+        to.map(Spot::Tile)
+    }
+}
+
 /// The slot in the nearest row below (or above) `from` that has one `ok`, in the column closest
 /// to `from`'s, the left one on a tie.
 fn by_row(cols: usize, len: usize, from: usize, down: bool, ok: &impl Fn(usize) -> bool) -> Option<usize> {

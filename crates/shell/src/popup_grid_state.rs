@@ -5,7 +5,7 @@
 use super::*;
 use popup_grid::{GridPopup, BACK};
 use popup_grid_model::{Activation, Focus};
-use popup_grid_nav::{from_view, in_view, target, with_back, Move, Spot};
+use popup_grid_nav::{from_view, from_view_back, in_view, target, with_back, Move, Spot};
 
 /// What activating a tile or Back did.
 #[derive(Debug, PartialEq)]
@@ -76,7 +76,9 @@ impl GridPopup {
         let to = match (old, self.anchor) {
             (Some(BACK), _) => with_back(cols, len, Spot::Back, mv, rows, ok),
             (Some(i), _) if back => with_back(cols, len, Spot::Tile(i), mv, rows, ok),
-            // A scroll left nothing focused: go on from what is on screen.
+            // A scroll left nothing focused: go on from what is on screen, past Back on a page
+            // that has it.
+            (None, Some(anchor)) if back => from_view_back(cols, len, self.layout.visible_slots(), anchor, mv, ok),
             (None, Some(anchor)) => from_view(cols, len, self.layout.visible_slots(), anchor, mv, ok).map(Spot::Tile),
             _ => target(cols, len, old, mv, rows, ok).map(Spot::Tile),
         };

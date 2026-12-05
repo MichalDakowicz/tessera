@@ -123,3 +123,20 @@ fn a_click_on_a_group_leaves_the_keyboard_focus_for_back() {
     assert_eq!(press(&mut p, BACK), (None, true));
     assert_eq!(p.focused(), Some(0));
 }
+
+#[test]
+fn tab_from_a_view_of_no_tiles_on_a_group_page_reaches_back() {
+    let m = px();
+    let mut items = vec![app("a")];
+    items.extend((0..6).map(|_| Slot::Empty));
+    items.push(group("Nested", vec![]));
+    // One row on screen under the Back row; the second row holds only a disabled group.
+    let mut p = popup(1, vec![group("Games", items)], (1000, 2 * m.flyout_pad + m.list_row + m.tile_h));
+    assert_eq!(press(&mut p, 0), (None, true));
+    assert_eq!((p.layout.cols, p.focused()), (4, Some(0)));
+    p.layout.set_top(1);
+    p.keep_focus_in_view();
+    assert_eq!(p.at(), None);
+    assert_eq!(p.navigate(Move::Next).new, Some(BACK), "Tab wraps through Back");
+    assert_eq!(p.navigate(Move::Next).new, Some(0));
+}

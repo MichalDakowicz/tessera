@@ -130,3 +130,24 @@ fn a_back_row_sits_above_the_tiles_and_in_the_tab_loop() {
     assert_eq!(with_back(1, 1, Spot::Back, Down, 1, |_| false), None);
     assert_eq!(with_back(1, 1, Spot::Back, Next, 1, |_| false), None);
 }
+
+#[test]
+fn a_view_with_no_tile_keeps_back_in_the_tab_loop() {
+    // One column; only slot 0 acts, scrolled down to a view of holes.
+    let above = |i: usize| i == 0;
+    let go = |mv| from_view_back(1, 4, 2..4, 0, mv, above);
+    assert_eq!(go(Next), Some(Spot::Back), "wrapping round passes Back");
+    assert_eq!(go(Prev), Some(Spot::Tile(0)));
+    assert_eq!(go(Up), Some(Spot::Tile(0)));
+    assert_eq!(go(Down), None);
+    // Only slot 3 acts, below a view of holes at the top.
+    let below = |i: usize| i == 3;
+    let go = |mv| from_view_back(1, 4, 0..2, 3, mv, below);
+    assert_eq!(go(Next), Some(Spot::Tile(3)));
+    assert_eq!(go(Prev), Some(Spot::Back), "wrapping back round passes Back");
+    assert_eq!(go(Up), Some(Spot::Back));
+    assert_eq!(go(Left), Some(Spot::Back));
+    assert_eq!(go(First), Some(Spot::Tile(3)));
+    // A tile on screen takes focus whatever the key.
+    assert_eq!(from_view_back(1, 4, 1..2, 0, Prev, |_| true), Some(Spot::Tile(1)));
+}
