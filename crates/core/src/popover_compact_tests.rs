@@ -2,7 +2,8 @@ use super::*;
 use crate::{contrast, def, popover_palette, PopoverStyle, Theme};
 
 /// Every style with its own table.
-const BUILT: [PopoverStyle; 3] = [PopoverStyle::Windows, PopoverStyle::Compact, PopoverStyle::Square];
+const BUILT: [PopoverStyle; 4] =
+    [PopoverStyle::Windows, PopoverStyle::Compact, PopoverStyle::Square, PopoverStyle::Soft];
 
 #[test]
 fn compact_matches_the_design_table() {
@@ -32,7 +33,7 @@ fn every_built_style_fits_its_own_boxes() {
         assert_eq!(m.foot_pad + m.user_pad, m.header_x, "{style:?}");
         // GDI Segoe UI at 96 DPI: 12 px Windows = 30 px; 11 px Compact = 26 px.
         let two_lines = match style {
-            PopoverStyle::Windows | PopoverStyle::Square => 30,
+            PopoverStyle::Windows | PopoverStyle::Square | PopoverStyle::Soft => 30,
             PopoverStyle::Compact => 26,
             _ => unreachable!(),
         };

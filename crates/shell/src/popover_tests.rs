@@ -24,10 +24,12 @@ fn resolves_the_compact_style() {
 
 #[test]
 fn pinned_columns_hold_at_every_dpi() {
-    for d in [&WINDOWS, &tessera_core::COMPACT, &tessera_core::SQUARE] {
+    for (d, columns) in
+        [(&WINDOWS, 6), (&tessera_core::COMPACT, 6), (&tessera_core::SQUARE, 6), (&tessera_core::SOFT, 5)]
+    {
         for dpi in 96..=480 {
             let m = Px::new(&d.metrics, dpi);
-            assert_eq!((m.start_w - 2 * m.content_x) / m.tile_w, 6, "width {} at {dpi}", d.metrics.start_w);
+            assert_eq!((m.start_w - 2 * m.content_x) / m.tile_w, columns, "width {} at {dpi}", d.metrics.start_w);
         }
     }
 }
@@ -61,4 +63,30 @@ fn square_keeps_the_windows_gap_on_every_edge_and_the_animation() {
     assert_eq!(at(Edge::Top).top, work.top + 12);
     assert_eq!(at(Edge::Left).left, work.left + 12);
     assert_eq!(at(Edge::Right).right, work.right - 12);
+}
+
+#[test]
+fn soft_has_a_wider_gap_dwm_rounded_corners_and_the_animation() {
+    use placement::{place, Kind};
+    use tessera_core::{Edge, SOFT};
+    use windows::Win32::Foundation::RECT;
+
+    let m = Px::new(&SOFT.metrics, 96);
+    // DWMWCP_ROUND is 8 px, Soft's outer radius: DWM rounds, outlines and shadows it.
+    assert_eq!((m.radius, m.gap, SOFT.flags.anim), (8, 16, true));
+    assert_eq!((SOFT.flags.dwm_round, SOFT.flags.dwm_shadow), (true, true));
+    let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+    let button = RECT { left: 0, top: 1040, right: 48, bottom: 1080 };
+    let at = |edge| place(Kind::Flyout, edge, work, button, 256, 200, m.gap);
+    assert_eq!(at(Edge::Bottom).bottom, work.bottom - 16);
+    assert_eq!(at(Edge::Top).top, work.top + 16);
+    assert_eq!(at(Edge::Left).left, work.left + 16);
+    assert_eq!(at(Edge::Right).right, work.right - 16);
+}
+
+#[test]
+fn windows_compact_and_square_gaps_are_unchanged() {
+    use tessera_core::{COMPACT, SQUARE};
+    let gap = |d: &tessera_core::PopoverDef| Px::new(&d.metrics, 96).gap;
+    assert_eq!((gap(&WINDOWS), gap(&COMPACT), gap(&SQUARE)), (12, 8, 12));
 }

@@ -11,6 +11,8 @@ pub(crate) struct Look {
     pub rows: popup_rows::Rows,
     pub fonts: popover::fonts::Fonts,
     pub outline: Outline,
+    /// The backdrop the popup window got, which its paint follows.
+    pub backdrop: tessera_core::Backdrop,
 }
 
 impl Look {
@@ -19,7 +21,13 @@ impl Look {
     pub(crate) unsafe fn new(s: &State) -> Look {
         let st = popover::resolve(s);
         let fonts = popover::fonts::Fonts::flyout(&st.m, material::alpha_on(s, false));
-        Look { st, rows: popup_rows::Rows::new(&st.m), fonts, outline: Outline::default() }
+        Look {
+            st,
+            rows: popup_rows::Rows::new(&st.m),
+            fonts,
+            outline: Outline::default(),
+            backdrop: material::backdrop(s),
+        }
     }
 
     /// Rows draw in `body`, the empty-state text in `caption`; the bar's font stands in for
@@ -91,7 +99,7 @@ pub(crate) unsafe fn reapply() {
     }) else {
         return;
     };
-    look.outline = material::apply_popover(h, &look.st, look.st.c.flyout);
+    (look.outline, look.backdrop) = material::apply_popover(h, &look.st, look.st.c.flyout);
     // The frame change sends messages; a popup closed meanwhile drops the new look here.
     let old = STATE.with(|s| {
         let mut s = s.borrow_mut();
