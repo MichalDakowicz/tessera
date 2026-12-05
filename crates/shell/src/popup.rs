@@ -98,15 +98,15 @@ pub(crate) fn superseded(hwnd: HWND) -> bool {
     STATE.with(|s| s.borrow().popup_hwnd != hwnd)
 }
 
-/// The popup lists pins and windows (window list or overflow) rather than a group's items.
+/// The popup lists grids, pins and windows (window list or overflow) rather than a group's items.
 pub(crate) fn is_list(s: &State) -> bool {
-    !s.popup_wins.is_empty() || !s.popup_pins.is_empty()
+    !s.popup_wins.is_empty() || !s.popup_pins.is_empty() || !s.popup_grids.is_empty()
 }
 
-/// Rows in the open popup: a group's items, or the listed pins and windows.
+/// Rows in the open popup: a group's items, or the listed grids, pins and windows.
 pub(crate) fn popup_len(s: &State, pin: usize) -> usize {
     if is_list(s) {
-        s.popup_pins.len() + s.popup_wins.len()
+        s.popup_grids.len() + s.popup_pins.len() + s.popup_wins.len()
     } else {
         s.pins.get(pin).map_or(0, |p| p.items.len())
     }
@@ -128,6 +128,7 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
         s.popup_view = Default::default();
         s.popup_wins = Vec::new();
         s.popup_pins = Vec::new();
+        s.popup_grids = popup_more::Grids::NONE;
         s.popup_overflow = false;
         s.popup_down = None;
         Some((std::mem::take(&mut s.popup_imgs), s.popup_grid.take(), s.popup_look.take()))

@@ -3,7 +3,7 @@
 //! row popups and the grid popup.
 
 use super::*;
-use popup_open::{is_popup_open, open_mode, OpenMode};
+use popup_open::{is_popup_open, open_mode, publish, OpenMode, Publish};
 use popup_swap::Retired;
 
 /// Where a prepared popup goes and what it replaces.
@@ -12,7 +12,8 @@ pub(super) struct Placing {
     /// The popup STATE named when this open began, and whether it was live then.
     pub previous: HWND,
     pub was_replacing: bool,
-    /// The invoking button, in screen coordinates.
+    /// The invoking button and its rect in screen coordinates.
+    pub kind: Kind,
     pub button: RECT,
     pub edge: tessera_core::Edge,
     pub work: RECT,
@@ -29,9 +30,10 @@ pub(super) struct Body {
     pub popup: Option<(usize, Option<usize>)>,
     pub wins: Vec<HWND>,
     pub pins: Vec<usize>,
+    pub grids: popup_more::Grids,
     pub overflow: bool,
     pub view: popup_rows::View,
-    pub images: Vec<Option<logo::Img>>,
+    pub images: popup_prepare::RowImages,
     pub grid: Option<Box<popup_grid::GridPopup>>,
 }
 
@@ -71,7 +73,7 @@ pub(super) fn inherit_focus(fg: HWND) -> Option<(HWND, focus::Saved)> {
 ///
 /// `at.bar` must be the live bar window on this thread, with no STATE borrow held.
 pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
-    let Placing { bar, previous, was_replacing, button, edge, work, width: w, height: h, generation } = at;
+    let Placing { bar, previous, was_replacing, kind, button, edge, work, width: w, height: h, generation } = at;
     let gap = look.st.m.gap;
     // Centred on its button along the bar, `gap` from the bar, inside the work area.
     let place = |w, h| popover::placement::place(popover::placement::Kind::Flyout, edge, work, button, w, h, gap);
@@ -107,9 +109,16 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
     if mode == OpenMode::Animate {
         close();
     }
-    if STATE.with(|s| s.borrow().pins_generation != generation) {
-        close();
+    // Creating the window sends messages: the bar may have moved or laid out again, or the
+    // content may have been reloaded.
+    let anchor = input::button_screen_rect(bar, kind);
+    let current = STATE.with(|s| s.borrow().pins_generation == generation);
+    let end = publish(mode, anchor, button, current);
+    if end != Publish::Go {
         let _ = DestroyWindow(p);
+        if end == Publish::Cancel {
+            popup::cancel(previous);
+        }
         return None;
     }
     // The popup takes the foreground below; remember the app that had it, so a window row
@@ -135,6 +144,7 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
         s.popup_anchor = button;
         s.popup_wins = body.wins;
         s.popup_pins = body.pins;
+        s.popup_grids = body.grids;
         s.popup_overflow = body.overflow;
         s.popup_view = body.view;
         (
