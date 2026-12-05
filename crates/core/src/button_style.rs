@@ -56,9 +56,9 @@ impl<'de> Deserialize<'de> for ButtonStyle {
 pub struct ButtonColours {
     /// Plate of the focused app.
     pub active: u32,
-    /// Plate under the pointer: a step lighter than `active`.
+    /// Plate under the pointer: a step further from the bar than `active`.
     pub hover: u32,
-    /// Plate of a held button: a step darker than `active`.
+    /// Plate of a held button: a step closer to the bar than `active`.
     pub pressed: u32,
     /// Top row of the plate outline.
     pub edge_top: u32,
@@ -92,15 +92,28 @@ pub fn bar_is_dark(p: &Palette) -> bool {
 
 const WHITE: u32 = 0xFF_FFFF;
 
+/// Whitening a light bar is only visible with this much room below white in every channel;
+/// a whiter bar darkens its plates instead.
+const WHITEN_ROOM: u32 = 12;
+
+/// Room below white of the brightest channel of `c`.
+fn white_room(c: u32) -> u32 {
+    255 - ((c >> 16) & 0xFF).max((c >> 8) & 0xFF).max(c & 0xFF)
+}
+
 /// Windows 11 taskbar plate colours over the bar colour. On a dark bar the plates and outline
 /// are the text colour at low strength (the Fluent subtle fills, about 6 % for the focused
-/// plate); on a light bar the plates whiten and the outline darkens.
+/// plate); on a light bar the plates whiten and the outline darkens. A bar too close to white
+/// to whiten visibly gets the Fluent light subtle fills instead: plates a few percent towards
+/// the text colour, hover darker than focused and pressed lighter, as on a white control.
 pub fn button_colours(p: &Palette) -> ButtonColours {
     let (bg, fg) = (p.bar_bg, p.text);
     let (active, hover, pressed, edge_top, edge) = if bar_is_dark(p) {
         (blend(bg, fg, 57), blend(bg, fg, 75), blend(bg, fg, 35), blend(bg, fg, 123), blend(bg, fg, 84))
-    } else {
+    } else if white_room(bg) >= WHITEN_ROOM {
         (blend(bg, WHITE, 700), blend(bg, WHITE, 900), blend(bg, WHITE, 350), blend(bg, fg, 50), blend(bg, fg, 90))
+    } else {
+        (blend(bg, fg, 50), blend(bg, fg, 75), blend(bg, fg, 30), blend(bg, fg, 90), blend(bg, fg, 140))
     };
     ButtonColours { active, hover, pressed, edge_top, edge, pill_active: p.accent_pill, pill: p.indicator }
 }

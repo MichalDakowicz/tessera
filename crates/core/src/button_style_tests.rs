@@ -67,6 +67,49 @@ fn custom_bar_colour_picks_the_side_by_luma() {
     assert!(luma(button_colours(&p).edge) < luma(p.bar_bg));
 }
 
+/// Bar, text and the three plate fills, as luma.
+fn state_lumas(bar: &str, mode: ThemeMode) -> [u32; 4] {
+    let mut th = Theme { mode, ..Theme::default() };
+    th.background = Some(bar.into());
+    let p = palette(&th, mode == ThemeMode::Dark, None);
+    let c = button_colours(&p);
+    [luma(p.bar_bg), luma(c.active), luma(c.hover), luma(c.pressed)]
+}
+
+#[test]
+fn state_fills_stay_apart_on_any_bar() {
+    for (bar, mode) in [
+        ("#FFFFFF", ThemeMode::Light),
+        ("#FAFAFA", ThemeMode::Light),
+        ("#F3F3F3", ThemeMode::Light),
+        ("#F0F0F0", ThemeMode::Light),
+        ("#D0D0D0", ThemeMode::Light),
+        ("#1C1C1C", ThemeMode::Dark),
+        ("#000000", ThemeMode::Dark),
+    ] {
+        let l = state_lumas(bar, mode);
+        for i in 0..4 {
+            for j in i + 1..4 {
+                assert!(l[i].abs_diff(l[j]) >= 3, "{bar}: lumas {l:?}");
+            }
+        }
+        // Hover moves furthest from the bar and pressed least, on both sides.
+        let d = |v: u32| v.abs_diff(l[0]);
+        assert!(d(l[2]) > d(l[1]) && d(l[1]) > d(l[3]), "{bar}: lumas {l:?}");
+    }
+}
+
+#[test]
+fn white_bar_darkens_plates_and_keeps_the_outline_darker() {
+    let mut th = Theme { mode: ThemeMode::Light, ..Theme::default() };
+    th.background = Some("#FFFFFF".into());
+    let p = palette(&th, false, None);
+    let c = button_colours(&p);
+    assert_eq!((c.active, c.hover, c.pressed), (0xF2F2F2, 0xECECEC, 0xF7F7F7));
+    assert_eq!((c.edge_top, c.edge), (0xE8E8E8, 0xDBDBDB));
+    assert!(luma(c.edge) < luma(c.hover) && luma(c.edge_top) < luma(c.hover));
+}
+
 #[test]
 fn accent_pill_shade_reads_light_2_and_dark_1() {
     // The default blue accent's `AccentPalette`.
