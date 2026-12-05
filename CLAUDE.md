@@ -79,6 +79,7 @@ crates/shell   tessera.exe, the resident process.
   folder_list/path.rs  checks folder paths and metadata before enumeration
   folder_list/tests.rs  folder listing and worker delivery tests
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
+  popup_more.rs  list popup rows in order: hidden grids beside Start, pins, windows, grids beside the tray
   popup_grid_layout.rs  pure flyout tile geometry, reflow, scrolling and hit testing
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
@@ -194,7 +195,8 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 - Grids `next_to_start` and `next_to_tray`: nonempty grids draw as folder buttons beside Start or
   the tray with tooltips when they fit. Clicking one opens a tile popup (same popover style,
   open slide/fade and close fade) with mouse, hover, keyboard and launch; folder tiles open
-  Explorer. The same cell again, Esc or focus loss closes it.
+  Explorer. The same cell again, Esc or focus loss closes it. Grids that do not fit are rows
+  in More (Start-side first, tray-side last); clicking one replaces More with its tile popup.
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity,
   `theme.popover_style` `windows` | `compact` | `square` | `soft` with a config dropdown, and
@@ -224,7 +226,7 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 Not honoured by the shell yet. Do not claim these work:
 
 - Grid popup parts that are still inert: group tiles, `open: contents` folder previews in the popup,
-  More rows, and the editor's placement choices for these grids.
+  keyboard movement in More, and the editor's placement choices for these grids.
 - Status-area configuration exists, but the status area is not built.
 
 Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
