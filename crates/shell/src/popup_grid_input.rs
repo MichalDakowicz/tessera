@@ -4,18 +4,31 @@
 //! tooltip and launching all happen after it ends.
 
 use super::*;
+use popup_grid::BACK;
 use popup_grid_state::{key_move, launch_path};
 
-/// The tile under client point `p` that can be activated.
+/// The tile under client point `p` that can be activated, or `BACK` on the Back row.
 fn hit_in(s: &State, p: POINT) -> Option<usize> {
     let (g, l) = (s.popup_grid.as_ref()?, s.popup_look.as_ref()?);
+    if g.layout.hit_back(&l.st.m, p) {
+        return Some(BACK);
+    }
     g.layout.hit(&l.st.m, p, |i| g.items.get(i).and_then(Option::as_ref).is_some_and(|t| t.enabled))
 }
 
-/// The cell of tile `i` in client pixels, if it is on screen.
+/// The cell of tile `i` (the Back row for `BACK`) in client pixels, if it is on screen.
 fn cell(s: &State, i: Option<usize>) -> Option<RECT> {
     let (g, l) = (s.popup_grid.as_ref()?, s.popup_look.as_ref()?);
-    g.layout.tile(&l.st.m, i?).map(|t| t.cell)
+    match i? {
+        BACK => g.layout.back(&l.st.m).map(|(row, _)| row),
+        i => g.layout.tile(&l.st.m, i).map(|t| t.cell),
+    }
+}
+
+/// Activate tile `i` (or Back) of the open grid popup: see `GridPopup::act`.
+fn act(s: &mut State, i: usize) -> (Option<Slot>, bool) {
+    let m = s.popup_look.as_ref().map(|l| l.st.m);
+    s.popup_grid.as_mut().zip(m).map_or((None, false), |(g, m)| g.act(&m, i))
 }
 
 /// Repaint the cells of `a` and `b`, or everything.
@@ -50,7 +63,7 @@ pub(crate) unsafe fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
         WM_MOUSEMOVE => moved(hwnd, point(lparam), wparam.0 & 1 != 0),
         WM_LBUTTONDOWN => pressed(hwnd, point(lparam)),
         WM_LBUTTONUP => released(hwnd, point(lparam)),
-        WM_MOUSEHOVER => hovered(hwnd),
+        WM_MOUSEHOVER => popup_grid_tip::hovered(hwnd),
         WM_MOUSELEAVE => left(hwnd),
         WM_CAPTURECHANGED => {
             let cells = STATE.with(|s| {
@@ -105,16 +118,30 @@ unsafe fn pressed(hwnd: HWND, p: POINT) {
 }
 
 unsafe fn released(hwnd: HWND, p: POINT) {
-    let (slot, cells) = STATE.with(|s| {
+    let (done, cells) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let (hit, old) = (hit_in(&s, p), s.popup_grid.as_ref().and_then(|g| g.down));
+        let cells = [cell(&s, old), cell(&s, hit)];
         let chosen = s.popup_grid.as_mut().and_then(|g| g.release(hit));
-        let slot = chosen.and_then(|i| s.popup_grid.as_mut()?.activate(i));
-        (slot, [cell(&s, old), cell(&s, hit)])
+        let done = chosen.map(|i| act(&mut s, i));
+        (done.unwrap_or_default(), cells)
     });
     // Releasing the capture sends WM_CAPTURECHANGED: no borrow.
     popup::release_capture(hwnd);
-    repaint(hwnd, cells, false);
+    finish(hwnd, done, cells, false);
+}
+
+/// Repaint after input, then fit the window to a new page or start what was launched. Call
+/// with no STATE borrow held.
+unsafe fn finish(hwnd: HWND, (slot, page): (Option<Slot>, bool), cells: [Option<RECT>; 2], all: bool) {
+    if page {
+        popup_grid_page::changed(hwnd);
+        return;
+    }
+    repaint(hwnd, cells, all);
+    if all {
+        popup_grid_load::request(hwnd);
+    }
     if let Some(slot) = slot {
         launch(hwnd, &slot);
     }
@@ -127,31 +154,6 @@ unsafe fn launch(hwnd: HWND, slot: &Slot) {
     // Closing hides the tile's tip before the fade starts.
     popup::close_once(hwnd);
     shell_open(None, path);
-}
-
-/// WM_MOUSEHOVER: the full label of the tile under the pointer, if its caption is clipped.
-unsafe fn hovered(hwnd: HWND) {
-    let tip = STATE.with(|s| {
-        let s = s.borrow();
-        let (g, l) = (s.popup_grid.as_ref()?, s.popup_look.as_ref()?);
-        let i = g.hover.filter(|_| g.down.is_none())?;
-        let (item, tile) = (g.items.get(i)?.as_ref()?, g.layout.tile(&l.st.m, i)?);
-        let dc = GetDC(Some(hwnd));
-        let old = SelectObject(dc, l.caption(s.font).into());
-        let mut need = tile.label;
-        let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_CALCRECT;
-        text(dc, &item.label, &mut need, flags);
-        SelectObject(dc, old);
-        ReleaseDC(Some(hwnd), dc);
-        let clipped = need.bottom - need.top > tile.label.bottom - tile.label.top;
-        clipped.then(|| (tile.cell, item.label.clone()))
-    });
-    let Some((r, label)) = tip else { return };
-    let mut pts = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
-    MapWindowPoints(Some(hwnd), None, &mut pts);
-    let btn = RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y };
-    // No borrow is held: showing the tip sends it window messages.
-    tooltip::show_text(hwnd, btn, &label);
 }
 
 /// WM_MOUSELEAVE: nothing is under the pointer.
@@ -178,24 +180,18 @@ unsafe fn key(hwnd: HWND, wparam: WPARAM) -> Option<LRESULT> {
     let out = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let nav = mv.and_then(|m| s.popup_grid.as_mut().map(|g| g.navigate(m)));
-        let slot = if activate {
-            let g = s.popup_grid.as_mut()?;
-            // Only a tile on screen: the wheel moves focus along, this is the backstop.
-            let shown = g.focused().filter(|i| g.layout.visible_slots().contains(i));
-            shown.and_then(|i| g.activate(i))
-        } else {
-            None
-        };
         let (old, new) = nav.as_ref().map_or((None, None), |n| (n.old, n.new));
-        Some((nav.is_some_and(|n| n.scrolled), [cell(&s, old), cell(&s, new)], slot))
+        let cells = [cell(&s, old), cell(&s, new)];
+        let g = s.popup_grid.as_ref()?;
+        // Only Back or a tile on screen: the wheel moves focus along, this is the backstop.
+        let shown = g.at().filter(|&i| i == BACK || g.layout.visible_slots().contains(&i));
+        let done = match shown.filter(|_| activate) {
+            Some(i) => act(&mut s, i),
+            None => (None, false),
+        };
+        Some((nav.is_some_and(|n| n.scrolled), cells, done))
     });
-    let (scrolled, cells, slot) = out?;
-    repaint(hwnd, cells, scrolled);
-    if scrolled {
-        popup_grid_load::request(hwnd);
-    }
-    if let Some(slot) = slot {
-        launch(hwnd, &slot);
-    }
+    let (scrolled, cells, done) = out?;
+    finish(hwnd, done, cells, scrolled);
     Some(LRESULT(0))
 }

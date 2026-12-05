@@ -303,6 +303,22 @@ pub(crate) unsafe fn stop(hwnd: HWND) {
     }
 }
 
+/// End `hwnd`'s open slide now, at its resting place and full opacity, so the owner can move or
+/// resize it. A close fade is left to run. True when a slide was running.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window of this thread, with no state borrow held (moving it and
+/// changing its style send messages).
+pub(crate) unsafe fn settle(hwnd: HWND) -> bool {
+    let opening = |s: &mut Option<Run>| s.take_if(|r| matches!(r.phase, Phase::Open { .. }));
+    let Some(run) = with_run(hwnd, opening).flatten() else { return false };
+    let _ = KillTimer(Some(hwnd), TIMER);
+    move_to(hwnd, run.home);
+    layered(hwnd, false, false);
+    true
+}
+
 #[cfg(test)]
 pub(crate) struct TestRun {
     hwnd: HWND,

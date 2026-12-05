@@ -12,6 +12,8 @@ pub(crate) struct Layout {
     pub cols: usize,
     pub size: (i32, i32),
     pub viewport: RECT,
+    /// Height of the action row above the tiles (a page's Back), or zero.
+    pub header: i32,
     slots: usize,
     rows: usize,
     cell_w: i32,
@@ -32,10 +34,17 @@ impl Layout {
     /// toward it. This keeps retained slots and omits trailing empty rows.
     /// `available` is the maximum client size after allowing for the placement gap.
     pub fn new(px: &Px, columns: u8, slots: usize, available: (i32, i32)) -> Self {
+        Self::paged(px, columns, slots, available, 0)
+    }
+
+    /// As `new`, with an action row `header` px tall above the tiles. The row keeps at least a
+    /// pixel of the client for the tiles; it never scrolls.
+    pub fn paged(px: &Px, columns: u8, slots: usize, available: (i32, i32), header: i32) -> Self {
         let (w, h) = (available.0.max(0), available.1.max(0));
         let pad_x = px.flyout_pad.min(w.saturating_sub(1).max(0) / 2);
         let pad_y = px.flyout_pad.min(h.saturating_sub(1).max(0) / 2);
-        let (inner_w, inner_h) = (w - 2 * pad_x, h - 2 * pad_y);
+        let header = header.clamp(0, (h - 2 * pad_y - 1).max(0));
+        let (inner_w, inner_h) = (w - 2 * pad_x, h - 2 * pad_y - header);
         let (tile_w, tile_h) = (px.tile_w.max(1), px.tile_h.max(1));
         let fit_cols = |width: i32| usize::from(columns.max(1)).min((width / tile_w).max(1) as usize);
         let cell_h = tile_h.min(inner_h);
@@ -55,12 +64,12 @@ impl Layout {
         let view = View::new(rows, inner_h, cell_h);
         let viewport = RECT {
             left: pad_x,
-            top: pad_y,
+            top: pad_y + header,
             right: pad_x + cols as i32 * cell_w,
-            bottom: pad_y + view.shown.min(rows) as i32 * cell_h,
+            bottom: pad_y + header + view.shown.min(rows) as i32 * cell_h,
         };
         let size = (viewport.right + pad_x + gutter, viewport.bottom + pad_y);
-        Self { cols, size, viewport, slots, rows, cell_w, cell_h, view }
+        Self { cols, size, viewport, header, slots, rows, cell_w, cell_h, view }
     }
 
     /// Visible original slot indices, including holes. The final row can be partial.
@@ -117,6 +126,19 @@ impl Layout {
             bottom: cell.bottom,
         };
         Some(Tile { cell, face, icon, label })
+    }
+
+    /// The action row and its face, across the popup inside the pad, when there is one.
+    pub fn back(&self, px: &Px) -> Option<(RECT, RECT)> {
+        let pad = self.viewport.left;
+        let top = self.viewport.top - self.header;
+        let row = RECT { left: pad, top, right: self.size.0 - pad, bottom: self.viewport.top };
+        (self.header > 0 && row.right > row.left).then(|| (row, face(px, row)))
+    }
+
+    /// Whether `p` is on the action row's face.
+    pub fn hit_back(&self, px: &Px, p: POINT) -> bool {
+        self.back(px).is_some_and(|(_, face)| contains(face, p))
     }
 
     /// The caller supplies occupancy from the page model in original slot order.

@@ -37,6 +37,8 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
     }) else {
         return;
     };
+    // Its group pages are placed against the same edge and work area.
+    grid.area = Some((edge, work));
     // The stock icon queries can pump messages: no borrow, and recheck the old popup after.
     grid.icons.load_fallbacks(look.st.m.tile_icon);
     if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {

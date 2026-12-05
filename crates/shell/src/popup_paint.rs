@@ -51,6 +51,10 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                     look.caption(bar_font),
                     look.outline.width(frame.alpha()),
                 );
+                let divider =
+                    if frame.alpha() { frame.ink(pass, look.st.c.divider_glass) } else { rgb(look.st.c.divider) };
+                let fonts = [look.body(bar_font), look.caption(bar_font)];
+                popup_grid_paint::chrome(hdc, grid, &look.st, fonts, divider);
                 // Last, over the tiles and thumb, so a square popup always has its outline.
                 look.outline.draw(hdc, &c, rgb(look.st.c.border), frame.alpha());
                 return;

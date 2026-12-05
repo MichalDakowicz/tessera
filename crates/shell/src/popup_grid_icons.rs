@@ -45,6 +45,11 @@ impl Icons {
         }
     }
 
+    /// Forget every shell icon, for a page of `len` slots; the fallbacks stay.
+    pub(crate) fn reset(&mut self, len: usize) {
+        self.slots = std::iter::repeat_with(|| Icon::Pending).take(len).collect();
+    }
+
     pub(crate) fn pending(&self, i: usize) -> bool {
         matches!(self.slots.get(i), Some(Icon::Pending))
     }

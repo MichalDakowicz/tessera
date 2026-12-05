@@ -3,9 +3,19 @@
 //! procedure.
 
 use super::*;
-use popup_grid::GridPopup;
+use popup_grid::{GridPopup, BACK};
 use popup_grid_model::{Activation, Focus};
-use popup_grid_nav::{from_view, in_view, target, Move};
+use popup_grid_nav::{from_view, in_view, target, with_back, Move, Spot};
+
+/// What activating a tile or Back did.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Act {
+    Launch(Slot),
+    /// A group's page replaced the tiles (`show_page` lays it out).
+    Open,
+    /// The page before came back.
+    Back,
+}
 
 /// Where keyboard focus went.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,23 +56,39 @@ impl GridPopup {
         }
     }
 
+    /// The focused tile, or `BACK` on the action row.
+    pub(crate) fn at(&self) -> Option<usize> {
+        match self.model.page()?.focus {
+            Some(Focus::Back) => Some(BACK),
+            _ => self.focused(),
+        }
+    }
+
     /// Move keyboard focus by `mv`, show the ring and scroll the tile into view. Rows a page key
     /// moves are those on screen.
     pub(crate) fn navigate(&mut self, mv: Move) -> Nav {
-        let old = self.focused();
+        let old = self.at();
         self.ring = true;
         let rows = self.layout.visible_slots().len().div_ceil(self.layout.cols);
+        let back = self.model.has_back();
         let Some(page) = self.model.page() else { return Nav { old, new: old, scrolled: false } };
         let (cols, len, ok) = (self.layout.cols, self.items.len(), |i| page.actionable(i));
         let to = match (old, self.anchor) {
+            (Some(BACK), _) => with_back(cols, len, Spot::Back, mv, rows, ok),
+            (Some(i), _) if back => with_back(cols, len, Spot::Tile(i), mv, rows, ok),
             // A scroll left nothing focused: go on from what is on screen.
-            (None, Some(anchor)) => from_view(cols, len, self.layout.visible_slots(), anchor, mv, ok),
-            _ => target(cols, len, old, mv, rows, ok),
+            (None, Some(anchor)) => from_view(cols, len, self.layout.visible_slots(), anchor, mv, ok).map(Spot::Tile),
+            _ => target(cols, len, old, mv, rows, ok).map(Spot::Tile),
         };
         let Some(to) = to else { return Nav { old, new: old, scrolled: false } };
+        let focus = match to {
+            Spot::Back => Focus::Back,
+            Spot::Tile(i) => Focus::Tile(i),
+        };
         if let Some(page) = self.model.page_mut() {
-            page.focus = Some(Focus::Tile(to));
+            page.focus = Some(focus);
         }
+        let Spot::Tile(to) = to else { return Nav { old, new: Some(BACK), scrolled: false } };
         let top = self.layout.top();
         self.layout.reveal(to);
         let scrolled = self.layout.top() != top;
@@ -74,17 +100,17 @@ impl GridPopup {
         Nav { old, new: Some(to), scrolled }
     }
 
-    /// Whether Enter on tile `i` launches something: an app or folder with a path, not a hole
-    /// and not a group, whose page comes with grid unit 12. The arrows still stop on a group, to
-    /// show its name.
-    fn launchable(&self, i: usize) -> bool {
-        self.model.page().is_some_and(|p| p.actionable(i) && p.slots.get(i).and_then(launch_path).is_some())
+    /// Whether Enter on tile `i` does something: an app or folder with a path, or a group that
+    /// opens its page. Not a hole, and not a group nested in a group page, which is disabled.
+    fn acts(&self, i: usize) -> bool {
+        let does = |s: &Slot| matches!(s, Slot::Group { .. }) || launch_path(s).is_some();
+        self.model.page().is_some_and(|p| p.actionable(i) && p.slots.get(i).is_some_and(does))
     }
 
-    /// Focus on open: the first tile that launches (the page's own pick when none does),
-    /// scrolled into view so Enter never acts on a tile off screen.
+    /// Focus on a page's first showing: the first tile that acts (the page's own pick, Back on a
+    /// group page, when none does), scrolled into view so Enter never acts on a tile off screen.
     pub(crate) fn settle_focus(&mut self) {
-        let first = (0..self.items.len()).find(|&i| self.launchable(i));
+        let first = (0..self.items.len()).find(|&i| self.acts(i));
         if let (Some(i), Some(page)) = (first, self.model.page_mut()) {
             page.focus = Some(Focus::Tile(i));
         }
@@ -95,6 +121,10 @@ impl GridPopup {
     /// its column (else the first on screen, else none), so Enter and Space act only on a tile
     /// the user can see. A view with no tile keeps the anchor, so the next one gets focus back.
     pub(crate) fn keep_focus_in_view(&mut self) {
+        if self.at() == Some(BACK) {
+            // The action row never scrolls.
+            return;
+        }
         self.anchor = self.focused().or(self.anchor);
         let (Some(from), Some(page)) = (self.anchor, self.model.page()) else { return };
         let to = in_view(self.layout.cols, self.layout.visible_slots(), from, |i| page.actionable(i));
@@ -110,21 +140,30 @@ impl GridPopup {
         }
     }
 
-    /// The slot tile `i` launches, or None for a tile that only opens a page (groups, which
-    /// the group pages of grid unit 12 will handle) or no tile.
-    pub(crate) fn activate(&mut self, i: usize) -> Option<Slot> {
-        if !self.launchable(i) {
+    /// Activate tile `i`, or Back for `BACK`. A group opens its page in the model, remembering
+    /// this page's first row for Back; the caller then shows the page (`show_page`).
+    pub(crate) fn activate(&mut self, i: usize) -> Option<Act> {
+        if i == BACK {
+            return self.model.back().then_some(Act::Back);
+        }
+        if !self.acts(i) {
             return None;
         }
+        let top = self.layout.top();
+        if let Some(page) = self.model.page_mut() {
+            page.scroll = top;
+        }
         match self.model.activate(Focus::Tile(i)) {
-            Activation::Launch(slot) => Some(slot),
+            Activation::Launch(slot) => Some(Act::Launch(slot)),
+            Activation::PageChanged => Some(Act::Open),
             _ => None,
         }
     }
 }
 
 /// What launching `slot` opens: an app, or a folder in Explorer. None for a blank path, which
-/// opens nothing. Contents pages come with the folder routing of grid unit 13.
+/// opens nothing, and for a group, which opens a page instead. Contents pages come with the
+/// folder routing of grid unit 13.
 pub(crate) fn launch_path(slot: &Slot) -> Option<&str> {
     match slot {
         Slot::App { path, .. } | Slot::Folder { path, .. } => Some(path.as_str()).filter(|p| !p.trim().is_empty()),
