@@ -23,6 +23,8 @@ impl Drop for Bar {
             v.extend(s.pins.drain(..).map(|p| p.icon));
             v
         });
+        // Scaled copies are keyed by icon handle: drop them before the handles can be reused.
+        logo::clear_cache();
         // SAFETY: every icon came from `explorer_icon` and is owned here only; the fonts and
         // DIBs were made on this thread by `install` and `render`, and no paint is running.
         unsafe {
