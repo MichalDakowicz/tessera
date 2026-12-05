@@ -8,7 +8,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Shows nonempty grids beside Start or the tray as folder buttons with tooltips when they fit
 - Opens a tile popup from grids beside Start or the tray, with keyboard, hover and launch
 - Keeps keyboard focus in a grid popup after you scroll past an empty row
-- Lists grids that do not fit in More; click one to open its tiles in place of the list
+- Opens grids from More when they don't fit on the taskbar
 - Closes an open popup and returns focus when you click a More button with nothing to list
 - Closes a grid's tile popup and returns focus when you click its folder button again
 - A quick second Start click keeps the menu closed even if the pointer moves
