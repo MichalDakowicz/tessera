@@ -77,3 +77,41 @@ fn pill_faces_the_screen_edge() {
     let r = pill(p, &m, Edge::Bottom, 7);
     assert_eq!(r.right - r.left, 7);
 }
+
+/// A side-bar title that layout gave room for fits whole in the plain plate and in a stacked
+/// group's shorter front plate, at every DPI, so focus or hover never adds an ellipsis.
+#[test]
+fn side_bar_title_that_fits_fits_when_stacked() {
+    use crate::labels::title_rect;
+    use crate::layout::{compute, tests::base, LayoutIn, TITLE_IN};
+    for dpi in [96u32, 120, 144, 168, 192, 240, 288] {
+        let px = |v: i32| v * dpi as i32 / 96;
+        let m = metrics(dpi);
+        assert!(title_end(dpi) > m.trim - m.trim / 2 + m.peek, "dpi {dpi}");
+        for edge in [Edge::Left, Edge::Right] {
+            for t in [1, 37, 60, 101] {
+                let i = LayoutIn {
+                    edge,
+                    dpi,
+                    w: px(48),
+                    h: px(2000),
+                    labels: true,
+                    label_width: 1000,
+                    titles: vec![0, 0, t],
+                    ..base()
+                };
+                let v = compute(&i);
+                let b = v.iter().find(|b| b.label).expect("titled button");
+                let lead = px(44) - px(TITLE_IN);
+                let plate = plate(b.r, &m, false);
+                for front in [plate, stack(plate, &m, false).front] {
+                    let r = title_rect(&b.r, &front, false, lead, title_end(dpi));
+                    assert!(r.bottom - r.top >= t, "dpi {dpi} {edge:?} title {t}: {r:?} in {front:?}");
+                }
+            }
+        }
+    }
+    // At 200 % the stacked front plate ends 14 px early, so 15 px are kept, not 12.
+    assert_eq!(title_end(192), 15);
+    assert_eq!((title_end(96), title_end(120)), (8, 10));
+}

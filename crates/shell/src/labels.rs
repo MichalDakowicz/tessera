@@ -51,7 +51,7 @@ pub(crate) unsafe fn draw_title(hdc: HDC, s: &State, r: &RECT, face: &RECT, hori
         }
         return;
     }
-    let clip = title_rect(r, face, false, icon_cell(s) - sc(s, TITLE_IN), sc(s, TITLE_END));
+    let clip = title_rect(r, face, false, icon_cell(s) - sc(s, TITLE_IN), face_geom::title_end(s.dpi));
     let font = if alpha { s.font_v_aa } else { s.font_v };
     let old = SelectObject(hdc, font.into());
     text_down(hdc, &clip, title);

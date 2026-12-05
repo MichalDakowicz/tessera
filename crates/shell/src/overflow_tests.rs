@@ -137,34 +137,36 @@ fn start_never_overflows() {
 #[test]
 fn vertical_titles_run_down_the_bar_and_keep_it_thin() {
     let v = compute(&LayoutIn { edge: Edge::Left, w: 48, h: 800, ..titled(48) });
-    // A 60 px title adds 60 - 4 + 6 px below the icon cell; nothing gets wider than the bar.
+    // A 60 px title adds 60 - 4 + 8 px below the icon cell (the end keeps clear of a stacked
+    // front plate); nothing gets wider than the bar.
     assert_eq!(
         rects(&v)[..5],
-        [(0, 12, 48, 56), (0, 60, 48, 104), (0, 108, 48, 214), (0, 218, 48, 324), (0, 328, 48, 434)]
+        [(0, 12, 48, 56), (0, 60, 48, 104), (0, 108, 48, 216), (0, 220, 48, 328), (0, 332, 48, 440)]
     );
     assert!(v[2].label && !v[1].label);
     assert!(v.iter().all(|b| b.r.left == 0 && b.r.right == 48));
     // Each button is as long as its own title, capped at the label width.
     let long = LayoutIn { edge: Edge::Right, w: 48, h: 2000, titles: vec![0, 500, 30, 500], ..titled(48) };
     let lens = |v: &[crate::Btn]| v.iter().map(|b| b.r.bottom - b.r.top).collect::<Vec<_>>();
-    assert_eq!(lens(&compute(&long))[..5], [44, 44, 160, 76, 160]);
+    assert_eq!(lens(&compute(&long))[..5], [44, 44, 160, 78, 160]);
     // The cap and the padding scale with DPI; the measured title does not.
     let v = compute(&LayoutIn { dpi: 144, w: 72, h: 3000, ..long });
-    assert_eq!(lens(&v)[..5], [66, 66, 240, 99, 240]);
+    assert_eq!(lens(&v)[..5], [66, 66, 240, 102, 240]);
 }
 
 #[test]
 fn vertical_titles_shrink_then_drop_then_overflow() {
-    // Three 100 px titles want 146 px each; after Start the rest needs 44 + 3 * 146 + 12.
+    // Three 100 px titles want 148 px each; after Start the rest needs 44 + 3 * 148 + 12.
     let at = |h: i32| {
         let v = compute(&LayoutIn { edge: Edge::Left, w: 48, h, titles: vec![0, 100, 100, 100], ..titled(48) });
         v.iter().map(|b| (b.kind, b.r.bottom - b.r.top, b.label)).collect::<Vec<_>>()
     };
     let lens = |h: i32| at(h).iter().map(|x| x.1).collect::<Vec<_>>();
     // h - 48 (clock) - 24 (pads) - 48 (Start) is left for the rest.
-    assert_eq!(lens(614), [44, 44, 146, 146, 146, 48]);
+    assert_eq!(lens(620), [44, 44, 148, 148, 148, 48]);
+    assert_eq!(lens(619)[2..5], [147, 147, 147]);
     // 100 px less: the three titles share the cut equally.
-    assert_eq!(lens(514), [44, 44, 112, 112, 112, 48]);
+    assert_eq!(lens(520), [44, 44, 114, 114, 114, 48]);
     // Down to the 74 px minimum, then every title drops and the icons still fit.
     assert_eq!(lens(398), [44, 44, 74, 74, 74, 48]);
     assert_eq!(lens(397), [44, 44, 44, 44, 44, 48]);

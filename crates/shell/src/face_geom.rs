@@ -117,6 +117,14 @@ pub(crate) fn stack(plate: RECT, m: &Metrics, horiz: bool) -> Stack {
     Stack { back: plate, cut, front }
 }
 
+/// Space a side-bar title leaves before the end of its button: `TITLE_END` DIP, or more when a
+/// stacked group's front plate and its 1 px border end sooner, so a title that fits the plain
+/// plate still fits once the plate stacks on focus or hover. Layout reserves the same.
+pub(crate) fn title_end(dpi: u32) -> i32 {
+    let m = metrics(dpi);
+    (crate::layout::TITLE_END * dpi as i32 / 96).max(m.trim - m.trim / 2 + m.peek + 1)
+}
+
 /// The pill rectangle on the plate side facing the screen edge (the bottom of a bottom bar,
 /// the left of a left bar), centred on the plate along the bar.
 pub(crate) fn pill(plate: RECT, m: &Metrics, edge: Edge, len: i32) -> RECT {

@@ -6,6 +6,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Draws taskbar buttons like Windows 11: focused plate, accent pill, stacked plate for groups
+- Keeps a side-bar title whole when its window group is focused or hovered
 - Picks the Windows 11 or classic button look under Taskbar, Button style in settings
 - Shows nonempty grids beside Start or the tray as folder buttons with tooltips when they fit
 - Opens a tile popup from grids beside Start or the tray, with keyboard, hover and launch
