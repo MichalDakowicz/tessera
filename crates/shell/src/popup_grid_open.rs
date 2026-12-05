@@ -43,12 +43,9 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, at: Kind, button: RECT) 
     if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {
         return;
     }
-    // The bar may have moved or laid its buttons out again meanwhile: the content was made for
-    // the button as it was. `popup_window::show` checks again once the window exists, and
-    // catches a reload that changed the grids by the generation.
-    if input::button_screen_rect(bar, at) != Some(button) {
-        return;
-    }
+    // The bar may have moved or laid its buttons out again meanwhile, or a reload changed the
+    // grids. `popup_window::show` catches both, by the button and the generation, as for the row
+    // popups: a swap that went stale cancels the old popup, which hands focus back.
     let (width, height) = grid.layout.size;
     let at = Placing { bar, previous, was_replacing, kind: at, button, edge, work, width, height, generation };
     let Some(p) = popup_window::show(at, look, Body { grid: Some(grid), ..Default::default() }) else { return };
