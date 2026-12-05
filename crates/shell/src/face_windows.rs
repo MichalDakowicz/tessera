@@ -118,5 +118,13 @@ pub(crate) unsafe fn pill(look: &mut Look, plate: RECT, edge: Edge, running: boo
 }
 
 #[cfg(test)]
+#[path = "face_render_fixture.rs"]
+mod render_fixture;
+
+#[cfg(test)]
 #[path = "face_render_tests.rs"]
 mod render_tests;
+
+#[cfg(test)]
+#[path = "face_render_mode_tests.rs"]
+mod render_mode_tests;
