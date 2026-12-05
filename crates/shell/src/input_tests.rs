@@ -7,7 +7,8 @@ fn popup_press_routes_each_bar_target() {
     use PopupBarPress::*;
     assert_eq!(popup_bar_press_action(None, false, 0), CancelAndRestore);
     assert_eq!(popup_bar_press_action(Some(Kind::Clock), false, 0), CancelAndRestore);
-    assert_eq!(popup_bar_press_action(Some(Kind::Grid(0)), false, 0), CancelAndRestore);
+    // A grid button stays out of the way of its popup: the press swaps or toggles on release.
+    assert_eq!(popup_bar_press_action(Some(Kind::Grid(0)), false, 0), Swap);
     assert_eq!(popup_bar_press_action(Some(Kind::Pin(1)), true, 0), Swap);
     assert_eq!(popup_bar_press_action(Some(Kind::Start), false, 0), StartButton);
     assert_eq!(popup_bar_press_action(Some(Kind::Win(0)), false, 1), PassThrough);
@@ -26,6 +27,7 @@ fn button_opens_popup_matches_only_popup_opening_slots() {
     assert!(!button_opens_popup(Kind::Win(0), false, 0));
     assert!(!button_opens_popup(Kind::Win(0), false, 1), "single unpinned window toggles");
     assert!(button_opens_popup(Kind::Win(0), false, 2), "multi-window group opens a list");
+    assert!(button_opens_popup(Kind::Grid(0), false, 0), "a grid cell always opens its tiles");
     assert!(!button_opens_popup(Kind::Start, true, 3));
     assert!(!button_opens_popup(Kind::Clock, true, 3));
 }

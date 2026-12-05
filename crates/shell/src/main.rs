@@ -57,16 +57,24 @@ mod pins;
 mod pointer;
 mod popover;
 mod popup;
-#[allow(dead_code)] // Unit 7 wires tile geometry into the open popup.
+mod popup_grid;
+mod popup_grid_icons;
+mod popup_grid_input;
 mod popup_grid_layout;
-#[allow(dead_code)] // Used from unit 7 on.
+mod popup_grid_load;
 mod popup_grid_model;
+mod popup_grid_nav;
+mod popup_grid_open;
+mod popup_grid_paint;
+mod popup_grid_state;
 mod popup_look;
 mod popup_open;
 mod popup_paint;
 mod popup_prepare;
 mod popup_rows;
+mod popup_rows_input;
 mod popup_swap;
+mod popup_window;
 mod reload;
 mod reload_diff;
 #[cfg(test)]
@@ -184,6 +192,8 @@ struct State {
     /// Row icons made when the popup opens: pin and window images rescaled (parallel to the rows),
     /// or for a group the shell images of items whose file icon failed (parallel to its items).
     popup_imgs: Vec<Option<logo::Img>>,
+    /// Page, geometry and icons of an open grid popup; `popup` is None then.
+    popup_grid: Option<Box<popup_grid::GridPopup>>,
     /// Resolved style, row metrics and fonts of the open popup.
     popup_look: Option<Look>,
     /// Row the left button went down on, until released: only that row draws pressed and
@@ -251,6 +261,7 @@ thread_local! {
         popup_pins: vec![],
         popup_overflow: false,
         popup_imgs: vec![],
+        popup_grid: None,
         popup_look: None,
         popup_down: None,
         dpi: 96,

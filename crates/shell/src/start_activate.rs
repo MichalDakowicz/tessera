@@ -51,9 +51,7 @@ fn result_sel(old: Option<usize>, kept: Option<usize>, len: usize, reset: bool, 
 }
 
 unsafe fn open_path(path: &str) {
-    let t = wide(path);
-    // SAFETY: the string is terminated and stays live across the call, with no state borrow held.
-    ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, SW_SHOWNORMAL);
+    shell_open(None, path);
 }
 
 /// Act on item `i` of the current view: launch it and close the menu, or for the home view's

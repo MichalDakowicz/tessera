@@ -2,13 +2,21 @@
 
 use super::*;
 use popup_prepare::prepare;
-use popup_swap::Retired;
+use popup_window::{Body, Placing};
 
 thread_local! {
     static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-struct Opening;
+/// Held while a popup is being opened; message-pumping setup must not start another.
+pub(super) struct Opening;
+
+impl Opening {
+    /// None while another open is in progress.
+    pub(super) fn begin() -> Option<Opening> {
+        (!OPENING.replace(true)).then(|| Opening)
+    }
+}
 
 impl Drop for Opening {
     fn drop(&mut self) {
@@ -29,7 +37,7 @@ pub(crate) unsafe fn show_list(bar: HWND, pins: Vec<usize>, wins: Vec<HWND>, but
 
 /// How `open` proceeds once `prepare()` has finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OpenMode {
+pub(super) enum OpenMode {
     /// Fresh open (or the previous popup was already closing): run the open slide and fade.
     Animate,
     /// Replacing an open popup that stayed open through `prepare()`: show without animating.
@@ -40,7 +48,7 @@ enum OpenMode {
 
 /// Decide whether to animate, replace without animation, or abort from the previous popup's state
 /// before (`was_replacing`) and after (`still_open`) message-pumping setup calls.
-fn open_mode(was_replacing: bool, still_open: bool) -> OpenMode {
+pub(super) fn open_mode(was_replacing: bool, still_open: bool) -> OpenMode {
     match (was_replacing, still_open) {
         (false, _) => OpenMode::Animate,
         (true, true) => OpenMode::ReplaceNow,
@@ -49,23 +57,11 @@ fn open_mode(was_replacing: bool, still_open: bool) -> OpenMode {
 }
 
 /// Whether `hwnd` is still the current, visible, non-closing popup.
-unsafe fn is_popup_open(hwnd: HWND) -> bool {
+pub(super) unsafe fn is_popup_open(hwnd: HWND) -> bool {
     !hwnd.0.is_null()
         && STATE.with(|s| s.borrow().popup_hwnd == hwnd)
         && IsWindowVisible(hwnd).as_bool()
         && !popup::is_closing(hwnd)
-}
-
-/// Inherit the previous popup's remembered app and focus if `fg` is still that popup, so
-/// destroying it in `close()` does not lose the window Escape should return focus to.
-fn inherit_focus(fg: HWND) -> Option<(HWND, focus::Saved)> {
-    if fg.0.is_null() {
-        return None;
-    }
-    STATE.with(|s| {
-        let s = s.borrow();
-        (s.popup_hwnd == fg).then_some((s.popup_prev, s.popup_focus))
-    })
 }
 
 /// Reset the row view on a repeat click on the same settled group. Pin rebuilds close the
@@ -93,10 +89,7 @@ fn reset_group(hwnd: HWND, pin: usize, button: RECT) -> bool {
 }
 
 unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button: RECT, overflow: bool) {
-    if OPENING.replace(true) {
-        return;
-    }
-    let _opening = Opening;
+    let Some(_opening) = Opening::begin() else { return };
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
     let was_replacing = is_popup_open(previous);
     // The tip sits above the topmost band; it would cover the popup.
@@ -105,14 +98,7 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
         let _ = InvalidateRect(Some(previous), None, false);
         return;
     }
-    let edge = STATE.with(|s| s.borrow().cfg.taskbar.position);
-    // The gap is measured from the bar on screen, which floats inside its reservation.
-    let (work, mon) = work_area(bar);
-    let mut bar_rect = RECT::default();
-    let work = match GetWindowRect(bar, &mut bar_rect) {
-        Ok(()) => popover::placement::to_visible_bar(edge, work, mon, bar_rect),
-        Err(_) => work,
-    };
+    let (edge, work) = popup_window::anchor_area(bar);
     // A replacement's icon lookups can take time. Prepare them with the old popup still visible.
     let content = prepare(pin, &pins, &wins, work.bottom - work.top);
     // `prepare` can pump messages during shell icon calls. If the previous popup was dismissed
@@ -120,104 +106,11 @@ unsafe fn open(bar: HWND, pin: usize, pins: Vec<usize>, wins: Vec<HWND>, button:
     if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {
         return;
     }
-    let (w, h, gap) = (content.width, content.height, content.look.st.m.gap);
-    // Centred on its button along the bar, `gap` from the bar, inside the work area.
-    let at = popover::placement::place(popover::placement::Kind::Flyout, edge, work, button, w, h, gap);
-    let Ok(hinst) = GetModuleHandleW(None) else { return };
-    let Ok(p) = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        POPUP_CLASS,
-        w!(""),
-        // Hidden until the material and DWM frame below are on, so the first frame is already
-        // rounded and outlined: DWM's own outline when it rounds the window, `WS_BORDER` on the
-        // opaque path otherwise.
-        WS_POPUP,
-        at.left,
-        at.top,
-        at.right - at.left,
-        at.bottom - at.top,
-        Some(bar),
-        None,
-        Some(hinst.into()),
-        None,
-    ) else {
-        return;
-    };
-    let mode = open_mode(was_replacing, is_popup_open(previous));
-    if mode == OpenMode::Abort {
-        let _ = DestroyWindow(p);
-        return;
-    }
-    // Copy the remembered app and focus while the old popup is still foreground and named by
-    // STATE; both are gone once it is replaced below.
-    let inherited = inherit_focus(GetForegroundWindow());
-    // A fading popup goes now. An open one stays on screen until the new one is composed.
-    if mode == OpenMode::Animate {
-        close();
-    }
-    if STATE.with(|s| s.borrow().pins_generation != content.generation) {
-        close();
-        let _ = DestroyWindow(p);
-        return;
-    }
-    // The popup takes the foreground below; remember the app that had it, so a window row
-    // minimises that app as its bar button would. Fall back to the last known active app when
-    // tessera itself is in front (e.g. a popup reopened from the overflow list).
-    let (prev, focus) = match inherited {
-        Some(saved) => saved,
-        None => {
-            let fg = GetForegroundWindow();
-            let prev = if fg.0.is_null() || own_window(fg) { STATE.with(|s| s.borrow().active) } else { fg };
-            (prev, focus::remember())
-        }
-    };
-    let style = content.look.st;
-    // The replaced popup's icons and fonts leave STATE here and are freed after the borrow.
-    let stale = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.popup = Some((pin, None));
-        s.popup_down = None;
-        s.popup_prev = prev;
-        s.popup_focus = focus;
-        s.popup_hwnd = p;
-        s.popup_anchor = button;
-        s.popup_wins = wins;
-        s.popup_pins = pins;
-        s.popup_overflow = overflow;
-        s.popup_view = content.view;
-        (std::mem::replace(&mut s.popup_imgs, content.images), s.popup_look.replace(content.look))
-    });
-    drop(stale);
-    // From here every return destroys the replaced popup.
-    let retired = (mode == OpenMode::ReplaceNow).then(|| Retired::new(previous));
-    let (outline, backdrop) = material::apply_popover(p, &style, style.c.flyout);
-    STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        // Only if this popup is still the open one (the frame change sends messages).
-        if s.popup_hwnd == p {
-            if let Some(l) = s.popup_look.as_mut() {
-                l.outline = outline;
-                l.backdrop = backdrop;
-            }
-        }
-    });
-    // The frame change sends messages; show only a popup that is still the open one.
-    if STATE.with(|s| s.borrow().popup_hwnd != p) {
-        return;
-    }
-    // `WS_BORDER` on the opaque path takes its width from the client area: grow the window so
-    // the client keeps the measured size, and place it again at that size.
-    let (ow, oh) = outer_size(p, w, h);
-    if (ow, oh) != (w, h) {
-        let at = popover::placement::place(popover::placement::Kind::Flyout, edge, work, button, ow, oh, gap);
-        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-        let _ = SetWindowPos(p, None, at.left, at.top, at.right - at.left, at.bottom - at.top, flags);
-        if STATE.with(|s| s.borrow().popup_hwnd != p) {
-            return;
-        }
-    }
-    // A fresh popup slides in; a replacement appears at full opacity over the old one.
-    popup_swap::present(p, edge, retired);
+    let (width, height, generation) = (content.width, content.height, content.generation);
+    let at = Placing { bar, previous, was_replacing, button, edge, work, width, height, generation };
+    let popup = Some((pin, None));
+    let (view, images) = (content.view, content.images);
+    popup_window::show(at, content.look, Body { popup, wins, pins, overflow, view, images, grid: None });
 }
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.
@@ -240,6 +133,28 @@ pub(crate) unsafe fn outer_size(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
         return (w, h);
     }
     rect_size(&r)
+}
+
+/// `placed` grown so its client area, `frame` (width, height) smaller than the outer size, keeps at
+/// least one pixel per axis. Placement clamps the outer size to the work area, so on a tiny one the
+/// frame could take the whole axis; the window then reaches past `work` rather than lose its
+/// content, but stays inside it where it can. An empty `placed` (no work area) is left alone.
+pub(crate) fn keep_client(placed: RECT, work: RECT, frame: (i32, i32)) -> RECT {
+    let (w, h) = rect_size(&placed);
+    if w <= 0 || h <= 0 {
+        return placed;
+    }
+    let grow = |lo: i32, size: i32, frame: i32, wlo: i32, whi: i32| {
+        let need = frame.max(0) + 1;
+        if size >= need {
+            return (lo, size);
+        }
+        // Back inside the work area if it has the room, else at its start.
+        (lo.min(whi - need).max(wlo), need)
+    };
+    let (left, w) = grow(placed.left, w, frame.0, work.left, work.right);
+    let (top, h) = grow(placed.top, h, frame.1, work.top, work.bottom);
+    RECT { left, top, right: left + w, bottom: top + h }
 }
 
 /// Width and height of `r`.

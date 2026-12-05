@@ -1,5 +1,6 @@
 //! Popup painting: group items, or the window list and overflow rows, in the open popup's
 //! resolved popover style (flyout fill, rounded hover and pressed rows, Body text, scroll thumb).
+//! A grid popup shares the frame and fill; `popup_grid_paint.rs` draws its tiles.
 
 use super::*;
 use crate::popover::corners;
@@ -24,7 +25,11 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     let hdc_win = hdc;
     let hdc = frame.mem;
     // Nothing to draw (the popup state is already gone): leave the window as it is.
-    if STATE.with(|s| s.borrow().popup.is_none() || s.borrow().popup_look.is_none()) {
+    let gone = STATE.with(|s| {
+        let s = s.borrow();
+        (s.popup.is_none() && s.popup_grid.is_none()) || s.popup_look.is_none()
+    });
+    if gone {
         surface::cancel(frame);
         let _ = EndPaint(hwnd, &ps);
         return;
@@ -33,11 +38,26 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
         frame.select(pass);
         STATE.with(|s| {
             let s = s.borrow();
-            let (Some((pin, hover)), Some(look)) = (s.popup, s.popup_look.as_ref()) else { return };
-            let (p, rows) = (&look.st.c, look.rows);
-            fill(hdc, &c, frame.bg(pass, rgb(p.flyout)));
+            let Some(look) = s.popup_look.as_ref() else { return };
             // The style's fonts, or the bar's font if GDI could not make them.
             let bar_font = if frame.alpha() { s.font_aa } else { s.font };
+            if let Some(grid) = s.popup_grid.as_ref() {
+                fill(hdc, &c, frame.bg(pass, rgb(look.st.c.flyout)));
+                popup_grid_paint::pass(
+                    hdc,
+                    &c,
+                    grid,
+                    &look.st,
+                    look.caption(bar_font),
+                    look.outline.width(frame.alpha()),
+                );
+                // Last, over the tiles and thumb, so a square popup always has its outline.
+                look.outline.draw(hdc, &c, rgb(look.st.c.border), frame.alpha());
+                return;
+            }
+            let Some((pin, hover)) = s.popup else { return };
+            let (p, rows) = (&look.st.c, look.rows);
+            fill(hdc, &c, frame.bg(pass, rgb(p.flyout)));
             let old = SelectObject(hdc, look.caption(bar_font).into());
             SetBkMode(hdc, TRANSPARENT);
             let len = popup_len(&s, pin);
