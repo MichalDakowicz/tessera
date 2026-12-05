@@ -52,6 +52,7 @@ crates/shell   tessera.exe, the resident process.
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
   clock.rs       locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
+  paint_button.rs  GDI content of one bar button (icon, logo, glyph, clock, title), lent the look's DC
   face_windows.rs  Windows 11 button look (default): outlined plate, group stack, pill
   face_geom.rs   pure plate, stack and pill geometry and state rules of the Windows look
   face_geom_tests.rs  Windows look geometry unit tests (125 % reference metrics)

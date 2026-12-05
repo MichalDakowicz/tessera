@@ -76,6 +76,10 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
             SetBkMode(mem, TRANSPARENT);
             SetTextColor(mem, fg);
 
+            // The Windows 11 look unless the classic one is picked.
+            // SAFETY: `mem` has this pass's bitmap selected until `look` drops at the end of the pass.
+            let mut look =
+                (!s.cfg.taskbar.button_style.is_classic()).then(|| unsafe { face_windows::Look::new(s, mem) });
             let edge = s.cfg.taskbar.position;
             let line = match edge {
                 Edge::Bottom => RECT { bottom: 1, ..client },
@@ -88,13 +92,8 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                 fill(mem, &line, rgb(p.bar_edge));
             }
 
-            let px = icon_px(s);
             let horiz = is_horizontal(edge);
             let inset = sc(s, 4);
-            // The Windows 11 look unless the classic one is picked.
-            // SAFETY: `mem` has this pass's bitmap selected until `look` drops at the end of the pass.
-            let mut look =
-                (!s.cfg.taskbar.button_style.is_classic()).then(|| unsafe { face_windows::Look::new(s, mem) });
             for b in &layout.buttons {
                 let mut r = b.r;
                 // Full bar height is the hit area; the visible face is inset.
@@ -123,68 +122,28 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     }
                 };
                 let ir = labels::icon_rect(s, &Btn { r, ..*b }, horiz);
-                // Pins and windows carry the running indicator, drawn over the icon.
+                let at = paint_button::Spot { r, face, front, ir };
+                let mut pass = paint_button::Pass { now: &now, alpha: frame.alpha(), clock_lines: &mut clock_lines };
+                // Icons and titles are GDI. Once the look made its GDI+ graphics they go through
+                // it, so GDI and GDI+ never draw on the DC at the same time, and stay in order:
+                // plate under the icon, pill over both.
+                // SAFETY: each DC handed in is this pass's, with font, colours and bitmap selected.
+                let mut content = |dc: HDC| unsafe { paint_button::content(dc, s, b, g, &at, &mut pass) };
+                match &mut look {
+                    Some(l) => l.gdi(content),
+                    None => content(mem),
+                }
+                // Pins and windows carry the running indicator.
                 let running = match b.kind {
                     Kind::Pin(_) => Some(!ws.is_empty()),
                     Kind::Win(_) => Some(true),
                     _ => None,
                 };
-                match b.kind {
-                    Kind::Start => {
-                        if let Some(l) = &s.start_logo {
-                            logo::draw(
-                                mem,
-                                l,
-                                (face.left + face.right - l.px) / 2,
-                                (face.top + face.bottom - l.px) / 2,
-                            );
-                        }
-                    }
-                    Kind::Pin(i) => {
-                        let p = &s.pins[i];
-                        if let Some(img) = &p.img {
-                            logo::draw(
-                                mem,
-                                img,
-                                ir.left + (ir.right - ir.left - img.px) / 2,
-                                ir.top + (ir.bottom - ir.top - img.px) / 2,
-                            );
-                        } else if p.icon.is_invalid() && !b.label {
-                            text(mem, &p.label, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                        } else {
-                            draw_icon(mem, p.icon, &ir, px, None);
-                        }
-                    }
-                    Kind::Win(_) => {
-                        let first = &s.wins[ws[0]];
-                        match &first.img {
-                            Some(img) => logo::draw(
-                                mem,
-                                img,
-                                ir.left + (ir.right - ir.left - img.px) / 2,
-                                ir.top + (ir.bottom - ir.top - img.px) / 2,
-                            ),
-                            None => draw_icon(mem, first.icon, &ir, px, None),
-                        }
-                    }
-                    Kind::Overflow => labels::draw_overflow(mem, &face),
-                    Kind::Grid(_) => {
-                        if let Some(icon) = &s.grid_icon {
-                            icon.draw(mem, &ir, px);
-                        }
-                    }
-                    Kind::Clock => {
-                        clock::draw(mem, &r, &now, &s.cfg, horiz, sc(s, if horiz { 10 } else { 3 }), &mut clock_lines);
-                    }
-                }
                 if let Some(run) = running {
                     match &mut look {
                         Some(l) => face_windows::pill(l, plate, edge, run, is_active),
                         None => face_classic::indicator(mem, s, ir, horiz, run, is_active),
                     }
-                }
-                if let Some(j) = labels::title_win(&s.wins, s.active, b.kind, g).filter(|_| b.label) {
-                    labels::draw_title(mem, s, &r, &front, horiz, &s.wins[j].title, frame.alpha());
                 }
             }
             SelectObject(mem, old_font);

@@ -10,8 +10,10 @@ use super::{argb, started};
 
 /// GDI+ drawing state for one DC. Create it after the target bitmap is selected into the DC and
 /// drop it before another bitmap is selected or the DC is freed. Every fill flushes before it
-/// returns, so GDI drawn after it lands on top while the graphics is still live.
+/// returns; GDI drawn on the DC while the graphics is live goes through `gdi`.
 pub struct Round {
+    /// The DC the graphics was made for.
+    target: HDC,
     g: *mut GpGraphics,
     path: *mut GpPath,
     brush: *mut GpSolidFill,
@@ -40,7 +42,7 @@ impl Round {
             return None;
         }
         use std::ptr::null_mut;
-        let mut r = Round { g: null_mut(), path: null_mut(), brush: null_mut(), pen: null_mut() };
+        let mut r = Round { target: hdc, g: null_mut(), path: null_mut(), brush: null_mut(), pen: null_mut() };
         made(3);
         // `Drop` frees whichever objects were made if a later one fails.
         if GdipCreateFromHDC(hdc, &mut r.g) != Status(0)
@@ -131,6 +133,27 @@ impl Round {
         self.shape(r, radius - width / 2, width as f32 / 2.0);
         self.stroke(rgb, width as f32);
         GdipFlush(self.g, FlushIntentionSync);
+    }
+}
+
+impl Round {
+    /// Run GDI drawing `f` on the DC this graphics draws to, lent by `GdipGetDC`: GDI+ work
+    /// queued so far lands first, and no GDI+ call runs on the graphics until `f` returns. GDI
+    /// must not draw on that DC any other way while the graphics is live (KB 311221).
+    ///
+    /// # Safety
+    ///
+    /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
+    /// `f` may draw on the DC it is given and restore what it selects, but not keep it or free it.
+    pub unsafe fn gdi<R>(&mut self, f: impl FnOnce(HDC) -> R) -> R {
+        let mut dc = HDC::default();
+        if GdipGetDC(self.g, &mut dc) != Status(0) || dc.is_invalid() {
+            // The graphics could not lend its DC; it only drew through `fill`, which flushed.
+            return f(self.target);
+        }
+        let out = f(dc);
+        GdipReleaseDC(self.g, dc);
+        out
     }
 }
 

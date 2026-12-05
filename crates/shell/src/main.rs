@@ -56,6 +56,7 @@ mod material;
 mod menu;
 mod overflow;
 mod paint;
+mod paint_button;
 mod pins;
 mod pointer;
 mod popover;

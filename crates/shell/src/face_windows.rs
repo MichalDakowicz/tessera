@@ -48,6 +48,21 @@ impl Look {
             gp: Gdip { hdc, round: None, tried: false },
         }
     }
+
+    /// Run GDI drawing `f` (icons, titles) on the pass DC. Once a plate or pill made the pass's
+    /// GDI+ graphics, the DC is lent by that graphics for the call, so GDI never draws on a DC
+    /// with a live graphics on it; before that, there is no graphics and `f` gets the DC itself.
+    ///
+    /// # Safety
+    ///
+    /// The DC this value was made for is live, with its pass bitmap selected. `f` restores
+    /// anything it selects into the DC.
+    pub(crate) unsafe fn gdi<R>(&mut self, f: impl FnOnce(HDC) -> R) -> R {
+        match self.gp.round.as_mut() {
+            Some(round) => round.gdi(f),
+            None => f(self.gp.hdc),
+        }
+    }
 }
 
 /// Paint the plate of the button `button` (its full hit rect) and return the front plate,
@@ -86,8 +101,7 @@ pub(crate) unsafe fn plate(
 }
 
 /// A plate with the Windows elevation outline: a 1 px `edge` border, and a straight top row
-/// in `edge_top` between the corners, where the light catches it. Both go through `round`, so
-/// they land in order on the DC while its GDI+ graphics is live.
+/// in `edge_top` between the corners, where the light catches it. Both go through `round`.
 ///
 /// # Safety
 ///
