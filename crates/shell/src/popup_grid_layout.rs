@@ -91,6 +91,16 @@ impl Layout {
         self.view.top = row.min(self.rows.saturating_sub(self.view.shown));
     }
 
+    /// The first visible slot, at the start of the top row.
+    pub fn first(&self) -> usize {
+        self.view.top * self.cols
+    }
+
+    /// Scroll so the row of `slot` comes first, as far as the scroll range goes.
+    pub fn show_from(&mut self, slot: usize) {
+        self.set_top(slot / self.cols);
+    }
+
     pub fn wheel(&mut self, delta: i16) {
         self.view = self.view.wheel(i32::from(delta), self.rows);
     }

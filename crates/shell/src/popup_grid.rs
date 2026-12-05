@@ -130,15 +130,19 @@ impl GridPopup {
     }
 
     /// Lay the tiles out again for the client the window ended up with, when its frame took
-    /// pixels from the measured size, keeping the first row and the focused tile in view. True
-    /// when the geometry changed.
+    /// pixels from the measured size, keeping the first slot shown and the focused tile in view.
+    /// True when the geometry changed.
     pub(crate) fn fit(&mut self, m: &popover::Px, client: (i32, i32)) -> bool {
+        self.fit_from(m, client, self.layout.first())
+    }
+
+    /// As `fit`, showing the row of slot `first` first: the columns may change with the client.
+    pub(crate) fn fit_from(&mut self, m: &popover::Px, client: (i32, i32), first: usize) -> bool {
         if client == self.layout.size {
             return false;
         }
-        let top = self.layout.top();
         self.layout = Layout::paged(m, columns(&self.model), self.items.len(), client, self.layout.header);
-        self.layout.set_top(top);
+        self.layout.show_from(first);
         self.reveal_focus();
         (self.hover, self.down) = (None, None);
         self.icons.evict(self.layout.visible_slots(), self.layout.cols);
@@ -165,12 +169,13 @@ pub(crate) fn columns(model: &Model) -> u8 {
     model.page().map_or(1, |page| u8::try_from(page.columns).unwrap_or(u8::MAX))
 }
 
-/// Fit the open grid popup `hwnd`'s tiles to its client area, once its frame is final.
+/// Fit the open grid popup `hwnd`'s tiles to its client area, once its frame is final. `page`
+/// after a page change: show the slot the page itself keeps first (`GridPopup::fit_page`).
 ///
 /// # Safety
 ///
 /// `hwnd` must be a live popup of this thread, with no STATE borrow held.
-pub(crate) unsafe fn fit_client(hwnd: HWND) {
+pub(crate) unsafe fn fit_client(hwnd: HWND, page: bool) {
     let mut r = RECT::default();
     if GetClientRect(hwnd, &mut r).is_err() {
         return;
@@ -179,7 +184,12 @@ pub(crate) unsafe fn fit_client(hwnd: HWND) {
         let mut s = s.borrow_mut();
         let s = &mut *s;
         if let (true, Some(g), Some(l)) = (s.popup_hwnd == hwnd, s.popup_grid.as_mut(), s.popup_look.as_ref()) {
-            g.fit(&l.st.m, (r.right - r.left, r.bottom - r.top));
+            let client = (r.right - r.left, r.bottom - r.top);
+            if page {
+                g.fit_page(&l.st.m, client);
+            } else {
+                g.fit(&l.st.m, client);
+            }
         }
     });
 }

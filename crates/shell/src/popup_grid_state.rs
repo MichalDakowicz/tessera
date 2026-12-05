@@ -143,7 +143,7 @@ impl GridPopup {
     }
 
     /// Activate tile `i`, or Back for `BACK`. A group opens its page in the model, remembering
-    /// this page's first row for Back; the caller then shows the page (`show_page`).
+    /// this page's first slot shown for Back; the caller then shows the page (`show_page`).
     pub(crate) fn activate(&mut self, i: usize) -> Option<Act> {
         if i == BACK {
             return self.model.back().then_some(Act::Back);
@@ -151,9 +151,9 @@ impl GridPopup {
         if !self.acts(i) {
             return None;
         }
-        let top = self.layout.top();
+        let first = self.layout.first();
         if let Some(page) = self.model.page_mut() {
-            page.scroll = top;
+            page.scroll = first;
         }
         match self.model.activate(Focus::Tile(i)) {
             Activation::Launch(slot) => Some(Act::Launch(slot)),

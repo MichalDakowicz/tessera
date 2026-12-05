@@ -1,7 +1,7 @@
 //! Group pages inside the open grid popup: a group tile shows its items as the popup's tiles, in
 //! the same window anchored to the same button, under a Back row that brings the page before
-//! back with its focused tile and first row. `show_page` swaps the content (no window needed);
-//! `changed` fits the window to it.
+//! back with its focused tile and first slot shown. `show_page` swaps the content (no window
+//! needed); `changed` fits the window to it.
 
 use super::*;
 use popover::placement::{place, Kind as Place};
@@ -12,8 +12,8 @@ use popup_grid_state::Act;
 impl GridPopup {
     /// Lay out the page the model now shows: its tiles, the Back row when there is a page to go
     /// back to, and no icons yet. A new epoch drops every icon lookup made for the page before.
-    /// `back` restores the page's own focus and first row; a new page focuses its first tile that
-    /// acts.
+    /// `back` restores the page's own focus and first slot shown; a new page focuses its first
+    /// tile that acts.
     pub(crate) fn show_page(&mut self, m: &popover::Px, back: bool) {
         self.items = page_items(&self.model);
         let header = if self.model.has_back() { m.list_row } else { 0 };
@@ -23,11 +23,19 @@ impl GridPopup {
         (self.hover, self.down, self.anchor) = (None, None, None);
         self.title = title(&self.model);
         if back {
-            self.layout.set_top(self.model.page().map_or(0, |p| p.scroll));
+            self.layout.show_from(self.model.page().map_or(0, |p| p.scroll));
             self.reveal_focus();
         } else {
             self.settle_focus();
         }
+    }
+
+    /// Fit a page just shown to the client the window took for it. The columns may differ from
+    /// the ones laid out in the largest client: a page Back brought shows the slot it kept first
+    /// again (a new one keeps none), then its focused tile.
+    pub(crate) fn fit_page(&mut self, m: &popover::Px, client: (i32, i32)) -> bool {
+        let first = self.model.page().map_or(0, |p| p.scroll);
+        self.fit_from(m, client, first)
     }
 
     /// Activate tile `i`, or Back for `BACK`. A launch is handed back, to start once no borrow
@@ -81,7 +89,7 @@ pub(crate) unsafe fn changed(hwnd: HWND) {
         if popup::superseded(hwnd) {
             return;
         }
-        popup_grid::fit_client(hwnd);
+        popup_grid::fit_client(hwnd, true);
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
     popup_grid_load::request(hwnd);

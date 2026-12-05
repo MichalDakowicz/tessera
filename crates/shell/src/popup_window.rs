@@ -173,7 +173,7 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
             return None;
         }
         // The frame may have kept less than the measured client: lay the tiles out in it.
-        popup_grid::fit_client(p);
+        popup_grid::fit_client(p, false);
     }
     // A fresh popup slides in; a replacement appears at full opacity over the old one.
     popup_swap::present(p, edge, retired);

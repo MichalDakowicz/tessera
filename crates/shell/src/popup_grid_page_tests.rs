@@ -125,6 +125,28 @@ fn a_click_on_a_group_leaves_the_keyboard_focus_for_back() {
 }
 
 #[test]
+fn back_shows_the_same_first_slot_once_the_frame_takes_a_column() {
+    let m = px();
+    let mut slots: Vec<Slot> = (0..30).map(|i| app(&format!("{i}"))).collect();
+    slots[16] = group("Tools", vec![app("t")]);
+    // Four columns and two rows in the largest client; the frame leaves room for three.
+    let mut p = popup(4, slots, (1000, 2 * m.flyout_pad + 2 * m.tile_h));
+    assert_eq!(p.layout.cols, 4);
+    let client = (p.layout.size.0 - 1, p.layout.size.1);
+    assert!(p.fit(&m, client));
+    assert_eq!(p.layout.cols, 3);
+    p.layout.set_top(5);
+    p.keep_focus_in_view();
+    assert_eq!((p.layout.first(), p.focused()), (15, Some(15)));
+    assert_eq!(press(&mut p, 16), (None, true));
+    p.fit_page(&m, client);
+    assert_eq!(press(&mut p, BACK), (None, true));
+    // Laid out in the largest client again, then fitted to the frame's client as `changed` does.
+    p.fit_page(&m, client);
+    assert_eq!((p.layout.cols, p.layout.top(), p.focused()), (3, 5, Some(15)));
+}
+
+#[test]
 fn tab_from_a_view_of_no_tiles_on_a_group_page_reaches_back() {
     let m = px();
     let mut items = vec![app("a")];
