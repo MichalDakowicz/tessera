@@ -113,3 +113,13 @@ fn the_back_row_spans_the_popup_above_the_tiles() {
     let tight = popup_grid_layout::Layout::paged(&m, 1, 1, (200, 30), m.list_row);
     assert_eq!((tight.header, tight.viewport.bottom - tight.viewport.top), (21, 1));
 }
+
+#[test]
+fn a_click_on_a_group_leaves_the_keyboard_focus_for_back() {
+    let mut p = popup(3, vec![app("a"), app("b"), group("Tools", vec![app("t")])], (1000, 1000));
+    assert_eq!(p.focused(), Some(0));
+    // A click, not a key: focus stays on the first tile.
+    assert_eq!(press(&mut p, 2), (None, true));
+    assert_eq!(press(&mut p, BACK), (None, true));
+    assert_eq!(p.focused(), Some(0));
+}
