@@ -69,10 +69,11 @@ impl GridPopup {
         Nav { old, new: Some(to), scrolled }
     }
 
-    /// Whether Enter on tile `i` launches something: not a hole, and not a group, whose page
-    /// comes with grid unit 12. The arrows still stop on a group, to show its name.
+    /// Whether Enter on tile `i` launches something: an app or folder with a path, not a hole
+    /// and not a group, whose page comes with grid unit 12. The arrows still stop on a group, to
+    /// show its name.
     fn launchable(&self, i: usize) -> bool {
-        self.model.page().is_some_and(|p| p.actionable(i) && !matches!(p.slots.get(i), Some(Slot::Group { .. })))
+        self.model.page().is_some_and(|p| p.actionable(i) && p.slots.get(i).and_then(launch_path).is_some())
     }
 
     /// Focus on open: the first tile that launches (the page's own pick when none does),
@@ -105,11 +106,11 @@ impl GridPopup {
     }
 }
 
-/// What launching `slot` opens: an app, or a folder in Explorer. Contents pages come with the
-/// folder routing of grid unit 13.
+/// What launching `slot` opens: an app, or a folder in Explorer. None for a blank path, which
+/// opens nothing. Contents pages come with the folder routing of grid unit 13.
 pub(crate) fn launch_path(slot: &Slot) -> Option<&str> {
     match slot {
-        Slot::App { path, .. } | Slot::Folder { path, .. } => Some(path),
+        Slot::App { path, .. } | Slot::Folder { path, .. } => Some(path.as_str()).filter(|p| !p.trim().is_empty()),
         _ => None,
     }
 }

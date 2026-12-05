@@ -64,6 +64,15 @@ fn focus_on_open_skips_groups_but_the_arrows_still_reach_them() {
 }
 
 #[test]
+fn focus_on_open_skips_tiles_with_a_blank_path() {
+    let blank = Slot::Folder { path: "  ".into(), label: Some("Work".into()), open: Default::default() };
+    let mut p = popup(3, vec![app(""), blank.clone(), app("c.exe")], (1000, 1000));
+    assert_eq!(p.focused(), Some(2), "Enter on a blank path would open nothing");
+    assert_eq!((p.activate(0), p.activate(1)), (None, None));
+    assert_eq!(launch_path(&blank), None);
+}
+
+#[test]
 fn focus_on_open_is_scrolled_into_view_past_leading_empty_rows() {
     // One 84 px row fits under the 4 px pads; the first tile is on the third row.
     let mut p = popup(1, vec![Slot::Empty, Slot::Empty, app("c"), app("d")], (200, 92));
