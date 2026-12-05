@@ -1,6 +1,6 @@
-//! Anti-aliased rounded rectangles through GDI+. A `Round` holds one graphics object, path and
-//! brush for a DC and reuses them for every fill until it is dropped, so a paint pass that fills
-//! several rounded shapes allocates them once.
+//! Anti-aliased rounded rectangles through GDI+. A `Round` holds one graphics object, path,
+//! brush and border pen for a DC and reuses them for every fill until it is dropped, so a paint
+//! pass that fills several rounded shapes makes them once.
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::HDC;
@@ -9,12 +9,24 @@ use windows::Win32::Graphics::GdiPlus::*;
 use super::{argb, started};
 
 /// GDI+ drawing state for one DC. Create it after the target bitmap is selected into the DC and
-/// drop it before another bitmap is selected or the DC is freed. Drop it before drawing GDI on
-/// top of its fills: deleting the graphics is what guarantees they are on the DC.
+/// drop it before another bitmap is selected or the DC is freed. Every fill flushes before it
+/// returns, so GDI drawn after it lands on top while the graphics is still live.
 pub struct Round {
     g: *mut GpGraphics,
     path: *mut GpPath,
     brush: *mut GpSolidFill,
+    /// The 1 px border pen, made on the first bordered fill.
+    pen: *mut GpPen,
+}
+
+/// GDI+ objects made by `Round`, counted for the paint benchmark.
+#[cfg(test)]
+pub(crate) static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn made(n: usize) {
+    #[cfg(test)]
+    MADE.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    let _ = n;
 }
 
 impl Round {
@@ -27,7 +39,9 @@ impl Round {
         if !started() {
             return None;
         }
-        let mut r = Round { g: std::ptr::null_mut(), path: std::ptr::null_mut(), brush: std::ptr::null_mut() };
+        use std::ptr::null_mut;
+        let mut r = Round { g: null_mut(), path: null_mut(), brush: null_mut(), pen: null_mut() };
+        made(3);
         // `Drop` frees whichever objects were made if a later one fails.
         if GdipCreateFromHDC(hdc, &mut r.g) != Status(0)
             || GdipCreatePath(FillModeWinding, &mut r.path) != Status(0)
@@ -65,14 +79,19 @@ impl Round {
         GdipSetSolidFillColor(self.brush, argb(rgb));
         GdipFillPath(self.g, self.brush as *mut GpBrush, path);
         if let Some(b) = border {
-            let mut pen: *mut GpPen = std::ptr::null_mut();
-            if GdipCreatePen1(argb(b), 1.0, UnitPixel, &mut pen) == Status(0) {
-                GdipDrawPath(self.g, pen, path);
-                GdipDeletePen(pen);
+            if self.pen.is_null() {
+                made(1);
+                if GdipCreatePen1(argb(b), 1.0, UnitPixel, &mut self.pen) != Status(0) {
+                    self.pen = std::ptr::null_mut();
+                }
+            }
+            if !self.pen.is_null() {
+                GdipSetPenColor(self.pen, argb(b));
+                GdipDrawPath(self.g, self.pen, path);
             }
         }
         // GDI text and icons drawn next must land on top of this fill.
-        GdipFlush(self.g, FlushIntentionFlush);
+        GdipFlush(self.g, FlushIntentionSync);
     }
 }
 
@@ -100,7 +119,7 @@ impl Round {
         }
         GdipSetSolidFillColor(self.brush, argb(rgb));
         GdipFillPath(self.g, self.brush as *mut GpBrush, path);
-        GdipFlush(self.g, FlushIntentionFlush);
+        GdipFlush(self.g, FlushIntentionSync);
     }
 }
 
@@ -108,6 +127,9 @@ impl Drop for Round {
     fn drop(&mut self) {
         // SAFETY: each pointer is null or an object this value made and nothing else frees.
         unsafe {
+            if !self.pen.is_null() {
+                GdipDeletePen(self.pen);
+            }
             if !self.brush.is_null() {
                 GdipDeleteBrush(self.brush as *mut GpBrush);
             }

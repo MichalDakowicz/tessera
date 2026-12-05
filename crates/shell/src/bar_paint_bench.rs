@@ -134,15 +134,18 @@ fn bar_paint() {
             let _ = GdiFlush();
             let start = Instant::now();
             ALLOCATIONS.set(Some(0));
+            let made = logo::ROUND_MADE.load(std::sync::atomic::Ordering::Relaxed);
             for _ in 0..FRAMES {
                 paint_frame(dc, client);
             }
             let _ = GdiFlush();
             let allocations = ALLOCATIONS.replace(None).unwrap();
+            let made = logo::ROUND_MADE.load(std::sync::atomic::Ordering::Relaxed) - made;
             println!(
-                "{name}: {FRAMES} paints, {:.2} µs/paint, {:.2} Rust allocations/paint",
+                "{name}: {FRAMES} paints, {:.2} µs/paint, {:.2} Rust allocations/paint, {:.2} GDI+ objects/paint",
                 start.elapsed().as_secs_f64() * 1e6 / FRAMES as f64,
-                allocations as f64 / FRAMES as f64
+                allocations as f64 / FRAMES as f64,
+                made as f64 / FRAMES as f64
             );
         };
         run("windows only");

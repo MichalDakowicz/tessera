@@ -6,19 +6,46 @@ use super::*;
 use crate::face_geom::{self, Fill, Metrics};
 use tessera_core::{button_colours, ButtonColours};
 
-/// Everything the look needs for one paint pass, resolved once per pass.
+/// Everything the look needs for one paint pass, resolved once per pass. Make it after the
+/// pass's bitmap is selected and drop it before the next one is: it owns the pass's GDI+ state.
 pub(crate) struct Look {
     pub m: Metrics,
     pub c: ButtonColours,
     pub radius: i32,
+    gp: Gdip,
+}
+
+/// One GDI+ graphics, path, brush and pen for every plate and pill of a pass, made on the
+/// first shape so a pass with none makes nothing.
+struct Gdip {
+    hdc: HDC,
+    round: Option<logo::Round>,
+    tried: bool,
+}
+
+impl Gdip {
+    fn get(&mut self) -> Option<&mut logo::Round> {
+        if !self.tried {
+            self.tried = true;
+            // SAFETY: `Look::new` requires `hdc` live with this pass's bitmap selected until
+            // the `Look` is dropped, which drops this graphics with it.
+            self.round = unsafe { logo::Round::new(self.hdc) };
+        }
+        self.round.as_mut()
+    }
 }
 
 impl Look {
-    pub(crate) fn new(s: &State) -> Look {
+    /// # Safety
+    ///
+    /// `hdc` is the paint DC with GDI+ started and this pass's bitmap selected; it and the
+    /// bitmap stay so until the value is dropped.
+    pub(crate) unsafe fn new(s: &State, hdc: HDC) -> Look {
         Look {
             m: face_geom::metrics(s.dpi),
             c: button_colours(&s.pal),
             radius: sc(s, s.cfg.theme.corner_radius as i32),
+            gp: Gdip { hdc, round: None, tried: false },
         }
     }
 }
@@ -28,10 +55,9 @@ impl Look {
 ///
 /// # Safety
 ///
-/// `hdc` is the live paint DC with GDI+ started.
+/// The DC `look` was made for is live, with its pass bitmap selected.
 pub(crate) unsafe fn plate(
-    hdc: HDC,
-    look: &Look,
+    look: &mut Look,
     button: RECT,
     horiz: bool,
     stacked: bool,
@@ -40,22 +66,22 @@ pub(crate) unsafe fn plate(
 ) -> RECT {
     let plate = face_geom::plate(button, &look.m, horiz);
     let Some(f) = fill else { return plate };
+    let (c, radius) = (look.c, look.radius);
     let colour = match f {
-        Fill::Active => look.c.active,
-        Fill::Hover => look.c.hover,
-        Fill::Pressed => look.c.pressed,
+        Fill::Active => c.active,
+        Fill::Hover => c.hover,
+        Fill::Pressed => c.pressed,
     };
-    // One GDI+ graphics for every shape of this plate.
-    let Some(mut round) = logo::Round::new(hdc) else { return plate };
+    let Some(round) = look.gp.get() else { return plate };
     if !stacked {
-        outlined(&mut round, look, &plate, colour);
+        outlined(round, &c, radius, &plate, colour);
         return plate;
     }
     let st = face_geom::stack(plate, &look.m, horiz);
-    outlined(&mut round, look, &st.back, colour);
+    outlined(round, &c, radius, &st.back, colour);
     // Edge to edge, so the gap is whole pixels wide.
-    round.fill_exact(&st.cut, bg.0, face_radius(look.radius, &st.cut));
-    outlined(&mut round, look, &st.front, colour);
+    round.fill_exact(&st.cut, bg.0, face_radius(radius, &st.cut));
+    outlined(round, &c, radius, &st.front, colour);
     st.front
 }
 
@@ -66,11 +92,11 @@ pub(crate) unsafe fn plate(
 /// # Safety
 ///
 /// The DC `round` was made for is live, with this pass's bitmap selected.
-unsafe fn outlined(round: &mut logo::Round, look: &Look, r: &RECT, colour: u32) {
-    let radius = face_radius(look.radius, r);
-    round.fill(r, rgb(colour).0, Some(rgb(look.c.edge).0), radius);
+unsafe fn outlined(round: &mut logo::Round, c: &ButtonColours, radius: i32, r: &RECT, colour: u32) {
+    let radius = face_radius(radius, r);
+    round.fill(r, rgb(colour).0, Some(rgb(c.edge).0), radius);
     let top = RECT { left: r.left + radius, right: r.right - radius, top: r.top, bottom: r.top + 1 };
-    round.fill_exact(&top, rgb(look.c.edge_top).0, 0);
+    round.fill_exact(&top, rgb(c.edge_top).0, 0);
 }
 
 /// The running pill of a pin or window button on `plate`: accent and long when focused,
@@ -78,15 +104,16 @@ unsafe fn outlined(round: &mut logo::Round, look: &Look, r: &RECT, colour: u32) 
 ///
 /// # Safety
 ///
-/// `hdc` is the live paint DC with GDI+ started.
-pub(crate) unsafe fn pill(hdc: HDC, look: &Look, plate: RECT, edge: Edge, running: bool, active: bool) {
+/// The DC `look` was made for is live, with its pass bitmap selected.
+pub(crate) unsafe fn pill(look: &mut Look, plate: RECT, edge: Edge, running: bool, active: bool) {
     let Some(len) = face_geom::pill_len(&look.m, running, active) else { return };
     let r = face_geom::pill(plate, &look.m, edge, len);
     let c = if active { look.c.pill_active } else { look.c.pill };
+    let thick = look.m.pill;
     // Edge to edge, so a 3 DIP pill covers whole pixel rows; half the thickness, rounded up,
     // makes the ends fully round.
-    if let Some(mut round) = logo::Round::new(hdc) {
-        round.fill_exact(&r, rgb(c).0, (look.m.pill + 1) / 2);
+    if let Some(round) = look.gp.get() {
+        round.fill_exact(&r, rgb(c).0, (thick + 1) / 2);
     }
 }
 

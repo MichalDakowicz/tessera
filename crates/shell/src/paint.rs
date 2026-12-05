@@ -92,7 +92,9 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
             let horiz = is_horizontal(edge);
             let inset = sc(s, 4);
             // The Windows 11 look unless the classic one is picked.
-            let look = (!s.cfg.taskbar.button_style.is_classic()).then(|| face_windows::Look::new(s));
+            // SAFETY: `mem` has this pass's bitmap selected until `look` drops at the end of the pass.
+            let mut look =
+                (!s.cfg.taskbar.button_style.is_classic()).then(|| unsafe { face_windows::Look::new(s, mem) });
             for b in &layout.buttons {
                 let mut r = b.r;
                 // Full bar height is the hit area; the visible face is inset.
@@ -106,11 +108,11 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                 let is_active = ws.iter().any(|&j| s.wins[j].hwnd == s.active);
                 let many = ws.len() > 1;
                 // `plate` is where the pill sits, `front` where a title goes.
-                let (plate, front) = match &look {
+                let (plate, front) = match &mut look {
                     Some(l) => {
                         let stacked = many && (is_active || face_state != pointer::Face::Plain);
                         let fill = face_geom::fill(face_state, is_active);
-                        let front = face_windows::plate(mem, l, b.r, horiz, stacked, fill, bg);
+                        let front = face_windows::plate(l, b.r, horiz, stacked, fill, bg);
                         (face_geom::plate(b.r, &l.m, horiz), front)
                     }
                     None => {
@@ -176,8 +178,8 @@ pub(crate) unsafe fn paint_frame(hdc: HDC, client: RECT) {
                     }
                 }
                 if let Some(run) = running {
-                    match &look {
-                        Some(l) => face_windows::pill(mem, l, plate, edge, run, is_active),
+                    match &mut look {
+                        Some(l) => face_windows::pill(l, plate, edge, run, is_active),
                         None => face_classic::indicator(mem, s, ir, horiz, run, is_active),
                     }
                 }
