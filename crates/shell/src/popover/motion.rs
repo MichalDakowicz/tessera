@@ -311,12 +311,19 @@ pub(crate) unsafe fn stop(hwnd: HWND) {
 /// `hwnd` must be a live window of this thread, with no state borrow held (moving it and
 /// changing its style send messages).
 pub(crate) unsafe fn settle(hwnd: HWND) -> bool {
-    let opening = |s: &mut Option<Run>| s.take_if(|r| matches!(r.phase, Phase::Open { .. }));
-    let Some(run) = with_run(hwnd, opening).flatten() else { return false };
+    let Some(run) = take_open(hwnd) else { return false };
     let _ = KillTimer(Some(hwnd), TIMER);
     move_to(hwnd, run.home);
-    layered(hwnd, false, false);
+    // The move sent messages: a close fade started then owns the layered, click-through styles.
+    if !running(hwnd) && IsWindow(Some(hwnd)).as_bool() {
+        layered(hwnd, false, false);
+    }
     true
+}
+
+/// Take `hwnd`'s open slide out of the running animations; a close fade stays.
+fn take_open(hwnd: HWND) -> Option<Run> {
+    with_run(hwnd, |s| s.take_if(|r| matches!(r.phase, Phase::Open { .. }))).flatten()
 }
 
 #[cfg(test)]
@@ -372,6 +379,18 @@ mod tests {
         assert!(!running(start));
         assert!(running(popup));
         assert!(finish(popup, 2));
+    }
+
+    #[test]
+    fn settling_keeps_the_styles_of_a_close_started_during_the_move() {
+        let popup = HWND(0x30 as *mut c_void);
+        let _open = TestRun::open(popup);
+        assert!(take_open(popup).is_some());
+        assert!(!running(popup), "settled: the styles come off");
+        // The move re-entered and started a close fade: its styles stay.
+        let _close = TestRun::close(popup);
+        assert!(take_open(popup).is_none(), "a close fade is left to run");
+        assert!(running(popup) && closing(popup));
     }
 
     #[test]
