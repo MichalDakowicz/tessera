@@ -51,7 +51,7 @@ pub(crate) fn to_visible_bar(edge: Edge, work: RECT, mon: RECT, bar: RECT) -> RE
     }
 }
 
-fn inset(lo: i32, hi: i32, gap: i32) -> (i32, i32) {
+pub(crate) fn inset(lo: i32, hi: i32, gap: i32) -> (i32, i32) {
     // On a cramped axis, leave at least one pixel if the work area has any room.
     let gap = gap.clamp(0, ((hi - lo).saturating_sub(1).max(0)) / 2);
     (lo + gap, hi - gap)

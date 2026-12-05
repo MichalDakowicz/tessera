@@ -140,8 +140,8 @@ mod tests {
         let flush = Rows { thumb_inset: 0, ..windows };
         let view = View::new(8, 4 * flush.row, flush.row);
         let right = |r: Rows, line| r.thumb(view, 8, 300, r.height(4), line).map(|t| (t.left, t.right));
-        // A flush thumb gives up the outline's column and keeps its width.
-        assert_eq!((right(flush, 0), right(flush, 1)), (Some((298, 300)), Some((297, 299))));
+        // A flush thumb gives up the outline's column and a 1 px gap, and keeps its width.
+        assert_eq!((right(flush, 0), right(flush, 1)), (Some((298, 300)), Some((296, 298))));
         // An inset that already clears the outline does not move.
         assert_eq!(right(windows, 1), right(windows, 0));
     }

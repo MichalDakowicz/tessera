@@ -15,7 +15,7 @@ pub struct Round {
     g: *mut GpGraphics,
     path: *mut GpPath,
     brush: *mut GpSolidFill,
-    /// The 1 px border pen, made on the first bordered fill.
+    /// The stroke pen, made on the first border or ring.
     pen: *mut GpPen,
 }
 
@@ -54,18 +54,12 @@ impl Round {
         Some(r)
     }
 
-    /// Fill `r` (0x00BBGGRR) with corners of `radius`, with an optional 1 px border drawn
-    /// inside the same outline.
-    ///
-    /// # Safety
-    ///
-    /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
-    pub unsafe fn fill(&mut self, r: &RECT, rgb: u32, border: Option<u32>, radius: i32) {
+    /// Make the rounded outline of `r` in the path, inset by `inset` px on every side.
+    unsafe fn shape(&mut self, r: &RECT, radius: i32, inset: f32) {
         let path = self.path;
         GdipResetPath(path);
-        // Inset by half a pixel so the 1 px border stays inside `r`.
-        let (x, y) = (r.left as f32 + 0.5, r.top as f32 + 0.5);
-        let (w, h) = ((r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
+        let (x, y) = (r.left as f32 + inset, r.top as f32 + inset);
+        let (w, h) = ((r.right - r.left) as f32 - 2.0 * inset, (r.bottom - r.top) as f32 - 2.0 * inset);
         let d = (radius * 2).min(r.right - r.left).min(r.bottom - r.top) as f32;
         if d <= 0.5 {
             GdipAddPathRectangle(path, x, y, w, h);
@@ -76,19 +70,36 @@ impl Round {
             GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
             GdipClosePathFigure(path);
         }
+    }
+
+    /// Stroke the current path with a pen of `width` px, if one could be made. The pen is made
+    /// once and recoloured and resized for each stroke.
+    unsafe fn stroke(&mut self, rgb: u32, width: f32) {
+        if self.pen.is_null() {
+            made(1);
+            if GdipCreatePen1(argb(rgb), width, UnitPixel, &mut self.pen) != Status(0) {
+                self.pen = std::ptr::null_mut();
+                return;
+            }
+        }
+        GdipSetPenColor(self.pen, argb(rgb));
+        GdipSetPenWidth(self.pen, width);
+        GdipDrawPath(self.g, self.pen, self.path);
+    }
+
+    /// Fill `r` (0x00BBGGRR) with corners of `radius`, with an optional 1 px border drawn
+    /// inside the same outline.
+    ///
+    /// # Safety
+    ///
+    /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
+    pub unsafe fn fill(&mut self, r: &RECT, rgb: u32, border: Option<u32>, radius: i32) {
+        // Inset by half a pixel so the 1 px border stays inside `r`.
+        self.shape(r, radius, 0.5);
         GdipSetSolidFillColor(self.brush, argb(rgb));
-        GdipFillPath(self.g, self.brush as *mut GpBrush, path);
+        GdipFillPath(self.g, self.brush as *mut GpBrush, self.path);
         if let Some(b) = border {
-            if self.pen.is_null() {
-                made(1);
-                if GdipCreatePen1(argb(b), 1.0, UnitPixel, &mut self.pen) != Status(0) {
-                    self.pen = std::ptr::null_mut();
-                }
-            }
-            if !self.pen.is_null() {
-                GdipSetPenColor(self.pen, argb(b));
-                GdipDrawPath(self.g, self.pen, path);
-            }
+            self.stroke(b, 1.0);
         }
         // GDI text and icons drawn next must land on top of this fill.
         GdipFlush(self.g, FlushIntentionSync);
@@ -103,22 +114,22 @@ impl Round {
     ///
     /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
     pub unsafe fn fill_exact(&mut self, r: &RECT, rgb: u32, radius: i32) {
-        let path = self.path;
-        GdipResetPath(path);
-        let (x, y) = (r.left as f32, r.top as f32);
-        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-        let d = ((radius * 2) as f32).min(w).min(h);
-        if d <= 0.5 {
-            GdipAddPathRectangle(path, x, y, w, h);
-        } else {
-            GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
-            GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
-            GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
-            GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
-            GdipClosePathFigure(path);
-        }
+        self.shape(r, radius, 0.0);
         GdipSetSolidFillColor(self.brush, argb(rgb));
-        GdipFillPath(self.g, self.brush as *mut GpBrush, path);
+        GdipFillPath(self.g, self.brush as *mut GpBrush, self.path);
+        GdipFlush(self.g, FlushIntentionSync);
+    }
+
+    /// Stroke only the outline of `r` (0x00BBGGRR), `width` px wide inside it, with outer corners
+    /// of `radius`; what is inside the ring is left as it is.
+    ///
+    /// # Safety
+    ///
+    /// GDI+ and the DC passed to `Round::new` must still be live, with the target bitmap selected.
+    pub unsafe fn ring(&mut self, r: &RECT, rgb: u32, width: i32, radius: i32) {
+        // The pen is centred on the path, so the path runs half a width in from `r`.
+        self.shape(r, radius - width / 2, width as f32 / 2.0);
+        self.stroke(rgb, width as f32);
         GdipFlush(self.g, FlushIntentionSync);
     }
 }

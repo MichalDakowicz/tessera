@@ -127,11 +127,11 @@ fn tip_is_the_grid_name_on_every_edge() {
 }
 
 #[test]
-fn middle_and_right_clicks_find_no_window_and_left_opens_no_popup() {
+fn middle_and_right_clicks_find_no_window_and_left_opens_the_tiles() {
     install(Edge::Bottom);
     for (kind, _) in cells(client(Edge::Bottom)) {
         assert!(win_at(Some(kind)).is_none());
         assert!(button_windows(Some(kind)).is_empty());
-        assert!(!button_opens_popup(kind, false, 0));
+        assert!(button_opens_popup(kind, false, 0), "left click opens the grid's tile popup");
     }
 }

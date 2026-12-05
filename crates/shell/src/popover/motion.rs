@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::animation::{frame, Phase};
 
-/// Timer id on an animated popover; Start and the popup use no other timer.
+/// Timer id on an animated popover; the grid popup's one-shot icon timer is the only other one.
 pub(crate) const TIMER: usize = 0x7E55;
 /// Requested tick; the system timer resolution (about 15.6 ms) rounds it up.
 const TICK_MS: u32 = 10;

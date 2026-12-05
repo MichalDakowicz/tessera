@@ -222,23 +222,53 @@ pub unsafe fn fill_round(hdc: HDC, r: &RECT, rgb: u32, border: Option<u32>, radi
     }
 }
 
+/// A memory DC to blit images from, kept for a whole paint pass so drawing many images makes
+/// no DC per image. Deleted when dropped.
+pub struct Src(HDC);
+
+impl Src {
+    /// # Safety
+    ///
+    /// `hdc` must be a live GDI device context.
+    pub unsafe fn new(hdc: HDC) -> Src {
+        Src(CreateCompatibleDC(Some(hdc)))
+    }
+
+    /// Draw `img` onto `hdc` with its top-left corner at `x`, `y`.
+    ///
+    /// # Safety
+    ///
+    /// `hdc` must be a live GDI device context and `img.bmp` a valid premultiplied 32-bit DIB owned by `img`.
+    pub unsafe fn draw(&self, hdc: HDC, img: &Img, x: i32, y: i32) {
+        let old = SelectObject(self.0, img.bmp.into());
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let _ = AlphaBlend(hdc, x, y, img.px, img.px, self.0, 0, 0, img.px, img.px, blend);
+        // The image may be freed before the next draw; never leave it selected.
+        SelectObject(self.0, old);
+    }
+}
+
+impl Drop for Src {
+    fn drop(&mut self) {
+        // SAFETY: the DC is owned by this value, deleted once, with nothing selected.
+        unsafe {
+            let _ = DeleteDC(self.0);
+        }
+    }
+}
+
 /// Draw an image with its top-left corner at `x`, `y`.
 ///
 /// # Safety
 ///
 /// `hdc` must be a live GDI device context and `img.bmp` a valid premultiplied 32-bit DIB owned by `img`.
 pub unsafe fn draw(hdc: HDC, img: &Img, x: i32, y: i32) {
-    let src = CreateCompatibleDC(Some(hdc));
-    let old = SelectObject(src, img.bmp.into());
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: 255,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-    let _ = AlphaBlend(hdc, x, y, img.px, img.px, src, 0, 0, img.px, img.px, blend);
-    SelectObject(src, old);
-    let _ = DeleteDC(src);
+    Src::new(hdc).draw(hdc, img, x, y);
 }
 
 /// Resample `img` to `px` by `px` with bicubic filtering into a new bitmap, or None if it is

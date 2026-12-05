@@ -1,0 +1,186 @@
+//! The open grid popup: its page model, tile geometry and tiles, made when it opens and dropped
+//! when it closes. `popup_grid_open.rs` opens it, `popup_grid_paint.rs` paints it and
+//! `popup_grid_icons.rs` keeps its icons and `popup_grid_load.rs` loads them.
+
+use super::*;
+use popup_grid_icons::Icons;
+use popup_grid_layout::Layout;
+use popup_grid_model::Model;
+
+/// Where a tile's icon comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// A packaged app, by AppUserModelID.
+    Aumid(String),
+    App(String),
+    Folder(String),
+    /// A group draws the stock folder icon; there is nothing to look up.
+    Group,
+}
+
+/// One filled tile, in the page's slot order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub label: String,
+    pub source: Source,
+    pub enabled: bool,
+}
+
+/// Longest label kept, in chars: two tile lines show far fewer, and `paint::text` draws this
+/// many without allocating.
+const LABEL_MAX: usize = 120;
+
+/// The tile for `slot`, or None for a hole. Labels follow the bar pins: the saved label, else
+/// the file stem, or the application part of an AppUserModelID.
+fn item(slot: &Slot, enabled: bool) -> Option<Item> {
+    let named = |label: &Option<String>| label.clone().filter(|l| !l.is_empty());
+    let stem =
+        |path: &str| Path::new(path).file_stem().map_or_else(|| path.into(), |s| s.to_string_lossy().into_owned());
+    let (label, source) = match slot {
+        Slot::Empty => return None,
+        Slot::App { path, label } => match path.strip_prefix(winpins::APPS_FOLDER) {
+            Some(aumid) => {
+                let app = aumid.rsplit('!').next().unwrap_or(aumid);
+                (named(label).unwrap_or_else(|| app.into()), Source::Aumid(aumid.into()))
+            }
+            None => (named(label).unwrap_or_else(|| stem(path)), Source::App(path.clone())),
+        },
+        Slot::Folder { path, label, .. } => (named(label).unwrap_or_else(|| stem(path)), Source::Folder(path.clone())),
+        Slot::Group { label, .. } => (label.clone(), Source::Group),
+    };
+    Some(Item { label: label.chars().take(LABEL_MAX).collect(), source, enabled })
+}
+
+thread_local! {
+    static EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) struct GridPopup {
+    /// The configured grid this shows (`Kind::Grid(index)` on the bar): a click on its button
+    /// again closes it.
+    pub index: usize,
+    /// Names this popup's content: an icon lookup made for another one is dropped. Unique per
+    /// popup; a page change must take a new one (`next_epoch`).
+    pub epoch: u64,
+    pub model: Model,
+    pub layout: Layout,
+    /// Parallel to the page's slots up to the last filled one; None is a hole.
+    pub items: Vec<Option<Item>>,
+    pub icons: Icons,
+    /// Tile under the pointer, and the one the button went down on.
+    pub hover: Option<usize>,
+    pub down: Option<usize>,
+    /// Draw the focus ring on the page's focused tile (after keyboard use).
+    pub ring: bool,
+    /// The tile focus was on at the last wheel scroll, kept while a scroll leaves none focused.
+    pub anchor: Option<usize>,
+}
+
+/// A new epoch, never used before on this thread.
+pub(crate) fn next_epoch() -> u64 {
+    EPOCH.replace(EPOCH.get() + 1) + 1
+}
+
+impl GridPopup {
+    /// The popup for configured grid `index` in a client area of at most `available`, with no
+    /// icons loaded.
+    pub(crate) fn new(index: usize, grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
+        let model = Model::open_grid(grid);
+        let (extent, items) = model.page().map_or((0, vec![]), |page| {
+            let extent = page.extent();
+            let items = page.slots[..extent].iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
+            (extent, items)
+        });
+        let layout = Layout::new(m, columns(&model), extent, available);
+        let mut popup = GridPopup {
+            index,
+            epoch: next_epoch(),
+            model,
+            layout,
+            items,
+            icons: Icons::new(extent),
+            hover: None,
+            down: None,
+            ring: false,
+            anchor: None,
+        };
+        popup.settle_focus();
+        popup
+    }
+
+    /// Lay the tiles out again for the client the window ended up with, when its frame took
+    /// pixels from the measured size, keeping the first row and the focused tile in view. True
+    /// when the geometry changed.
+    pub(crate) fn fit(&mut self, m: &popover::Px, client: (i32, i32)) -> bool {
+        if client == self.layout.size {
+            return false;
+        }
+        let top = self.layout.top();
+        self.layout = Layout::new(m, columns(&self.model), self.items.len(), client);
+        self.layout.set_top(top);
+        self.reveal_focus();
+        (self.hover, self.down) = (None, None);
+        self.icons.evict(self.layout.visible_slots(), self.layout.cols);
+        true
+    }
+
+    /// Scroll by a wheel delta; true when the first row changed.
+    fn scroll(&mut self, delta: i16) -> bool {
+        let top = self.layout.top();
+        self.layout.wheel(delta);
+        let moved = self.layout.top() != top;
+        if moved {
+            // The tiles moved under the pointer; its next move finds the new one.
+            (self.hover, self.down) = (None, None);
+            self.icons.evict(self.layout.visible_slots(), self.layout.cols);
+            self.keep_focus_in_view();
+        }
+        moved
+    }
+}
+
+/// The configured columns of the open page.
+fn columns(model: &Model) -> u8 {
+    model.page().map_or(1, |page| u8::try_from(page.columns).unwrap_or(u8::MAX))
+}
+
+/// Fit the open grid popup `hwnd`'s tiles to its client area, once its frame is final.
+///
+/// # Safety
+///
+/// `hwnd` must be a live popup of this thread, with no STATE borrow held.
+pub(crate) unsafe fn fit_client(hwnd: HWND) {
+    let mut r = RECT::default();
+    if GetClientRect(hwnd, &mut r).is_err() {
+        return;
+    }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let s = &mut *s;
+        if let (true, Some(g), Some(l)) = (s.popup_hwnd == hwnd, s.popup_grid.as_mut(), s.popup_look.as_ref()) {
+            g.fit(&l.st.m, (r.right - r.left, r.bottom - r.top));
+        }
+    });
+}
+
+/// Scroll the open grid popup `hwnd`. The newly shown icons are posted for loading ahead of the
+/// repaint, which Windows delivers after posted messages.
+///
+/// # Safety
+///
+/// `hwnd` must be a live popup of this thread, with no STATE borrow held.
+pub(crate) unsafe fn wheel(hwnd: HWND, delta: i16) {
+    let moved = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.popup_hwnd == hwnd && s.popup_grid.as_mut().is_some_and(|g| g.scroll(delta))
+    });
+    if moved {
+        tooltip::hide();
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        popup_grid_load::request(hwnd);
+    }
+}
+
+#[cfg(test)]
+#[path = "popup_grid_tests.rs"]
+mod tests;
