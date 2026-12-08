@@ -18,6 +18,18 @@ fn close_after_row(reopens: bool, page_row: bool, still_open: bool) -> bool {
     reopens && !page_row && still_open
 }
 
+/// Whether a released row may act once capture is released, which pumps messages: a row that
+/// replaces the popup only while it is still `live`, the open popup and not closing. Otherwise the
+/// replacement would be a fresh open that destroys the closing popup and takes the focus.
+fn row_may_act(reopens: bool, live: bool) -> bool {
+    !reopens || live
+}
+
+/// Whether `hwnd` is still the open popup and has not started closing.
+fn is_live(hwnd: HWND) -> bool {
+    STATE.with(|s| s.borrow().popup_hwnd == hwnd) && !is_closing(hwnd)
+}
+
 /// The row under client point `p` in a popup `w` wide.
 pub(crate) fn hit_row(s: &State, p: POINT, w: i32) -> Option<usize> {
     let (Some((pin, _)), Some(rows)) = (s.popup, s.popup_look.as_ref().map(|l| l.rows)) else { return None };
@@ -165,29 +177,31 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
     if !reopens {
         close_once(hwnd);
     }
+    // Releasing capture pumped: a popup that started closing meanwhile is not replaced.
+    let may_act = row_may_act(reopens, is_live(hwnd));
     match win {
         Some(_) if overflow && has_bar => click_windows(bar, Kind::Overflow, ws, active),
         Some(h) => toggle(h, active),
         None => {}
     }
-    if let Some(i) = pin_row.filter(|_| has_bar) {
+    if let Some(i) = pin_row.filter(|_| has_bar && may_act) {
         open_pin(bar, i, Kind::Overflow);
     }
     // A grid row replaces More with the grid's tiles, anchored to More.
-    if let Some(i) = grid_row.filter(|_| has_bar) {
+    if let Some(i) = grid_row.filter(|_| has_bar && may_act) {
         if let Some(r) = button_screen_rect(bar, Kind::Overflow) {
             popup_grid_open::show_grid(bar, i, Kind::Overflow, r);
         }
     }
     let page_row = grid_row.is_some() || folder.is_some();
     // A group's folder row replaces the group's rows with its page, anchored to the same button.
-    if let Some((group, f)) = folder {
+    if let Some((group, f)) = folder.filter(|_| may_act) {
         popup_folder::open_item(bar, group, f);
     }
     if let Some(t) = target {
         shell_open(None, &t);
     }
-    let still_open = STATE.with(|s| s.borrow().popup_hwnd == hwnd) && !is_closing(hwnd);
+    let still_open = is_live(hwnd);
     if close_after_row(reopens, page_row, still_open) {
         close_once(hwnd);
     } else if still_open {
