@@ -12,7 +12,9 @@ this repo is run; the rules below are adapted from it.
 ```
 crates/core    shared config schema (serde). The contract between the two apps.
 crates/shell   tessera.exe, the resident process.
-  main.rs        module list, State/Kind/Btn, the STATE thread_local, the main loop
+  main.rs        module list, shared constants and the entry point
+  lifecycle.rs   startup, the main loop on messages and watches, teardown
+  state.rs       State, Win, Pin, Kind, Btn and the STATE thread_local
   bar.rs         bar window: wndproc, input, clock timer
   appbar.rs      Explorer app-bar registration and position negotiation
   events.rs      Explorer restart, display, DPI, and app-bar callbacks
