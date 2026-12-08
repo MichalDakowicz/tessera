@@ -17,6 +17,8 @@ struct World {
     default: Option<u16>,
     devs: Vec<(u16, Dev)>,
     log: Vec<String>,
+    /// Level reads made, failed or not.
+    reads: u32,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -53,6 +55,7 @@ impl Core for Fake {
 
     unsafe fn level(&self, b: &FakeBound) -> Option<(f32, bool)> {
         let mut w = self.0.borrow_mut();
+        w.reads += 1;
         let d = *w.dev(b.0);
         (!d.dead).then_some((d.scalar, d.muted))
     }
@@ -67,7 +70,7 @@ impl Core for Fake {
 const LIVE: Dev = Dev { scalar: 0.45, muted: false, dead: false };
 
 fn audio(default: Option<u16>, devs: &[(u16, Dev)]) -> (Audio<Fake>, Shared) {
-    let w: Shared = Rc::new(RefCell::new(World { default, devs: devs.to_vec(), log: vec![] }));
+    let w: Shared = Rc::new(RefCell::new(World { default, devs: devs.to_vec(), log: vec![], reads: 0 }));
     (Audio::new(Fake(w.clone())), w)
 }
 
@@ -162,4 +165,16 @@ fn the_wheel_without_an_endpoint_is_dropped_but_retries_the_binding() {
     // The endpoint is found, but the detent is not applied to it.
     assert_eq!(unsafe { a.nudge(2) }, live(45, false));
     assert_eq!(take_log(&w), ["bind 1"]);
+}
+
+#[test]
+fn a_wheel_on_an_invalidated_endpoint_rebinds_and_reads_once() {
+    let (mut a, w) = audio(Some(1), &[(1, LIVE)]);
+    unsafe { a.volume(BINDING) };
+    take_log(&w);
+    w.borrow_mut().dev(1).dead = true;
+    w.borrow_mut().reads = 0;
+    assert_eq!(unsafe { a.nudge(1) }, Volume::Unavailable);
+    // One failed read before the rebind and one after; no detent reaches either endpoint.
+    assert_eq!((take_log(&w), w.borrow().reads), (vec!["unbind 1".to_string(), "bind 1".into()], 2));
 }

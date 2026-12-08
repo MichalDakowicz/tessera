@@ -75,14 +75,20 @@ impl<C: Core> Audio<C> {
     }
 
     /// `steps` wheel detents: nudge the live endpoint and read the applied value back. With no
-    /// endpoint the steps are dropped and the read tries to bind one.
+    /// endpoint the steps are dropped and the read tries to bind one; when the endpoint's read
+    /// fails they are dropped too and it rebinds, then reads once.
     pub(crate) unsafe fn nudge(&mut self, steps: i32) -> Volume {
-        if let Some((_, bound)) = &self.bound {
-            if let Some((now, _)) = self.core.level(bound) {
+        let Some((_, bound)) = &self.bound else { return self.volume(0) };
+        match self.core.level(bound) {
+            Some((now, _)) => {
                 self.core.set(bound, crate::status_wheel::nudged(now, steps));
+                self.volume(0)
+            }
+            None => {
+                self.bind(true);
+                self.level().unwrap_or_default()
             }
         }
-        self.volume(0)
     }
 }
 
