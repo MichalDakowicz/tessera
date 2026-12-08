@@ -90,7 +90,7 @@ mod start_window;
 pub(crate) use start_footer::sync as sync_footer;
 use start_footer_layout::*;
 use start_layout::*;
-pub(crate) use start_look::{apply_material, field_colours, retheme};
+pub(crate) use start_look::{apply_material, field_colours, own_backdrop, retheme};
 use start_look::{pick, StartLook};
 use start_search::Entry;
 use start_window::start_proc;

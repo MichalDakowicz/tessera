@@ -20,12 +20,11 @@ mod paint;
 mod system;
 mod window;
 
-pub(crate) use paint::{alpha_on, backdrop, popover_spec, spec};
+pub(crate) use paint::{alpha_on, backdrop, needs_alpha, popover_spec, spec};
 pub(crate) use window::{reextend, unextend};
 
 use super::popover::corners::Outline;
 use super::*;
-use paint::needs_alpha;
 use std::cell::Cell;
 use tessera_core::Backdrop;
 use window::{border, extend, set_attr, set_backdrop};
@@ -158,9 +157,8 @@ unsafe fn apply_tinted(hwnd: HWND, bar: bool, tint: Option<u32>) -> Backdrop {
     }
     // Alpha path: extend the frame over the client area so DWM honours the DIB's alpha.
     extend(hwnd, if alpha { -1 } else { 0 });
-    if !bar {
-        border(hwnd, !alpha);
-    } else if alpha {
+    // A popover's `WS_BORDER` is decided by who outlines it: `apply_popover` sets it.
+    if bar && alpha {
         // Make DWM draw the backdrop in its active state although the bar is never activated.
         let _ = SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(-1)));
     }

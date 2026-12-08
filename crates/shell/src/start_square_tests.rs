@@ -70,3 +70,51 @@ fn inset_thumbs_ignore_the_outline() {
         }
     }
 }
+
+#[test]
+fn only_square_thumbs_fill_in_exact_pixels() {
+    use super::super::start_home_thumb::exact_fill;
+    use crate::popover::corners::cap;
+    let exact = |d: &tessera_core::PopoverDef| {
+        let m = Metrics::new(&Px::new(&d.metrics, 96));
+        exact_fill(cap(m.radius, m.thumb_w))
+    };
+    assert_eq!([exact(&SQUARE), exact(&WINDOWS), exact(&COMPACT)], [true, false, false]);
+}
+
+#[test]
+fn the_square_thumb_paints_flush_against_the_outline() {
+    use super::super::start_home_thumb::paint;
+    for dpi in [96, 120, 144] {
+        let p = Px::new(&SQUARE.metrics, dpi);
+        let (m, c) = (Metrics::new(&p), rect(0, 0, p.start_w, p.start_h));
+        let h = scrolling(&c, &m);
+        let t = thumb_rect(&h, 0, 1).unwrap();
+        // SAFETY: the test owns the DC and bitmap, drops the GDI+ state before reading pixels
+        // and deselects the bitmap before deleting it.
+        unsafe {
+            logo::startup();
+            let screen = GetDC(None);
+            let dc = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, c.right, c.bottom);
+            ReleaseDC(None, screen);
+            assert!(!dc.is_invalid() && !bitmap.is_invalid());
+            let old = SelectObject(dc, bitmap.into());
+            let _ = PatBlt(dc, 0, 0, c.right, c.bottom, WHITENESS);
+            let mut g = logo::Round::new(dc);
+            paint(&mut g, dc, &h, 0, 0x0000_0000, 1);
+            drop(g);
+            let y = (t.top + t.bottom) / 2;
+            let row: Vec<COLORREF> = (t.left - 1..=c.right - 1).map(|x| GetPixel(dc, x, y)).collect();
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            let (black, white) = (COLORREF(0), COLORREF(0x00FF_FFFF));
+            // Clear of the thumb on its left, solid across its width, clear in the outline's column.
+            assert_eq!(row[0], white, "{dpi}");
+            assert!(row[1..=(t.right - t.left) as usize].iter().all(|&px| px == black), "{dpi}");
+            assert_eq!(*row.last().unwrap(), white, "{dpi}");
+            assert_eq!(t.right, c.right - 1, "{dpi}");
+        }
+    }
+}
