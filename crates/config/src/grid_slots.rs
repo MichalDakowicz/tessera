@@ -4,7 +4,7 @@ use eframe::egui;
 use tessera_core::*;
 
 use crate::grids::GridsState;
-use crate::slots::{slot_editor, slot_text};
+use crate::slots::{on_taskbar, slot_editor, slot_text};
 
 /// How many slots a grid of this size keeps: the cells it shows, but never fewer than up to
 /// the last filled slot, so shrinking the grid hides pins instead of deleting them.
@@ -63,7 +63,7 @@ pub fn slots_section(ui: &mut egui::Ui, st: &mut GridsState, g: &mut Grid, chang
     });
     // Edit a copy; the grid only grows when the editor reports a change.
     let mut slot = g.slots.get(si).cloned().unwrap_or(Slot::Empty);
-    if slot_editor(ui, &mut slot, true, "kind") {
+    if slot_editor(ui, &mut slot, true, on_taskbar(g.placement), "kind") {
         set_slot(&mut g.slots, si, slot);
         *changed = true;
     }
