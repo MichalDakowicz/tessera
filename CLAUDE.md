@@ -108,7 +108,8 @@ crates/shell   tessera.exe, the resident process.
   popup_prepare_tests.rs  list popup row image unit tests
   popup_paint_tests.rs  row popup icon fallback paint test
   popup_swap.rs  shows and paints a popup, destroying the one it replaces only afterwards
-  popup_grid_model.rs  pure grid popup pages and navigation
+  popup_grid_model.rs  pure grid popup navigation, activation and folder page opening
+  popup_grid_model/page.rs  grid popup page data: kinds, folder contents, focus and slot actionability
   popup_folder.rs  routes folders set to show contents from bar pins, group rows and More to their page
   popup_folder_page.rs  folder page listing: started on show, result applied to its page only, dropped on leave
   popup_folder_page_tests.rs  folder page result, states, focus and stale result unit tests
