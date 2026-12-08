@@ -56,7 +56,9 @@ pub fn taskbar(ui: &mut egui::Ui, t: &mut Taskbar, s: &mut Start) -> bool {
         c
     });
     c |= section(ui, "Buttons", |ui| {
-        let mut c = row(ui, "Icon size", |ui| ui.add(egui::Slider::new(&mut t.icon_size, 16..=64)).changed());
+        let mut c = row(ui, "Button style", |ui| button_combo(ui, "button_style", &mut t.button_style));
+        hint(ui, "Classic is tessera's first look and still needs work");
+        c |= row(ui, "Icon size", |ui| ui.add(egui::Slider::new(&mut t.icon_size, 16..=64)).changed());
         c |= row(ui, "Button spacing", |ui| ui.add(egui::Slider::new(&mut t.button_spacing, 0..=16)).changed());
         c |= row(ui, "Labels", |ui| combo(ui, "labels", &mut t.labels, LABELS));
         let titles = t.labels == Labels::Titles;

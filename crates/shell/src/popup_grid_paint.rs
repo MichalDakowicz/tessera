@@ -4,8 +4,12 @@
 
 use super::*;
 use crate::popover::corners;
-use popup_grid::GridPopup;
+use popup_grid::{GridPopup, BACK};
 use popup_grid_layout::Tile;
+use popup_grid_model::{Focus, PageKind};
+
+/// Shown on a group page with no items.
+pub(crate) const EMPTY_GROUP: &str = "Empty group";
 
 /// The face colour of tile `i`, if it has one: pressed while the button that went down on it is
 /// still over it, else hover.
@@ -27,7 +31,7 @@ fn grow(r: &RECT, by: i32) -> RECT {
 pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popover::Style, font: HFONT, line: i32) {
     let (m, c, layout) = (&st.m, &st.c, &grid.layout);
     let focus = grid.model.page().and_then(|p| match p.focus {
-        Some(popup_grid_model::Focus::Tile(i)) if grid.ring => Some(i),
+        Some(Focus::Tile(i)) if grid.ring => Some(i),
         _ => None,
     });
     let shown = layout.visible_slots();
@@ -80,6 +84,47 @@ pub(crate) unsafe fn pass(hdc: HDC, client: &RECT, grid: &GridPopup, st: &popove
         if clip {
             let _ = RestoreDC(hdc, saved);
         }
+    }
+    SelectObject(hdc, old);
+}
+
+/// Draw the open page's Back row (a back arrow and the page's name) over the divider that ends
+/// it, and a group page's empty message: `body` for the row, `caption` for the message,
+/// `divider` the divider's colour in this pass. Nothing without a Back row.
+///
+/// # Safety
+///
+/// As `pass`: a live DC with its target selected, live fonts and GDI+ started.
+pub(crate) unsafe fn chrome(hdc: HDC, grid: &GridPopup, st: &popover::Style, fonts: [HFONT; 2], divider: COLORREF) {
+    let (m, c) = (&st.m, &st.c);
+    let Some((row, face_r)) = grid.layout.back(m) else { return };
+    // Under the ring, which may reach the row's last pixel.
+    fill(hdc, &RECT { top: row.bottom - 1, ..row }, divider);
+    let ring = grid.ring && grid.model.page().is_some_and(|p| p.focus == Some(Focus::Back));
+    let colour = face(grid, st, BACK);
+    if ring || colour.is_some() {
+        if let Some(mut g) = logo::Round::new(hdc) {
+            if ring {
+                let by = m.focus_outer + m.focus_inner;
+                g.ring(&grow(&face_r, by), rgb(c.focus_outer).0, m.focus_outer, corners::ring(m.item_radius, by));
+            }
+            if let Some(colour) = colour {
+                g.fill(&face_r, rgb(colour).0, None, m.item_radius);
+            }
+        }
+    }
+    let old = SelectObject(hdc, fonts[0].into());
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, rgb(c.text));
+    let inset = m.item_pad.min((face_r.right - face_r.left) / 2);
+    let mut r = RECT { left: face_r.left + inset, right: face_r.right - inset, ..face_r };
+    text(hdc, &grid.title, &mut r, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    let group = grid.model.page().is_some_and(|p| p.kind == PageKind::Group);
+    if group && grid.items.iter().all(Option::is_none) {
+        SelectObject(hdc, fonts[1].into());
+        SetTextColor(hdc, rgb(c.text_secondary));
+        let mut r = grid.layout.viewport;
+        text(hdc, EMPTY_GROUP, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     SelectObject(hdc, old);
 }

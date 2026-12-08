@@ -30,6 +30,7 @@ pub struct Page {
     pub rows: usize,
     pub slots: Vec<Slot>,
     pub focus: Option<Focus>,
+    /// The first slot shown when this page was left for another, for Back to show it again.
     pub scroll: usize,
     folder_token: Option<u64>,
 }
@@ -178,7 +179,10 @@ impl Model {
             return Activation::None;
         };
         if let Slot::Group { label, items } = slot {
-            self.page_mut().unwrap().focus = Some(Focus::Tile(index));
+            // Back brings this page back as it was: a click keeps the keyboard focus where it
+            // is; only a page with none focuses the group it opened.
+            let parent = self.page_mut().unwrap();
+            parent.focus = parent.focus.or(Some(Focus::Tile(index)));
             let mut child = Page {
                 label,
                 kind: PageKind::Group,

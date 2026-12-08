@@ -64,7 +64,7 @@ const LABEL_MIN: i32 = 30;
 
 /// On a vertical bar the title starts this far up into the icon cell...
 pub(crate) const TITLE_IN: i32 = 4;
-/// ...and ends this far before the end of the button.
+/// ...and ends at least this far before the end of the button (see `face_geom::title_end`).
 pub(crate) const TITLE_END: i32 = 6;
 
 #[cfg(test)]
@@ -114,7 +114,7 @@ pub(crate) fn compute_with_overflow<'a>(
     let want = |j: usize| match i.titles.get(j).copied().filter(|&t| i.labels && t > 0) {
         None => bw,
         Some(_) if horiz => full,
-        Some(t) => (bw - scale(TITLE_IN, i.dpi) + t + scale(TITLE_END, i.dpi)).min(full),
+        Some(t) => (bw - scale(TITLE_IN, i.dpi) + t + face_geom::title_end(i.dpi)).min(full),
     };
     let middle = pins + i.wins;
     let f = if zones.more {

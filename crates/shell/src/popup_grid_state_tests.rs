@@ -1,6 +1,7 @@
 //! Grid popup pointer, key and activation state, without a window.
 
 use super::*;
+use popup_grid::BACK;
 use tessera_core::WINDOWS;
 
 fn app(path: &str) -> Slot {
@@ -54,13 +55,10 @@ fn keys_move_focus_show_the_ring_and_leave_the_pointer_alone() {
 }
 
 #[test]
-fn focus_on_open_skips_groups_but_the_arrows_still_reach_them() {
+fn focus_on_open_takes_a_group_as_it_opens_its_page() {
     let group = || Slot::Group { label: "More".into(), items: vec![app("x")] };
-    let mut p = popup(3, vec![group(), Slot::Empty, app("c")], (1000, 1000));
-    assert_eq!(p.focused(), Some(2), "Enter on a group would do nothing");
-    assert_eq!(p.navigate(Move::Left).new, Some(0), "a group still shows its name");
-    let only = popup(2, vec![Slot::Empty, group()], (1000, 1000));
-    assert_eq!(only.focused(), Some(1), "with nothing to launch the group keeps it");
+    let p = popup(3, vec![Slot::Empty, group(), app("c")], (1000, 1000));
+    assert_eq!(p.focused(), Some(1), "Enter on a group opens its page");
 }
 
 #[test]
@@ -78,7 +76,7 @@ fn focus_on_open_is_scrolled_into_view_past_leading_empty_rows() {
     let mut p = popup(1, vec![Slot::Empty, Slot::Empty, app("c"), app("d")], (200, 92));
     assert_eq!(p.focused(), Some(2));
     assert_eq!((p.layout.top(), p.layout.visible_slots()), (2, 2..3));
-    assert_eq!(p.activate(2), Some(app("c")), "Enter launches the tile on screen");
+    assert_eq!(p.activate(2), Some(Act::Launch(app("c"))), "Enter launches the tile on screen");
 }
 
 #[test]
@@ -108,17 +106,20 @@ fn moving_past_the_last_visible_row_scrolls_and_forgets_the_pointer() {
 }
 
 #[test]
-fn only_apps_and_folders_launch_and_groups_wait_for_their_page() {
+fn apps_and_folders_launch_and_groups_open_their_page() {
     let folder = Slot::Folder { path: r"C:\Work".into(), label: None, open: Default::default() };
     let group = Slot::Group { label: "More".into(), items: vec![app("x")] };
     let mut p = popup(4, vec![app("a.exe"), folder, group, Slot::Empty, app("e.exe")], (1000, 1000));
-    assert_eq!(p.activate(0), Some(app("a.exe")));
-    assert_eq!(launch_path(&p.activate(1).unwrap()), Some(r"C:\Work"));
-    assert_eq!(p.activate(2), None, "a group opens a page, not a process");
-    assert!(!p.model.has_back(), "and no page the popup cannot show is pushed");
+    assert_eq!(p.activate(0), Some(Act::Launch(app("a.exe"))));
+    let Some(Act::Launch(slot)) = p.activate(1) else { panic!("a folder launches") };
+    assert_eq!(launch_path(&slot), Some(r"C:\Work"));
     assert_eq!(p.activate(3), None, "a hole");
     assert_eq!(p.activate(9), None, "past the page");
+    assert_eq!(p.activate(BACK), None, "no page to go back to");
+    assert_eq!(p.activate(2), Some(Act::Open), "a group opens a page, not a process");
+    assert!(p.model.has_back());
     assert_eq!(launch_path(&Slot::Empty), None);
+    assert_eq!(launch_path(&Slot::Group { label: "More".into(), items: vec![] }), None);
 }
 
 #[test]

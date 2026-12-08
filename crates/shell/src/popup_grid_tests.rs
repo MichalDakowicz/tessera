@@ -1,6 +1,7 @@
 //! Grid popup tiles, geometry from a configured grid and wheel scrolling.
 
 use super::*;
+use popup_grid_state::Act;
 use tessera_core::WINDOWS;
 
 fn app(path: &str, label: Option<&str>) -> Slot {
@@ -70,7 +71,7 @@ fn the_wheel_keeps_focus_on_a_tile_on_screen() {
     popup.navigate(popup_grid_nav::Move::Right);
     assert!(popup.scroll(-480), "to the bottom");
     assert_eq!((popup.layout.visible_slots(), popup.focused()), (8..12, Some(9)));
-    assert_eq!(popup.activate(9), Some(app("9.exe", None)), "Enter launches the tile on screen");
+    assert_eq!(popup.activate(9), Some(Act::Launch(app("9.exe", None))), "Enter launches the tile on screen");
     assert!(popup.scroll(120));
     assert_eq!(popup.focused(), Some(9), "a tile still on screen keeps focus");
 }
@@ -114,7 +115,7 @@ fn scrolling_past_an_empty_row_restores_focus_on_the_next_tile() {
     assert!(popup.scroll(-120));
     assert_eq!(popup.focused(), Some(2));
     assert!(!popup.ring, "the wheel shows no ring");
-    assert_eq!(popup.activate(2), Some(app("b.exe", None)));
+    assert_eq!(popup.activate(2), Some(Act::Launch(app("b.exe", None))));
     assert_eq!(popup.navigate(popup_grid_nav::Move::Down).new, Some(3), "on from b, not back to a");
     assert_eq!((popup.layout.visible_slots(), popup.ring), (3..4, true));
 }

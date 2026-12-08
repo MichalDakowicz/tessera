@@ -20,6 +20,8 @@ mod round;
 mod start_mark;
 pub use picture::{circle_from_bytes, Ready};
 pub use round::Round;
+#[cfg(test)]
+pub(crate) use round::MADE as ROUND_MADE;
 pub use start_mark::{mark_size, render};
 
 /// GDI+ PixelFormat32bppPARGB.

@@ -36,9 +36,20 @@ fn activation_and_back_preserve_parent() {
     assert_eq!(model.activate(Focus::Tile(2)), Activation::None);
     assert_eq!(model.activate(Focus::Tile(1)), Activation::Launch(app()));
     assert!(model.back());
-    assert_eq!((model.page().unwrap().focus, model.page().unwrap().scroll), (Some(Focus::Tile(0)), 42));
+    // A click on the group leaves the keyboard focus where it was.
+    assert_eq!((model.page().unwrap().focus, model.page().unwrap().scroll), (Some(Focus::Tile(1)), 42));
     assert_eq!(model.activate(Focus::Tile(1)), Activation::Launch(folder()));
     assert!(!model.back());
+}
+
+#[test]
+fn a_page_with_no_focus_gets_the_group_it_opened_back() {
+    let group = Slot::Group { label: "group".into(), items: vec![app()] };
+    let mut model = Model::open_grid(&grid(vec![folder(), group]));
+    model.page_mut().unwrap().focus = None;
+    assert_eq!(model.activate(Focus::Tile(1)), Activation::PageChanged);
+    assert!(model.back());
+    assert_eq!(model.page().unwrap().focus, Some(Focus::Tile(1)));
 }
 
 #[test]

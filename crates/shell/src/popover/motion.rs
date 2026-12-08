@@ -16,7 +16,6 @@
 //! so a click lands on what is drawn under the pointer. While closing, the window is
 //! `WS_EX_TRANSPARENT`: clicks fall through to what is below, and the owner ignores keys.
 
-use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::time::Instant;
 
@@ -28,37 +27,17 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::animation::{frame, Phase};
 
+mod runs;
+
+#[cfg(test)]
+pub(crate) use runs::TestRun;
+pub(crate) use runs::{closing, running};
+use runs::{finish, is_id, next_id, store, take_open, with_run, Run};
+
 /// Timer id on an animated popover; the grid popup's one-shot icon timer is the only other one.
 pub(crate) const TIMER: usize = 0x7E55;
 /// Requested tick; the system timer resolution (about 15.6 ms) rounds it up.
 const TICK_MS: u32 = 10;
-
-struct Run {
-    hwnd: HWND,
-    /// Monotonic generation so a finishing tick never cleans up a newer run created re-entrantly.
-    id: u64,
-    phase: Phase,
-    /// The placed top-left in screen coordinates; open frames are offsets from it.
-    home: POINT,
-    /// Set on the first tick, which comes after the first paint (`WM_TIMER` is the lowest
-    /// priority message), so the slide never starts before there is something to show.
-    t0: Option<Instant>,
-    alpha: u8,
-}
-
-thread_local! {
-    /// At most Start and one popup animate at a time.
-    static RUNS: RefCell<[Option<Run>; 2]> = const { RefCell::new([None, None]) };
-    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
-}
-
-fn next_id() -> u64 {
-    NEXT_ID.with(|n| {
-        let id = n.get().wrapping_add(1);
-        n.set(id);
-        id
-    })
-}
 
 /// What a tick did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,24 +63,6 @@ pub(crate) fn enabled() -> bool {
         )
     };
     ok.is_ok() && on.as_bool()
-}
-
-fn with_run<R>(hwnd: HWND, f: impl FnOnce(&mut Option<Run>) -> R) -> Option<R> {
-    RUNS.with(|r| {
-        let mut r = r.borrow_mut();
-        let slot = r.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.hwnd == hwnd))?;
-        Some(f(slot))
-    })
-}
-
-/// Whether `hwnd` has an open or close animation in flight.
-pub(crate) fn running(hwnd: HWND) -> bool {
-    with_run(hwnd, |_| ()).is_some()
-}
-
-/// Whether `hwnd` is fading out.
-pub(crate) fn closing(hwnd: HWND) -> bool {
-    with_run(hwnd, |s| s.as_ref().is_some_and(|s| matches!(s.phase, Phase::Close { .. }))).unwrap_or(false)
 }
 
 /// Make `hwnd` layered (plus click-through), or plain again.
@@ -143,38 +104,6 @@ unsafe fn move_to(hwnd: HWND, p: POINT) {
 /// `hwnd` must be a live window of this thread, with no state borrow held (it sends `WM_PAINT`).
 unsafe fn repaint(hwnd: HWND) {
     let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
-}
-
-fn store_in(slots: &mut [Option<Run>; 2], run: Run) -> bool {
-    let mine = slots.iter().position(|s| s.as_ref().is_some_and(|s| s.hwnd == run.hwnd));
-    let Some(i) = mine.or_else(|| slots.iter().position(Option::is_none)) else { return false };
-    slots[i] = Some(run);
-    true
-}
-
-/// Remove `hwnd`'s run from `slots` only if its generation still matches `id`.
-fn finish_in(slots: &mut [Option<Run>; 2], hwnd: HWND, id: u64) -> bool {
-    let Some(slot) = slots.iter_mut().find(|s| s.as_ref().is_some_and(|r| r.hwnd == hwnd)) else {
-        return false;
-    };
-    if slot.as_ref().is_some_and(|r| r.id == id) {
-        *slot = None;
-        true
-    } else {
-        false
-    }
-}
-
-fn store(run: Run) -> bool {
-    RUNS.with(|r| store_in(&mut r.borrow_mut(), run))
-}
-
-fn finish(hwnd: HWND, id: u64) -> bool {
-    RUNS.with(|r| finish_in(&mut r.borrow_mut(), hwnd, id))
-}
-
-fn is_id(hwnd: HWND, id: u64) -> bool {
-    with_run(hwnd, |s| s.as_ref().is_some_and(|r| r.id == id)).unwrap_or(false)
 }
 
 /// Prepare the hidden, placed popover `hwnd` to open with a slide from the bar on `edge` over
@@ -303,79 +232,24 @@ pub(crate) unsafe fn stop(hwnd: HWND) {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct TestRun {
-    hwnd: HWND,
-    id: u64,
-}
-
-#[cfg(test)]
-impl TestRun {
-    pub(crate) fn open(hwnd: HWND) -> Self {
-        Self::start(hwnd, Phase::Open { edge: Edge::Bottom, travel: 16 })
+/// End `hwnd`'s open slide now, at its resting place and full opacity, so the owner can move or
+/// resize it. A close fade is left to run. True when a slide was running.
+///
+/// # Safety
+///
+/// `hwnd` must be a live window of this thread, with no state borrow held (moving it and
+/// changing its style send messages).
+pub(crate) unsafe fn settle(hwnd: HWND) -> bool {
+    let Some(run) = take_open(hwnd) else { return false };
+    let _ = KillTimer(Some(hwnd), TIMER);
+    move_to(hwnd, run.home);
+    // The move sent messages: a close fade started then owns the layered, click-through styles.
+    if !running(hwnd) && IsWindow(Some(hwnd)).as_bool() {
+        layered(hwnd, false, false);
     }
-
-    pub(crate) fn close(hwnd: HWND) -> Self {
-        Self::start(hwnd, Phase::Close { from: 255 })
-    }
-
-    fn start(hwnd: HWND, phase: Phase) -> Self {
-        let id = next_id();
-        assert!(store(Run { hwnd, id, phase, home: POINT::default(), t0: None, alpha: 255 }));
-        Self { hwnd, id }
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestRun {
-    fn drop(&mut self) {
-        finish(self.hwnd, self.id);
-    }
+    true
 }
 
 #[cfg(test)]
 #[path = "motion_profile.rs"]
 mod motion_profile;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(hwnd: HWND, id: u64, phase: Phase) -> Run {
-        Run { hwnd, id, phase, home: POINT::default(), t0: None, alpha: 255 }
-    }
-
-    #[test]
-    fn running_ends_when_this_windows_run_finishes() {
-        let start = HWND(0x10 as *mut c_void);
-        let popup = HWND(0x20 as *mut c_void);
-        assert!(store(run(start, 1, Phase::Open { edge: Edge::Bottom, travel: 40 })));
-        assert!(store(run(popup, 2, Phase::Close { from: 255 })));
-        assert!(running(start));
-        assert!(finish(start, 1));
-        assert!(!running(start));
-        assert!(running(popup));
-        assert!(finish(popup, 2));
-    }
-
-    #[test]
-    fn finish_clears_only_the_matching_run_generation() {
-        let a = HWND(0x10 as *mut c_void);
-        let b = HWND(0x20 as *mut c_void);
-        let open = Phase::Open { edge: Edge::Bottom, travel: 40 };
-        let close = Phase::Close { from: 255 };
-        let mut slots = [None, None];
-        assert!(store_in(&mut slots, run(a, 1, open)));
-        assert!(store_in(&mut slots, run(b, 2, open)));
-        // Re-entrant dismissal replaces `a`'s open run with a newer close run.
-        assert!(store_in(&mut slots, run(a, 3, close)));
-        // The finishing open tick (id 1) must not clear the close run (id 3).
-        assert!(!finish_in(&mut slots, a, 1));
-        assert!(slots[0].as_ref().is_some_and(|r| r.hwnd == a && r.id == 3));
-        // The close run itself finishes cleanly, leaving `b` untouched.
-        assert!(finish_in(&mut slots, a, 3));
-        assert!(!finish_in(&mut slots, a, 3));
-        assert!(slots[1].as_ref().is_some_and(|r| r.hwnd == b && r.id == 2));
-        assert!(finish_in(&mut slots, b, 2));
-    }
-}
