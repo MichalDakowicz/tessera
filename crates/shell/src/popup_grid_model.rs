@@ -1,12 +1,18 @@
 //! Grid popup pages, activation, and navigation state.
 
-use tessera_core::{Grid, Slot};
+use std::path::Path;
+
+use tessera_core::{FolderOpen, Grid, Slot};
 
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)] // Folder pages: grid units 13 and 14.
 pub enum FolderContents {
     Loading,
-    Loaded { items: Vec<Slot>, limited: bool },
+    #[allow(dead_code)] // Folder pages (grid unit 14).
+    Loaded {
+        items: Vec<Slot>,
+        limited: bool,
+    },
+    #[allow(dead_code)] // Folder pages (grid unit 14).
     Unavailable,
 }
 
@@ -14,11 +20,7 @@ pub enum FolderContents {
 pub enum PageKind {
     Grid,
     Group,
-    #[allow(dead_code)] // Built by grid unit 13.
-    Folder {
-        path: String,
-        contents: FolderContents,
-    },
+    Folder { path: String, contents: FolderContents },
 }
 
 /// Holds raw slots; unit 7 builds label, target, kind and icon source at open.
@@ -53,7 +55,6 @@ pub enum Activation {
 #[derive(Debug, Default)]
 pub struct Model {
     pages: Vec<Page>,
-    #[allow(dead_code)] // Counted by `open_folder` (grid unit 13).
     next_folder_token: u64,
 }
 
@@ -106,7 +107,6 @@ impl Model {
     pub fn has_back(&self) -> bool {
         self.pages.len() > 1
     }
-    #[allow(dead_code)] // Folder routing (grid unit 13).
     pub fn close(&mut self) {
         self.pages.clear();
     }
@@ -119,8 +119,15 @@ impl Model {
         }
     }
 
+    /// A model whose only page is the contents of folder `path`, named `label`, with no Back:
+    /// a bar pin, a group row or a More row opened it.
+    pub fn open_root_folder(label: String, path: String) -> Self {
+        let mut model = Self::default();
+        model.open_folder(label, path, false, None);
+        model
+    }
+
     /// Open a folder page either from the current page or as a new root.
-    #[allow(dead_code)] // Folder routing (grid unit 13).
     pub fn open_folder(&mut self, label: String, path: String, with_back: bool, source_index: Option<usize>) -> u64 {
         self.next_folder_token = self.next_folder_token.checked_add(1).expect("folder token exhausted");
         let token = self.next_folder_token;
@@ -178,6 +185,14 @@ impl Model {
         let Some(slot) = page.slots.get(index).filter(|s| actionable(s, &page.kind)).cloned() else {
             return Activation::None;
         };
+        // A folder set to show its contents opens its page under Back. Entries of a folder page
+        // always open: a subfolder in Explorer, with no recursive scan.
+        if let Some((label, path)) = contents_folder(&slot).filter(|_| !matches!(page.kind, PageKind::Folder { .. })) {
+            let parent = self.page_mut().unwrap();
+            parent.focus = parent.focus.or(Some(Focus::Tile(index)));
+            self.open_folder(label, path, true, None);
+            return Activation::PageChanged;
+        }
         if let Slot::Group { label, items } = slot {
             // Back brings this page back as it was: a click keeps the keyboard focus where it
             // is; only a page with none focuses the group it opened.
@@ -200,6 +215,19 @@ impl Model {
             Activation::Launch(slot)
         }
     }
+}
+
+/// The name and path of `slot` when it is a folder set to show its contents: its label, else its
+/// path's last component, as its tile names it.
+pub fn contents_folder(slot: &Slot) -> Option<(String, String)> {
+    let Slot::Folder { path, label, open: FolderOpen::Contents } = slot else { return None };
+    Some((folder_label(path, label.as_deref()), path.clone()))
+}
+
+/// What a folder's page and tile are called: its label, else its path's last component.
+pub fn folder_label(path: &str, label: Option<&str>) -> String {
+    let stem = || Path::new(path).file_stem().map_or_else(|| path.into(), |s| s.to_string_lossy().into_owned());
+    label.filter(|l| !l.is_empty()).map_or_else(stem, str::to_owned)
 }
 
 #[cfg(test)]

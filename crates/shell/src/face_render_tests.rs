@@ -56,6 +56,7 @@ fn pinned_app_with_no_windows_has_no_plate_or_pill() {
             local: None,
             synced: false,
             items: Vec::new(),
+            contents: false,
         });
         s.invalidate_layout();
     });

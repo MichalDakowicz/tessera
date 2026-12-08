@@ -3,6 +3,7 @@
 
 use super::*;
 use popup_grid::GridPopup;
+use popup_grid_model::Model;
 use popup_open::{is_popup_open, open_mode, OpenMode, Opening};
 use popup_window::{Body, Placing};
 
@@ -16,14 +17,40 @@ use popup_window::{Body, Placing};
 /// `bar` must be the live bar window on the COM/GDI+-initialized UI thread, with no STATE borrow
 /// held.
 pub(crate) unsafe fn show_grid(bar: HWND, index: usize, at: Kind, button: RECT) {
+    show(bar, Kind::Grid(index), (at, button), |s| s.cfg.grids.get(index).map(Model::open_grid));
+}
+
+/// Open the contents page of folder `path`, named `label`, for `opener` (a folder pin, or the
+/// group pin whose row it is), anchored as `show_grid` is. Nothing opens when the pins were built
+/// again since `generation`, when they were read. A click on the folder pin whose page is open
+/// closes it.
+///
+/// # Safety
+///
+/// As `show_grid`.
+pub(crate) unsafe fn show_folder(bar: HWND, opener: Kind, (at, button): (Kind, RECT), folder: Folder) {
+    let Folder { label, path, generation } = folder;
+    show(bar, opener, (at, button), move |s| {
+        (s.pins_generation == generation).then(|| Model::open_root_folder(label, path))
+    });
+}
+
+/// A folder to open the contents page of, as read at pin generation `generation`.
+pub(crate) struct Folder {
+    pub label: String,
+    pub path: String,
+    pub generation: u64,
+}
+
+unsafe fn show(bar: HWND, opener: Kind, (at, button): (Kind, RECT), model: impl FnOnce(&State) -> Option<Model>) {
     let Some(_opening) = Opening::begin() else { return };
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
     let was_replacing = is_popup_open(previous);
     crate::pointer::hide_tip();
     let open = was_replacing
-        .then(|| STATE.with(|s| s.borrow().popup_grid.as_ref().map(|g| (g.index, s.borrow().popup_anchor))))
+        .then(|| STATE.with(|s| s.borrow().popup_grid.as_ref().map(|g| (g.opener, s.borrow().popup_anchor))))
         .flatten();
-    if click(open, index, button) == Click::Close {
+    if click(open, opener, button) == Click::Close {
         // Escape's path: the app that had the focus gets it back.
         popup::cancel(previous);
         return;
@@ -31,9 +58,9 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, at: Kind, button: RECT) 
     let (edge, work) = popup_window::anchor_area(bar);
     let Some((look, mut grid, generation)) = STATE.with(|s| {
         let s = s.borrow();
-        let grid = s.cfg.grids.get(index)?;
+        let model = model(&s)?;
         let look = Look::new(&s);
-        let grid = GridPopup::new(index, grid, &look.st.m, available(work, look.st.m.gap));
+        let grid = GridPopup::open(opener, model, &look.st.m, available(work, look.st.m.gap));
         Some((look, Box::new(grid), s.pins_generation))
     }) else {
         return;
@@ -63,10 +90,10 @@ enum Click {
     Close,
 }
 
-/// `open` is the grid and anchor of the live popup, if it is a grid popup. The same button again
-/// closes it; any other button, or another kind of popup, is replaced by the grid's own.
-fn click(open: Option<(usize, RECT)>, index: usize, button: RECT) -> Click {
-    if open == Some((index, button)) {
+/// `open` is the opener and anchor of the live popup, if it is a grid or folder popup. The same
+/// button again closes it; any other button, or another kind of popup, is replaced by the new one.
+fn click(open: Option<(Kind, RECT)>, opener: Kind, button: RECT) -> Click {
+    if open == Some((opener, button)) {
         Click::Close
     } else {
         Click::Open
@@ -94,10 +121,16 @@ mod tests {
     #[test]
     fn the_same_button_closes_and_any_other_replaces() {
         let at = rect(100, 600, 140, 640);
-        assert_eq!(click(Some((2, at)), 2, at), Click::Close);
-        assert_eq!(click(Some((2, at)), 3, rect(150, 600, 190, 640)), Click::Open, "another grid");
-        assert_eq!(click(Some((2, at)), 2, rect(150, 600, 190, 640)), Click::Open, "the button moved");
-        assert_eq!(click(None, 2, at), Click::Open, "a row popup or none is open");
+        let (grid, other) = (Kind::Grid(2), rect(150, 600, 190, 640));
+        assert_eq!(click(Some((grid, at)), grid, at), Click::Close);
+        assert_eq!(click(Some((grid, at)), Kind::Grid(3), other), Click::Open, "another grid");
+        assert_eq!(click(Some((grid, at)), grid, other), Click::Open, "the button moved");
+        assert_eq!(click(None, grid, at), Click::Open, "a row popup or none is open");
+        // A folder pin's page closes the same way, and is not the grid of the same number.
+        let folder = Kind::Pin(2);
+        assert_eq!(click(Some((folder, at)), folder, at), Click::Close);
+        assert_eq!(click(Some((folder, at)), grid, at), Click::Open);
+        assert_eq!(click(Some((grid, at)), folder, at), Click::Open);
     }
 
     #[test]

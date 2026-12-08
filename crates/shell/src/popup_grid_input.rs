@@ -7,10 +7,14 @@ use super::*;
 use popup_grid::BACK;
 use popup_grid_state::{key_move, launch_path};
 
-/// The tile under client point `p` that can be activated, or `BACK` on the Back row.
+/// The tile under client point `p` that can be activated, or `BACK` on the Back row. A folder
+/// page opened from the bar names its folder in that row, which does nothing.
 fn hit_in(s: &State, p: POINT) -> Option<usize> {
     let (g, l) = (s.popup_grid.as_ref()?, s.popup_look.as_ref()?);
     if g.layout.hit_back(&l.st.m, p) {
+        if !g.model.has_back() {
+            return None;
+        }
         return Some(BACK);
     }
     g.layout.hit(&l.st.m, p, |i| g.items.get(i).and_then(Option::as_ref).is_some_and(|t| t.enabled))

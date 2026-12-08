@@ -72,6 +72,7 @@ fn more_with_popup_rows_swaps_popups() {
         local: None,
         synced: false,
         items: vec![],
+        contents: false,
     };
     STATE.with(|s| {
         let mut s = s.borrow_mut();

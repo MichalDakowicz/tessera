@@ -51,13 +51,13 @@ fn item(slot: &Slot, enabled: bool) -> Option<Item> {
     Some(Item { label: label.chars().take(LABEL_MAX).collect(), source, enabled })
 }
 
-/// The page's tiles up to its last filled slot; None is a hole. A group page with none keeps one
-/// hole, so its empty message has a cell to show in.
+/// The page's tiles up to its last filled slot; None is a hole. A group or folder page with none
+/// keeps one hole, so its message has a cell to show in.
 pub(crate) fn page_items(model: &Model) -> Vec<Option<Item>> {
     let Some(page) = model.page() else { return vec![] };
     let slots = &page.slots[..page.extent()];
     let mut items: Vec<_> = slots.iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
-    if items.is_empty() && page.kind == PageKind::Group {
+    if items.is_empty() && matches!(page.kind, PageKind::Group | PageKind::Folder { .. }) {
         items.push(None);
     }
     items
@@ -71,9 +71,10 @@ thread_local! {
 }
 
 pub(crate) struct GridPopup {
-    /// The configured grid this shows (`Kind::Grid(index)` on the bar): a click on its button
-    /// again closes it.
-    pub index: usize,
+    /// The bar button this popup stands for: `Kind::Grid` for a configured grid, `Kind::Pin` for a
+    /// folder pin's contents or a group's folder row. A click on a grid or folder pin whose popup
+    /// is open at the same anchor closes it.
+    pub opener: Kind,
     /// Names this popup's content: an icon lookup made for another one is dropped. Unique per
     /// popup; a page change must take a new one (`next_epoch`).
     pub epoch: u64,
@@ -105,13 +106,20 @@ pub(crate) fn next_epoch() -> u64 {
 impl GridPopup {
     /// The popup for configured grid `index` in a client area of at most `available`, with no
     /// icons loaded.
+    #[cfg(test)]
     pub(crate) fn new(index: usize, grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
-        let model = Model::open_grid(grid);
+        Self::open(Kind::Grid(index), Model::open_grid(grid), m, available)
+    }
+
+    /// The popup for `opener` showing the page `model` opened on, with no icons loaded: a grid's
+    /// tiles, or a folder's page under its name.
+    pub(crate) fn open(opener: Kind, model: Model, m: &popover::Px, available: (i32, i32)) -> GridPopup {
         let items = page_items(&model);
         let extent = items.len();
-        let layout = Layout::new(m, columns(&model), extent, available);
+        let layout = Layout::paged(m, columns(&model), extent, available, popup_grid_page::header(&model, m));
+        let title = popup_grid_page::title(&model);
         let mut popup = GridPopup {
-            index,
+            opener,
             epoch: next_epoch(),
             model,
             layout,
@@ -123,7 +131,7 @@ impl GridPopup {
             anchor: None,
             available,
             area: None,
-            title: String::new(),
+            title,
         };
         popup.settle_focus();
         popup

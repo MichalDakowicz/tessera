@@ -61,6 +61,7 @@ mod pins;
 mod pointer;
 mod popover;
 mod popup;
+mod popup_folder;
 mod popup_grid;
 mod popup_grid_icons;
 mod popup_grid_input;
@@ -158,6 +159,8 @@ struct Pin {
     synced: bool,
     /// Group slots only: items shown in the popup.
     items: Vec<Pin>,
+    /// A folder set to show its contents: a click opens its page rather than File Explorer.
+    contents: bool,
 }
 
 struct State {
@@ -181,6 +184,8 @@ struct State {
     popup_hwnd: HWND,
     /// The button that anchored the current popup, in screen coordinates.
     popup_anchor: RECT,
+    /// That button's kind, to anchor a popup that replaces this one to it.
+    popup_kind: Option<Kind>,
     /// The application window that was active when the popup opened; row clicks toggle against it.
     popup_prev: HWND,
     /// The foreground window and its owner, for Escape to hand focus back safely.
@@ -262,6 +267,7 @@ thread_local! {
         popup: None,
         popup_hwnd: HWND::default(),
         popup_anchor: RECT::default(),
+        popup_kind: None,
         popup_prev: HWND::default(),
         popup_focus: focus::Saved::NONE,
         popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },
