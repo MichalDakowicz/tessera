@@ -5,6 +5,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
+- Draws the Square style scroll thumb in Start flush against the outline
 - Keeps an open popup or Start menu the same size when the backdrop switches to Solid
 - Draws taskbar buttons like Windows 11: focused plate, accent pill, stacked plate for groups
 - Draws the bar's edge line in the Windows 11 colour with the Windows button look
