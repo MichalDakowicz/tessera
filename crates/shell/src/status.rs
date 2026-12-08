@@ -1,44 +1,25 @@
 //! The status sources' lifecycle on the UI thread: which sources the config wants watched,
 //! registering and removing them on start, reload and shutdown, and draining `WM_STATUS` into
-//! fresh reads. `status_publish.rs` puts the reads on the bar. Unit tested in `status_tests.rs`.
+//! fresh reads (`status/read.rs`, with the wheel). `status_publish.rs` puts the reads on the bar.
+//! Unit tested in `status_tests.rs`.
 
 use std::cell::{Cell, RefCell};
 
 use super::*;
-use crate::status_publish::{publish, sync_mask};
+use crate::status_publish::{sync_mask, wanted, Live};
 use crate::status_signal::{Sink, Source, SIGNAL};
 use crate::status_watch::{pass, Boxed, Watches, ALL_DIRTY};
 
-/// Which status items have a live source; Notifications needs none.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(crate) struct Live {
-    pub volume: bool,
-    pub network: bool,
-    /// Watched, and the last read found a system battery.
-    pub battery: bool,
-}
-
-/// The items that get a cell: enabled in config and, except Notifications, with a live source.
-pub(crate) fn effective(cfg: &tessera_core::Status, live: Live) -> StatusMask {
-    use crate::status_layout::StatusItem as I;
-    [(I::Volume, cfg.volume && live.volume), (I::Network, cfg.network && live.network)]
-        .into_iter()
-        .chain([(I::Battery, cfg.battery && live.battery), (I::Notifications, cfg.notifications)])
-        .filter(|&(_, on)| on)
-        .fold(StatusMask::EMPTY, |m, (item, _)| m.with(item))
-}
-
-/// Whether each source should be watched. Audio and network need the UI thread's STA; power
-/// arrives as window messages and does not.
-pub(crate) fn wanted(cfg: &tessera_core::Status, sta: bool) -> [bool; 3] {
-    [cfg.volume && sta, cfg.network && sta, cfg.battery]
-}
+mod read;
+use read::refresh;
+pub(crate) use read::wheel;
 
 struct Life {
     sta: bool,
     watches: Watches,
     battery: bool,
-    /// Per source: a read is running (it may pump), and the bits that arrived meanwhile.
+    /// Per source: a read or wheel holds the watch (it may pump), and the bits that arrived
+    /// meanwhile.
     reading: [bool; 3],
     again: [u32; 3],
     /// The bar's `WM_DESTROY` ran `stop`: nothing attaches, publishes or touches the bar again.
@@ -125,9 +106,12 @@ unsafe fn attach(bar: HWND, source: Source) {
 ///
 /// UI thread, no borrow held: registration calls into Windows services and may pump.
 unsafe fn open(source: Source, sink: Sink, bar: HWND) -> Option<Boxed> {
-    // The audio, network and power units (6, 7, 9) register their watchers here.
-    let _ = (source, sink, bar);
-    None
+    // The network and power units (7, 9) register their watchers here.
+    let _ = bar;
+    match source {
+        Source::Volume => crate::status_audio_com::open(sink),
+        Source::Network | Source::Power => None,
+    }
 }
 
 /// Retire `source`'s generation, unregister it and forget its snapshot.
@@ -149,43 +133,6 @@ pub(crate) unsafe fn on_signal(bar: HWND, wparam: WPARAM, lparam: LPARAM) -> LRE
         refresh(bar, source, dirty);
     }
     LRESULT(0)
-}
-
-/// Read `source` and publish what changed. A wake dispatched while a read pumps waits for that
-/// read to end, and a read whose generation was retired meanwhile is dropped unpublished.
-unsafe fn refresh(bar: HWND, source: Source, mut dirty: u32) {
-    if dirty == 0 {
-        return;
-    }
-    let i = source as usize;
-    let nested = LIFE.with(|l| {
-        let mut l = l.borrow_mut();
-        l.again[i] |= dirty;
-        std::mem::replace(&mut l.reading[i], true)
-    });
-    if nested {
-        return;
-    }
-    loop {
-        LIFE.with(|l| l.borrow_mut().again[i] = 0);
-        let Some((mut w, generation)) = LIFE.with(|l| l.borrow_mut().watches.lend(source)) else { break };
-        let reading = w.read(dirty);
-        let back = LIFE.with(|l| l.borrow_mut().watches.restore(source, w, generation));
-        match back {
-            Ok(()) => {
-                if let crate::status_watch::Reading::Battery(b) = &reading {
-                    LIFE.with(|l| l.borrow_mut().battery = b.is_some());
-                }
-                publish(bar, reading);
-            }
-            Err(stale) => drop(stale),
-        }
-        dirty = LIFE.with(|l| l.borrow().again[i]);
-        if dirty == 0 {
-            break;
-        }
-    }
-    LIFE.with(|l| l.borrow_mut().reading[i] = false);
 }
 
 /// Shutdown, from the bar's `WM_DESTROY`: no wake reaches the window any more, every

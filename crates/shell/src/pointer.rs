@@ -108,6 +108,7 @@ pub(crate) unsafe fn moved(hwnd: HWND, h: Option<Kind>, p: POINT, wparam: WPARAM
     let changed = a.hover != b.hover;
     if changed {
         tooltip::hide();
+        status_wheel::hovered(a.hover, b.hover);
     }
     let within = inside(&client_rect(hwnd), p);
     let ask = track::with(|t| t.moved(changed, b.hover.is_some(), within));

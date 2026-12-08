@@ -57,12 +57,18 @@ crates/shell   tessera.exe, the resident process.
   status_tip_tests.rs  status tooltip text unit tests
   status_font.rs  shared status glyph font (Fluent or MDL2 by coverage) and cell glyph paint
   status_actions.rs  status cell clicks: Quick Settings or Notification Center, right-click entries
-  status.rs      status source lifecycle: watched sources per config, reconcile on reload, WM_STATUS reads
+  status.rs      status source lifecycle: register per config, reconcile on reload, shutdown
+  status/read.rs  WM_STATUS reads and wheel nudges: one claim per source, wakes queued meanwhile
+  status/read/tests.rs  wake during a wheel and wheel during a read unit tests
   status_tests.rs  status lifecycle, effective mask and snapshot store unit tests
   status_signal.rs  cross-thread status wake: generations, dirty bits, pending gate, WM_STATUS post
   status_signal_tests.rs  status wake coalescing, stale generation, failed post and COM sink tests
   status_watch.rs  status source registrations: slots, generation order on add, remove and shutdown
-  status_publish.rs  status reads onto the bar: snapshot compare, cell repaint, mask, glyph font
+  status_publish.rs  status reads onto the bar: snapshot compare, cell repaint, mask, glyph font; wanted and effective rules
+  status_audio.rs  volume source: default endpoint binding, rebind on failure, wheel nudge
+  status_audio_com.rs  Core Audio enumerator, endpoint volume and their signal-only callbacks
+  status_audio_tests.rs  volume binding, endpoint switch, invalidation and wheel unit tests
+  status_wheel.rs  mouse wheel over the Volume cell: detent accumulation, 2-point steps
   bar_layout.rs  cached window groups and client-space geometry for bar paint and input
   bar_paint_bench.rs  offscreen release benchmark for repeated bar paints
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
@@ -298,8 +304,8 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #79):
 Not honoured by the shell yet. Do not claim these work:
 
 - Keyboard movement in More (rows take the mouse and Escape only).
-- Status area: only the Notification Center button shows. Volume, network and battery have
-  cells, glyphs and clicks but no Windows sources yet, so they stay hidden.
+- Status area: Volume (live level, mute, wheel) and Notification Center show. Network and
+  battery have cells, glyphs and clicks but no Windows sources yet, so they stay hidden.
 
 Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
 bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk search index.

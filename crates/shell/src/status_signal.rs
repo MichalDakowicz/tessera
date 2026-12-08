@@ -69,7 +69,6 @@ pub(crate) struct Sink {
     pub generation: u32,
 }
 
-#[allow(dead_code)] // Raised by the audio and network callbacks (units 6, 7).
 impl Sink {
     /// Mark `bits` dirty and wake the bar once. Safe to call on any thread, at any time.
     pub(crate) fn raise(self, bits: u32) {

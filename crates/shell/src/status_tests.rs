@@ -4,7 +4,7 @@ use std::rc::Rc;
 use super::*;
 use crate::status_glyph::{Battery, Status, Volume};
 use crate::status_layout::StatusItem;
-use crate::status_publish::{font_op, store, FontOp};
+use crate::status_publish::{effective, font_op, store, FontOp};
 use crate::status_signal::Signal;
 use crate::status_watch::{Reading, Watch};
 

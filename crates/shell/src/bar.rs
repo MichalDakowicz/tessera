@@ -74,9 +74,11 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
+            status_wheel::reset();
             pointer::left(hwnd);
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => status_wheel::on_wheel(hwnd, wparam, lparam),
         WM_LBUTTONDOWN => {
             let down = hit(hwnd, lparam);
             pointer::pressed(hwnd, down);
