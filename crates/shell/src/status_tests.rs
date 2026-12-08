@@ -99,10 +99,92 @@ fn a_current_read_puts_its_watch_back() {
     let v = w.begin(Source::Volume);
     w.install(v, fake(signal, v, &log));
     let (lent, generation) = w.lend(Source::Volume).unwrap();
-    assert!(!w.is_live(Source::Volume));
+    // Lent, it stays live: a mask sync during the read keeps its cell.
+    assert!(w.is_live(Source::Volume));
+    assert!(w.lend(Source::Volume).is_none());
     assert!(w.restore(Source::Volume, lent, generation).is_ok());
     assert!(w.is_live(Source::Volume));
     assert!(log.borrow().is_empty());
+}
+
+/// Run a reconcile pass over `w` that records attaches and drops detached watches.
+fn pass_over(w: &RefCell<Watches>, want: [bool; 3], stop_at: Option<Source>) -> (bool, Vec<Source>) {
+    let (stop, attached) = (std::cell::Cell::new(false), RefCell::new(vec![]));
+    let done = pass(
+        want,
+        |s| w.borrow().is_live(s),
+        || stop.get(),
+        |s, on| {
+            if on {
+                attached.borrow_mut().push(s);
+            } else {
+                drop(w.borrow_mut().detach(s));
+            }
+            // The step pumped into the bar's WM_DESTROY.
+            stop.set(stop.get() || stop_at == Some(s));
+        },
+    );
+    (done, attached.into_inner())
+}
+
+#[test]
+fn a_reload_while_a_read_pumps_leaves_the_lent_watch_registered_once() {
+    let (signal, w, log) = setup();
+    let w = RefCell::new(w);
+    let v = w.borrow().begin(Source::Volume);
+    w.borrow_mut().install(v, fake(signal, v, &log));
+    let (lent, generation) = w.borrow_mut().lend(Source::Volume).unwrap();
+    // A DPI change or Explorer restart reconciles while the read pumps.
+    assert_eq!(pass_over(&w, [true, false, false], None), (true, vec![]));
+    assert!(w.borrow_mut().restore(Source::Volume, lent, generation).is_ok());
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn disabling_a_source_while_its_read_pumps_unregisters_it_after_the_read() {
+    let (signal, w, log) = setup();
+    let w = RefCell::new(w);
+    let v = w.borrow().begin(Source::Volume);
+    w.borrow_mut().install(v, fake(signal, v, &log));
+    let (lent, generation) = w.borrow_mut().lend(Source::Volume).unwrap();
+    assert_eq!(pass_over(&w, [false; 3], None), (true, vec![]));
+    assert!(!w.borrow().is_live(Source::Volume));
+    let stale = w.borrow_mut().restore(Source::Volume, lent, generation).err();
+    drop(stale);
+    assert_eq!(*log.borrow(), ["drop Volume retired=true"]);
+    assert!(!w.borrow().is_live(Source::Volume));
+}
+
+#[test]
+fn shutdown_while_a_read_pumps_unregisters_it_after_the_read() {
+    let (signal, mut w, log) = setup();
+    let p = w.begin(Source::Power);
+    w.install(p, fake(signal, p, &log));
+    let (lent, generation) = w.lend(Source::Power).unwrap();
+    assert!(w.stop_all().iter().all(Option::is_none));
+    drop(w.restore(Source::Power, lent, generation).err());
+    assert_eq!(*log.borrow(), ["drop Power retired=true"]);
+    assert!(!w.is_live(Source::Power));
+}
+
+#[test]
+fn a_reconcile_stops_at_the_step_that_destroyed_the_bar() {
+    let (_, w, _) = setup();
+    let w = RefCell::new(w);
+    assert_eq!(pass_over(&w, [true; 3], Some(Source::Volume)), (false, vec![Source::Volume]));
+    assert_eq!(pass_over(&w, [true; 3], None), (true, Source::ALL.to_vec()));
+}
+
+#[test]
+fn a_stopped_bar_gets_no_mask_or_font() {
+    LIFE.with(|l| l.borrow_mut().stopped = true);
+    STATE.with(|s| s.borrow_mut().cfg.taskbar.status.notifications = true);
+    // SAFETY: stopped, sync_mask returns before any Windows call.
+    assert!(!unsafe { sync_mask(HWND::default()) });
+    STATE.with(|s| assert_eq!(s.borrow().status.mask, StatusMask::EMPTY));
+    // SAFETY: as above, reconcile's pass ends before any step.
+    unsafe { reconcile(HWND::default()) };
+    assert!(!RECONCILING.get() && !RECONCILE_AGAIN.get());
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! press and hover, tooltip, the shared glyph font).
 
 use super::*;
-use crate::status::{effective, live};
+use crate::status::{effective, live, stopped};
 use crate::status_font::GlyphFont;
 use crate::status_layout::StatusItem;
 use crate::status_signal::Source;
@@ -80,9 +80,12 @@ pub(crate) fn forget(source: Source) {
 ///
 /// # Safety
 ///
-/// `bar` is the live bar on the UI thread with no `STATE` borrow held: hiding the tip sends
-/// messages.
+/// `bar` is the bar on the UI thread with no `STATE` borrow held: hiding the tip sends
+/// messages. After `status::stop` it does nothing.
 pub(crate) unsafe fn sync_mask(bar: HWND) -> bool {
+    if stopped() {
+        return false;
+    }
     let live = live();
     let Some((dpi, op)) = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -99,6 +102,9 @@ pub(crate) unsafe fn sync_mask(bar: HWND) -> bool {
         return false;
     };
     pointer::hide_tip();
+    if stopped() {
+        return true; // The bar went while the tip hid: no font for it, nothing to invalidate.
+    }
     let old = match op {
         FontOp::Keep => GlyphFont::default(),
         FontOp::Make => {

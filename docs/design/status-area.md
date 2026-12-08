@@ -456,8 +456,12 @@ Implementation decisions (unit 5, event lifecycle), open for the owner to overtu
   reload, with no timer.
 - The wake is `WM_APP + 8`, the first code no tessera window uses (`+ 3` and `+ 5` to `+ 7`
   belong to Start, folder listing and grid popups), so a misrouted post can never be confused.
-- Each source keeps its generation and pending gate in one atomic word, so retiring a
-  generation also releases its gate in one store and a late callback cannot re-take it.
+- Each source keeps its generation, dirty bits and pending gate in one atomic word, so
+  retiring a generation also releases its gate and drops its bits in one store, and a late
+  callback can neither re-take the gate nor leave bits in the next generation.
+- A source lent to a read that pumps stays live: a reload or mask sync during the read leaves
+  it alone, and a disable or shutdown during the read unregisters it once the read returns.
+  After shutdown nothing attaches, publishes or touches the bar.
 - A mask change resets hover and press like a reload, hides the tooltip and makes or frees the
   glyph font. A snapshot change repaints only its cell and redraws a tooltip showing it.
 - The shell now pairs its successful `CoInitializeEx` with `CoUninitialize` at exit, after

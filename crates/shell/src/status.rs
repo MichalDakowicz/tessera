@@ -41,11 +41,13 @@ struct Life {
     /// Per source: a read is running (it may pump), and the bits that arrived meanwhile.
     reading: [bool; 3],
     again: [u32; 3],
+    /// The bar's `WM_DESTROY` ran `stop`: nothing attaches, publishes or touches the bar again.
+    stopped: bool,
 }
 
 thread_local! {
     static LIFE: RefCell<Life> = const {
-        RefCell::new(Life { sta: false, watches: Watches::new(&SIGNAL), battery: false, reading: [false; 3], again: [0; 3] })
+        RefCell::new(Life { sta: false, watches: Watches::new(&SIGNAL), battery: false, reading: [false; 3], again: [0; 3], stopped: false })
     };
     /// A reconcile is running; one asked for meanwhile runs after it.
     static RECONCILING: Cell<bool> = const { Cell::new(false) };
@@ -57,6 +59,11 @@ thread_local! {
 pub(crate) fn start(bar: HWND, sta: bool) {
     SIGNAL.set_bar(bar.0 as isize);
     LIFE.with(|l| l.borrow_mut().sta = sta);
+}
+
+/// Whether `stop` ran. Checked after every call that may pump.
+pub(crate) fn stopped() -> bool {
+    LIFE.with(|l| l.borrow().stopped)
 }
 
 /// Which sources are live now.
@@ -85,13 +92,11 @@ pub(crate) unsafe fn reconcile(bar: HWND) {
     loop {
         let sta = LIFE.with(|l| l.borrow().sta);
         let want = STATE.with(|s| wanted(&s.borrow().cfg.taskbar.status, sta));
-        for source in Source::ALL {
-            let live = LIFE.with(|l| l.borrow().watches.is_live(source));
-            match (want[source as usize], live) {
-                (true, false) => attach(bar, source),
-                (false, true) => detach(source),
-                _ => {}
-            }
+        let is_live = |source| LIFE.with(|l| l.borrow().watches.is_live(source));
+        let done = pass(want, is_live, stopped, |source, on| if on { attach(bar, source) } else { detach(source) });
+        if !done {
+            RECONCILE_AGAIN.set(false);
+            break;
         }
         sync_mask(bar);
         if !RECONCILE_AGAIN.replace(false) {
@@ -101,6 +106,27 @@ pub(crate) unsafe fn reconcile(bar: HWND) {
     RECONCILING.set(false);
 }
 
+/// One reconcile pass: attach (`true`) each wanted source that is not live and detach (`false`)
+/// each live one no longer wanted. Every step may pump into the bar's `WM_DESTROY`, so the pass
+/// ends as soon as `stopped` says so. Returns whether it finished with the bar still up.
+pub(crate) fn pass(
+    want: [bool; 3],
+    live: impl Fn(Source) -> bool,
+    stopped: impl Fn() -> bool,
+    mut act: impl FnMut(Source, bool),
+) -> bool {
+    for source in Source::ALL {
+        if stopped() {
+            return false;
+        }
+        let on = want[source as usize];
+        if on != live(source) {
+            act(source, on);
+        }
+    }
+    !stopped()
+}
+
 /// Register `source`, then seed its snapshot so a change during registration is not missed.
 unsafe fn attach(bar: HWND, source: Source) {
     let sink = LIFE.with(|l| l.borrow().watches.begin(source));
@@ -108,7 +134,8 @@ unsafe fn attach(bar: HWND, source: Source) {
     let ok = watch.is_some();
     let spare = LIFE.with(|l| l.borrow_mut().watches.install(sink, watch));
     drop(spare);
-    if ok {
+    // A `stop` during registration retired the sink, so the new watch came back stale.
+    if ok && !stopped() {
         refresh(bar, source, ALL_DIRTY);
     }
 }
@@ -148,6 +175,9 @@ pub(crate) unsafe fn on_signal(bar: HWND, wparam: WPARAM, lparam: LPARAM) -> LRE
 /// Read `source` and publish what changed. A wake dispatched while a read pumps waits for that
 /// read to end, and a read whose generation was retired meanwhile is dropped unpublished.
 unsafe fn refresh(bar: HWND, source: Source, mut dirty: u32) {
+    if dirty == 0 {
+        return;
+    }
     let i = source as usize;
     let nested = LIFE.with(|l| {
         let mut l = l.borrow_mut();
@@ -190,6 +220,7 @@ pub(crate) unsafe fn stop() {
     SIGNAL.set_bar(0);
     let all = LIFE.with(|l| {
         let mut l = l.borrow_mut();
+        l.stopped = true;
         l.battery = false;
         l.watches.stop_all()
     });

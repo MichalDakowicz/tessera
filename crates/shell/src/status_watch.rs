@@ -34,19 +34,38 @@ pub(crate) const ALL_DIRTY: u32 = u32::MAX;
 
 pub(crate) type Boxed = Box<dyn Watch>;
 
+/// One source's registration: none, held here, or lent to a read that may pump. A lent
+/// source stays live, so a reconcile or a mask sync during the read leaves it alone.
+enum Slot {
+    Empty,
+    Held(Boxed),
+    Lent,
+}
+
+impl Slot {
+    /// Empty the slot, handing back a held watch to drop. A lent watch goes stale instead: its
+    /// generation was retired first, so `restore` refuses it.
+    fn take(&mut self) -> Option<Boxed> {
+        match std::mem::replace(self, Slot::Empty) {
+            Slot::Held(w) => Some(w),
+            _ => None,
+        }
+    }
+}
+
 /// The live registrations and the signal their sinks raise.
 pub(crate) struct Watches {
     signal: &'static Signal,
-    slots: [Option<Boxed>; 3],
+    slots: [Slot; 3],
 }
 
 impl Watches {
     pub(crate) const fn new(signal: &'static Signal) -> Self {
-        Self { signal, slots: [None, None, None] }
+        Self { signal, slots: [Slot::Empty, Slot::Empty, Slot::Empty] }
     }
 
     pub(crate) fn is_live(&self, source: Source) -> bool {
-        self.slots[source as usize].is_some()
+        !matches!(self.slots[source as usize], Slot::Empty)
     }
 
     /// The sink for a registration about to be made. Any older registration's wakes go stale.
@@ -58,20 +77,21 @@ impl Watches {
     /// in case it registered anything before failing. Returns a watch to drop with no borrow
     /// held: the one already in the slot (a nested registration won) or the stale new one.
     pub(crate) fn install(&mut self, sink: Sink, watch: Option<Boxed>) -> Option<Boxed> {
-        let slot = &mut self.slots[sink.source as usize];
+        let current = self.signal.generation(sink.source) == sink.generation;
         match watch {
             None => {
-                if self.signal.generation(sink.source) == sink.generation {
+                if current {
                     self.signal.renew(sink.source);
                 }
                 None
             }
-            Some(w) if self.signal.generation(sink.source) == sink.generation => slot.replace(w),
+            Some(w) if current => std::mem::replace(&mut self.slots[sink.source as usize], Slot::Held(w)).take(),
             stale => stale,
         }
     }
 
-    /// Retire the source's generation, then hand back its watch to drop (unregister).
+    /// Retire the source's generation, then hand back its watch to drop (unregister). A lent
+    /// watch is dropped by `restore` when its read ends.
     pub(crate) fn detach(&mut self, source: Source) -> Option<Boxed> {
         self.signal.renew(source);
         self.slots[source as usize].take()
@@ -79,26 +99,36 @@ impl Watches {
 
     /// Borrow the watch out for a read that may pump; `restore` puts it back.
     pub(crate) fn lend(&mut self, source: Source) -> Option<(Boxed, u32)> {
-        let w = self.slots[source as usize].take()?;
-        Some((w, self.signal.generation(source)))
+        let slot = &mut self.slots[source as usize];
+        match std::mem::replace(slot, Slot::Lent) {
+            Slot::Held(w) => Some((w, self.signal.generation(source))),
+            other => {
+                *slot = other;
+                None
+            }
+        }
     }
 
-    /// Return a lent watch. If its generation was retired during the read (the source was
-    /// disabled, maybe enabled again), it comes back to be dropped and its reading is stale.
+    /// Return a lent watch. If it was detached during the read (the source was disabled, maybe
+    /// enabled again, or the bar stopped), it comes back to be dropped and its reading is stale.
     pub(crate) fn restore(&mut self, source: Source, w: Boxed, generation: u32) -> Result<(), Boxed> {
         let slot = &mut self.slots[source as usize];
-        if self.signal.generation(source) != generation || slot.is_some() {
+        if !matches!(slot, Slot::Lent) {
             return Err(w);
         }
-        *slot = Some(w);
+        if self.signal.generation(source) != generation {
+            *slot = Slot::Empty;
+            return Err(w);
+        }
+        *slot = Slot::Held(w);
         Ok(())
     }
 
-    /// Shutdown: retire every generation, then hand back all watches to drop.
+    /// Shutdown: retire every generation, then hand back all held watches to drop.
     pub(crate) fn stop_all(&mut self) -> [Option<Boxed>; 3] {
         for source in Source::ALL {
             self.signal.renew(source);
         }
-        std::mem::take(&mut self.slots)
+        self.slots.each_mut().map(Slot::take)
     }
 }
