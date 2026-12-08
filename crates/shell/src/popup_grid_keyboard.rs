@@ -1,0 +1,73 @@
+//! Keyboard focus in the open grid popup: which key moves where, and moving the focus over the
+//! page's tiles and action row as a method on `GridPopup` (no window needed).
+
+use super::*;
+use popup_grid::{GridPopup, BACK};
+use popup_grid_model::Focus;
+use popup_grid_nav::{from_view, from_view_back, target, with_back, Move, Spot};
+
+/// Where keyboard focus went.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Nav {
+    pub old: Option<usize>,
+    pub new: Option<usize>,
+    /// The view scrolled to bring the new tile in; repaint it all.
+    pub scrolled: bool,
+}
+
+impl GridPopup {
+    /// Move keyboard focus by `mv`, show the ring and scroll the tile into view. Rows a page key
+    /// moves are those on screen.
+    pub(crate) fn navigate(&mut self, mv: Move) -> Nav {
+        let old = self.at();
+        self.ring = true;
+        let rows = self.layout.visible_slots().len().div_ceil(self.layout.cols);
+        let back = self.model.has_back();
+        let Some(page) = self.model.page() else { return Nav { old, new: old, scrolled: false } };
+        let (cols, len, ok) = (self.layout.cols, self.items.len(), |i| page.actionable(i));
+        let to = match (old, self.anchor) {
+            (Some(BACK), _) => with_back(cols, len, Spot::Back, mv, rows, ok),
+            (Some(i), _) if back => with_back(cols, len, Spot::Tile(i), mv, rows, ok),
+            // A scroll left nothing focused: go on from what is on screen, past Back on a page
+            // that has it.
+            (None, Some(anchor)) if back => from_view_back(cols, len, self.layout.visible_slots(), anchor, mv, ok),
+            (None, Some(anchor)) => from_view(cols, len, self.layout.visible_slots(), anchor, mv, ok).map(Spot::Tile),
+            _ => target(cols, len, old, mv, rows, ok).map(Spot::Tile),
+        };
+        let Some(to) = to else { return Nav { old, new: old, scrolled: false } };
+        let focus = match to {
+            Spot::Back => Focus::Back,
+            Spot::Tile(i) => Focus::Tile(i),
+        };
+        if let Some(page) = self.model.page_mut() {
+            page.focus = Some(focus);
+        }
+        let Spot::Tile(to) = to else { return Nav { old, new: Some(BACK), scrolled: false } };
+        let top = self.layout.top();
+        self.layout.reveal(to);
+        let scrolled = self.layout.top() != top;
+        if scrolled {
+            // The tiles moved under the pointer; its next move finds the new one.
+            (self.hover, self.down) = (None, None);
+            self.icons.evict(self.layout.visible_slots(), self.layout.cols);
+        }
+        Nav { old, new: Some(to), scrolled }
+    }
+}
+
+/// The navigation key for `vk`, with `shift` held.
+pub(crate) fn key_move(vk: u16, shift: bool) -> Option<Move> {
+    Some(match VIRTUAL_KEY(vk) {
+        VK_LEFT => Move::Left,
+        VK_RIGHT => Move::Right,
+        VK_UP => Move::Up,
+        VK_DOWN => Move::Down,
+        VK_HOME => Move::First,
+        VK_END => Move::Last,
+        VK_PRIOR => Move::PageUp,
+        VK_NEXT => Move::PageDown,
+        VK_TAB if shift => Move::Prev,
+        VK_TAB => Move::Next,
+        _ => return None,
+    })
+}

@@ -1,6 +1,7 @@
 //! Grid popup tiles, geometry from a configured grid and wheel scrolling.
 
 use super::*;
+use popup_grid_items::item;
 use popup_grid_state::Act;
 use tessera_core::WINDOWS;
 

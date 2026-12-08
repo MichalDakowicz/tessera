@@ -82,6 +82,7 @@ crates/shell   tessera.exe, the resident process.
   popover/motion/window.rs  window-style steps of a frame: layered style, constant alpha, move, repaint
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
+  popup_tests.rs  popup close claim unit tests
   popup_rows_input.rs  row popup hover, press, wheel and release handlers
   popup_rows_input_tests.rs  row popup release decision unit tests
   popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
@@ -98,14 +99,18 @@ crates/shell   tessera.exe, the resident process.
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_more.rs  list popup rows in order: hidden grids beside Start, pins, windows, grids beside the tray
   popup_grid_layout.rs  pure flyout tile geometry, reflow, scrolling and hit testing
+  popup_grid_layout/actions.rs  flyout action row and scroll thumb geometry
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
+  popup_grid_items.rs  grid popup tiles from page slots: label, icon source, enabled
   popup_grid_open.rs  opening a grid popup from a bar cell; the same cell again closes it
   popup_grid_input.rs  grid popup mouse, hover and key handlers
+  popup_grid_hit.rs  grid popup hit testing and the cells to repaint
   popup_grid_tip.rs  grid tile tooltip for clipped labels
   popup_grid_page.rs  group pages in the grid popup: show a page, Back, refit the window
   popup_grid_page_tests.rs  group page, Back and empty group unit tests
   popup_grid_state.rs  grid popup pointer, focus and activation state, no window needed
+  popup_grid_keyboard.rs  grid popup key mapping and keyboard focus movement
   popup_grid_nav.rs  pure keyboard movement over grid tiles
   popup_grid_nav_tests.rs  grid popup keyboard movement unit tests
   popup_grid_icons.rs  grid tile icons: fallbacks and a two-viewport cache with linear eviction
