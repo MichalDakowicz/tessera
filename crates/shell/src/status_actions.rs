@@ -74,7 +74,9 @@ unsafe fn launch(owner: HWND, uri: &str) -> bool {
 }
 
 /// Left click on `item`: close tessera's own transients, then open its panel, or its Settings
-/// page if the shell refuses the panel. The press already ended the capture and hid the tip.
+/// page if the shell refuses the panel. When the press found that panel open it already
+/// dismissed it, so the click closes it instead (see `status_panel`). The press already ended
+/// the capture and hid the tip.
 ///
 /// # Safety
 ///
@@ -82,10 +84,16 @@ unsafe fn launch(owner: HWND, uri: &str) -> bool {
 /// the popup and launching both pump messages.
 pub(crate) unsafe fn activate(bar: HWND, item: StatusItem) {
     pointer::hide_tip();
+    let p = panel(item);
+    if !status_panel::click_launches(p.uri) {
+        return;
+    }
     // A launch owns the foreground next, so the popup goes without handing focus back.
     popup::close();
-    let p = panel(item);
-    if !launch(bar, p.uri) {
+    if launch(bar, p.uri) {
+        status_panel::launched(Some(p.uri));
+    } else {
+        status_panel::launched(None);
         launch(bar, p.fallback);
     }
 }

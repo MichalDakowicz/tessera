@@ -78,6 +78,8 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            // A shell flyout in front is dismissed by the press, as on Windows' taskbar.
+            status_panel::press(hwnd);
             let down = hit(hwnd, lparam);
             pointer::pressed(hwnd, down);
             let on_start = matches!(down, Some(Kind::Start));

@@ -98,6 +98,7 @@ mod status_cover;
 mod status_font;
 mod status_glyph;
 mod status_layout;
+mod status_panel;
 mod status_publish;
 mod status_signal;
 mod status_tip;

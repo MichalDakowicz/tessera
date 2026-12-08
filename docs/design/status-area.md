@@ -254,6 +254,43 @@ bar font.
   [Quick Settings URI reproduction](https://www.elevenforum.com/t/open-quick-settings-in-windows-11.243/),
   [Notification Center URI reproduction](https://www.elevenforum.com/t/list-of-uri-commands-to-open-microsoft-store-apps-in-windows-11.2683/),
   [Settings URI reference](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings).
+- **Toggling and dismissing the panels** (decided after the on-screen test of
+  units 4 and 5). The panels are light-dismiss shell flyouts: they close when they
+  lose activation. Windows' taskbar is activated by every click, which is what
+  closes them there; tessera's bar is `WS_EX_NOACTIVATE`, so a click on it left
+  the panel in front, a second click on the same cell did not close it (the URI
+  does not toggle: launching it again keeps the panel open), and a Start click
+  opened the menu over a foreground flyout and it closed again within ~400 ms
+  (most likely the flyout's own activation churn after the menu took the
+  foreground; not traced). Decision (`status_panel.rs`): on every left
+  press, read the foreground window; only when its process image is
+  `ShellExperienceHost.exe` or `ShellHost.exe` (both run on build 26300; which
+  one hosts which panel differs between builds, so both count;
+  Windows Start and Search, `StartMenuExperienceHost.exe` and `SearchHost.exe`,
+  are left alone so Shift+click on Start still toggles the Windows Start menu),
+  call `SetForegroundWindow` on the bar. That is permitted because tessera
+  received the press, and it is the same call the bar's context menu already
+  makes. The flyout dismisses itself before the release acts, so a blank-bar
+  click closes it, a window or pin button acts as usual, and Start opens from an
+  ordinary foreground. tessera remembers the panel URI it last launched and
+  binds it to the first flyout window a later press finds in front; a status
+  click whose panel was the one in front at its press launches nothing, so it
+  closes the panel, and any other status click launches its own panel (Volume,
+  Network and Battery share Quick Settings, as on Windows). A flyout tessera did
+  not open is still dismissed, but its cell's click opens the panel again.
+  Without a flyout in front the press changes no activation. Rejected: invoking
+  the URI again (does not toggle), returning `MA_ACTIVATE` from
+  `WM_MOUSEACTIVATE` (unclear whether it activates a `WS_EX_NOACTIVATE` window
+  without toggling the style per press, and it would activate the bar for clicks
+  that need not), synthetic Esc or Win+A/Win+N (key
+  injection into another process), `AttachThreadInput` (project rule),
+  `LockSetForegroundWindow` (system-wide), window-title matching (localised) and a
+  WinEvent hook (a resident hook for a press-time question). Cost: one
+  `GetForegroundWindow`, and when another process is in front one
+  `OpenProcess`/`QueryFullProcessImageNameW` per left press; no timer, thread,
+  hook or allocation. After a dismissal the bar stays the foreground window
+  until the user clicks elsewhere, as Windows' taskbar does, so a Start menu
+  opened then has no previous app to hand focus back to on Esc.
 - Activate on a press and release of the same visible status item. Clear the
   press on capture loss or geometry/config change and consume a cancelled
   release. End capture, hide the tooltip, and close tessera transients before

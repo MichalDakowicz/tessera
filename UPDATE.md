@@ -6,6 +6,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 - Shows a Notification Center button before the clock, which you can turn off in the config
 - Opens Quick Settings or Notification Center from the status buttons, with sound and network menus
+- Closes Quick Settings or Notification Center when you click its status button again or the bar
+- Opens Start on the first click while Quick Settings or Notification Center is open
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Draws the Square style scroll thumb in Start flush against the outline
 - Keeps an open popup or Start menu the same size when the backdrop switches to Solid
