@@ -21,18 +21,19 @@ use std::time::Instant;
 
 use tessera_core::Edge;
 use windows::core::BOOL;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::animation::{frame, Phase};
 
 mod runs;
+mod window;
 
 #[cfg(test)]
 pub(crate) use runs::TestRun;
 pub(crate) use runs::{closing, running};
 use runs::{finish, is_id, next_id, store, take_open, with_run, Run};
+use window::{layered, move_to, repaint, set_alpha};
 
 /// Timer id on an animated popover; the grid popup's one-shot icon timer is the only other one.
 pub(crate) const TIMER: usize = 0x7E55;
@@ -63,47 +64,6 @@ pub(crate) fn enabled() -> bool {
         )
     };
     ok.is_ok() && on.as_bool()
-}
-
-/// Make `hwnd` layered (plus click-through), or plain again.
-///
-/// # Safety
-///
-/// `hwnd` must be a live window of this thread, with no state borrow held: the style change
-/// sends `WM_STYLECHANGING` and `WM_STYLECHANGED`.
-unsafe fn layered(hwnd: HWND, on: bool, through: bool) {
-    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    let bits = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
-    let want = if on { WS_EX_LAYERED.0 as isize } else { 0 } | if through { WS_EX_TRANSPARENT.0 as isize } else { 0 };
-    if ex & bits != want {
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex & !bits) | want);
-    }
-}
-
-/// # Safety
-///
-/// `hwnd` must be a live layered window of this thread.
-unsafe fn set_alpha(hwnd: HWND, alpha: u8) {
-    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
-}
-
-/// # Safety
-///
-/// `hwnd` must be a live window of this thread, with no state borrow held (it sends
-/// `WM_WINDOWPOSCHANGED`).
-unsafe fn move_to(hwnd: HWND, p: POINT) {
-    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
-    let _ = SetWindowPos(hwnd, None, p.x, p.y, 0, 0, flags);
-}
-
-/// Repaint `hwnd` now, after its layered style changed. Our popovers paint into a double
-/// buffer, so this shows no partial frame.
-///
-/// # Safety
-///
-/// `hwnd` must be a live window of this thread, with no state borrow held (it sends `WM_PAINT`).
-unsafe fn repaint(hwnd: HWND) {
-    let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
 /// Prepare the hidden, placed popover `hwnd` to open with a slide from the bar on `edge` over
