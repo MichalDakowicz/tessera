@@ -69,6 +69,8 @@ pub(crate) fn target(
 pub(crate) enum Spot {
     Back,
     Tile(usize),
+    /// A folder page's Open in File Explorer row, below the tiles (`popup_grid_nav_foot`).
+    Explorer,
 }
 
 /// Where `mv` takes focus from `from` on a page whose Back row sits above the tiles, or None when

@@ -3,9 +3,10 @@
 //! procedure.
 
 use super::*;
-use popup_grid::{GridPopup, BACK};
+use popup_grid::{GridPopup, BACK, EXPLORER};
 use popup_grid_model::{Activation, Focus};
 use popup_grid_nav::in_view;
+use tessera_core::FolderOpen;
 
 /// What activating a tile or Back did.
 #[derive(Debug, PartialEq)]
@@ -47,10 +48,11 @@ impl GridPopup {
         }
     }
 
-    /// The focused tile, or `BACK` on the action row.
+    /// The focused tile, or `BACK` or `EXPLORER` on an action row.
     pub(crate) fn at(&self) -> Option<usize> {
         match self.model.page()?.focus {
             Some(Focus::Back) => Some(BACK),
+            Some(Focus::Explorer) => Some(EXPLORER),
             _ => self.focused(),
         }
     }
@@ -76,8 +78,8 @@ impl GridPopup {
     /// its column (else the first on screen, else none), so Enter and Space act only on a tile
     /// the user can see. A view with no tile keeps the anchor, so the next one gets focus back.
     pub(crate) fn keep_focus_in_view(&mut self) {
-        if self.at() == Some(BACK) {
-            // The action row never scrolls.
+        if matches!(self.at(), Some(BACK | EXPLORER)) {
+            // The action rows never scroll.
             return;
         }
         self.anchor = self.focused().or(self.anchor);
@@ -95,11 +97,16 @@ impl GridPopup {
         }
     }
 
-    /// Activate tile `i`, or Back for `BACK`. A group opens its page in the model, remembering
-    /// this page's first slot shown for Back; the caller then shows the page (`show_page`).
+    /// Activate tile `i`, Back for `BACK`, or `EXPLORER`, which opens a folder page's folder in
+    /// File Explorer. A group opens its page in the model, remembering this page's first slot
+    /// shown for Back; the caller then shows the page (`show_page`).
     pub(crate) fn activate(&mut self, i: usize) -> Option<Act> {
         if i == BACK {
             return self.model.back().then_some(Act::Back);
+        }
+        if i == EXPLORER {
+            let Activation::OpenExplorer(path) = self.model.activate(Focus::Explorer) else { return None };
+            return Some(Act::Launch(Slot::Folder { path, label: None, open: FolderOpen::Explorer }));
         }
         if !self.acts(i) {
             return None;

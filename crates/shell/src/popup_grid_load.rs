@@ -39,7 +39,8 @@ fn wake_wanted(open: bool, closing: bool, pending: bool) -> bool {
 fn next_job(g: &GridPopup) -> Option<(usize, Source)> {
     g.layout.visible_slots().filter(|&i| g.icons.pending(i)).find_map(|i| {
         let source = &g.items.get(i)?.as_ref()?.source;
-        (*source != Source::Group).then(|| (i, source.clone()))
+        let stock = matches!(source, Source::Group | Source::Entry { .. });
+        (!stock).then(|| (i, source.clone()))
     })
 }
 

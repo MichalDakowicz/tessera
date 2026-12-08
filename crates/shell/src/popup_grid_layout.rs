@@ -14,6 +14,8 @@ pub(crate) struct Layout {
     pub viewport: RECT,
     /// Height of the action row above the tiles (a page's Back), or zero.
     pub header: i32,
+    /// Height of the action row below the tiles (a folder page's Open in File Explorer), or zero.
+    pub footer: i32,
     /// Width of the client the tiles are shown in: `size.0` until fitted to the window's
     /// (`fit_width`), which reflow and a scroll gutter may leave wider than the tiles take.
     width: i32,
@@ -38,17 +40,18 @@ impl Layout {
     /// `available` is the maximum client size after allowing for the placement gap.
     #[cfg(test)]
     pub fn new(px: &Px, columns: u8, slots: usize, available: (i32, i32)) -> Self {
-        Self::paged(px, columns, slots, available, 0)
+        Self::paged(px, columns, slots, available, (0, 0))
     }
 
-    /// As `new`, with an action row `header` px tall above the tiles. The row keeps at least a
-    /// pixel of the client for the tiles; it never scrolls.
-    pub fn paged(px: &Px, columns: u8, slots: usize, available: (i32, i32), header: i32) -> Self {
+    /// As `new`, with action rows `header` px tall above the tiles and `footer` px below them.
+    /// The rows keep at least a pixel of the client for the tiles; they never scroll.
+    pub fn paged(px: &Px, columns: u8, slots: usize, available: (i32, i32), (header, footer): (i32, i32)) -> Self {
         let (w, h) = (available.0.max(0), available.1.max(0));
         let pad_x = px.flyout_pad.min(w.saturating_sub(1).max(0) / 2);
         let pad_y = px.flyout_pad.min(h.saturating_sub(1).max(0) / 2);
         let header = header.clamp(0, (h - 2 * pad_y - 1).max(0));
-        let (inner_w, inner_h) = (w - 2 * pad_x, h - 2 * pad_y - header);
+        let footer = footer.clamp(0, (h - 2 * pad_y - header - 1).max(0));
+        let (inner_w, inner_h) = (w - 2 * pad_x, h - 2 * pad_y - header - footer);
         let (tile_w, tile_h) = (px.tile_w.max(1), px.tile_h.max(1));
         let fit_cols = |width: i32| usize::from(columns.max(1)).min((width / tile_w).max(1) as usize);
         let cell_h = tile_h.min(inner_h);
@@ -72,8 +75,8 @@ impl Layout {
             right: pad_x + cols as i32 * cell_w,
             bottom: pad_y + header + view.shown.min(rows) as i32 * cell_h,
         };
-        let size = (viewport.right + pad_x + gutter, viewport.bottom + pad_y);
-        Self { cols, size, viewport, header, width: size.0, slots, rows, cell_w, cell_h, view }
+        let size = (viewport.right + pad_x + gutter, viewport.bottom + footer + pad_y);
+        Self { cols, size, viewport, header, footer, width: size.0, slots, rows, cell_w, cell_h, view }
     }
 
     /// Span the client `width` px wide the tiles were laid out again for (the action row runs

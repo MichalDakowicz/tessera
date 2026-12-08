@@ -2,9 +2,10 @@
 //! page's tiles and action row as a method on `GridPopup` (no window needed).
 
 use super::*;
-use popup_grid::{GridPopup, BACK};
+use popup_grid::{GridPopup, BACK, EXPLORER};
 use popup_grid_model::Focus;
 use popup_grid_nav::{from_view, from_view_back, target, with_back, Move, Spot};
+use popup_grid_nav_foot::{foot_view, with_foot};
 
 /// Where keyboard focus went.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,24 +26,39 @@ impl GridPopup {
         let back = self.model.has_back();
         let Some(page) = self.model.page() else { return Nav { old, new: old, scrolled: false } };
         let (cols, len, ok) = (self.layout.cols, self.items.len(), |i| page.actionable(i));
+        // A folder page's Explorer row below the tiles, when it is on screen.
+        let foot = self.layout.footer > 0;
+        let spot = |i| match i {
+            BACK => Spot::Back,
+            EXPLORER => Spot::Explorer,
+            i => Spot::Tile(i),
+        };
+        let visible = self.layout.visible_slots();
         let to = match (old, self.anchor) {
+            (Some(i), _) if foot => with_foot(cols, len, spot(i), mv, rows, back, ok),
+            (None, Some(anchor)) if foot => foot_view(cols, len, visible, anchor, mv, back, ok),
+            (None, None) if foot => target(cols, len, None, mv, rows, ok).map(Spot::Tile).or(Some(Spot::Explorer)),
             (Some(BACK), _) => with_back(cols, len, Spot::Back, mv, rows, ok),
             (Some(i), _) if back => with_back(cols, len, Spot::Tile(i), mv, rows, ok),
             // A scroll left nothing focused: go on from what is on screen, past Back on a page
             // that has it.
-            (None, Some(anchor)) if back => from_view_back(cols, len, self.layout.visible_slots(), anchor, mv, ok),
-            (None, Some(anchor)) => from_view(cols, len, self.layout.visible_slots(), anchor, mv, ok).map(Spot::Tile),
+            (None, Some(anchor)) if back => from_view_back(cols, len, visible, anchor, mv, ok),
+            (None, Some(anchor)) => from_view(cols, len, visible, anchor, mv, ok).map(Spot::Tile),
             _ => target(cols, len, old, mv, rows, ok).map(Spot::Tile),
         };
         let Some(to) = to else { return Nav { old, new: old, scrolled: false } };
         let focus = match to {
             Spot::Back => Focus::Back,
+            Spot::Explorer => Focus::Explorer,
             Spot::Tile(i) => Focus::Tile(i),
         };
         if let Some(page) = self.model.page_mut() {
             page.focus = Some(focus);
         }
-        let Spot::Tile(to) = to else { return Nav { old, new: Some(BACK), scrolled: false } };
+        let Spot::Tile(to) = to else {
+            let new = if to == Spot::Back { BACK } else { EXPLORER };
+            return Nav { old, new: Some(new), scrolled: false };
+        };
         let top = self.layout.top();
         self.layout.reveal(to);
         let scrolled = self.layout.top() != top;

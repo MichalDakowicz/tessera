@@ -13,6 +13,11 @@ pub(crate) enum Source {
     Folder(String),
     /// A group draws the stock folder icon; there is nothing to look up.
     Group,
+    /// An entry of a folder page draws the stock folder or document icon, from its directory
+    /// record alone: no thumbnail, shortcut target or file is read for it.
+    Entry {
+        folder: bool,
+    },
 }
 
 /// One filled tile, in the page's slot order.
@@ -53,8 +58,14 @@ pub(crate) fn item(slot: &Slot, enabled: bool) -> Option<Item> {
 pub(crate) fn page_items(model: &Model) -> Vec<Option<Item>> {
     let Some(page) = model.page() else { return vec![] };
     let slots = &page.slots[..page.extent()];
+    let folder = matches!(page.kind, PageKind::Folder { .. });
     let mut items: Vec<_> = slots.iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
-    if items.is_empty() && matches!(page.kind, PageKind::Group | PageKind::Folder { .. }) {
+    if folder {
+        for item in items.iter_mut().flatten() {
+            item.source = Source::Entry { folder: matches!(item.source, Source::Folder(_)) };
+        }
+    }
+    if items.is_empty() && (folder || page.kind == PageKind::Group) {
         items.push(None);
     }
     items

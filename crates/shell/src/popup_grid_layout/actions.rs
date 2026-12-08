@@ -19,6 +19,20 @@ impl Layout {
         self.back(px).is_some_and(|(_, face)| contains(face, p))
     }
 
+    /// The action row below the tiles and its face, across the client inside the pad, when
+    /// there is one.
+    pub fn foot(&self, px: &Px) -> Option<(RECT, RECT)> {
+        let pad = self.viewport.left;
+        let bottom = self.viewport.bottom + self.footer;
+        let row = RECT { left: pad, top: self.viewport.bottom, right: self.width - pad, bottom };
+        (self.footer > 0 && row.right > row.left).then(|| (row, face(px, row)))
+    }
+
+    /// Whether `p` is on the face of the action row below the tiles.
+    pub fn hit_foot(&self, px: &Px, p: POINT) -> bool {
+        self.foot(px).is_some_and(|(_, face)| contains(face, p))
+    }
+
     /// The scroll thumb, with a gap inside an outline covering `line` px of the client's edge.
     pub fn thumb(&self, px: &Px, line: i32) -> Option<RECT> {
         let clear = popup_rows::outline_clear(line);

@@ -152,26 +152,19 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
     if let Some(done) = popup_grid_input::handle(hwnd, msg, wparam, lparam) {
         return done;
     }
+    if let Some(done) = popup_grid_wake::handle(hwnd, msg, wparam, lparam) {
+        return done;
+    }
     match msg {
-        // The next icon lookup, once input and paints have been handled.
-        WM_TIMER if wparam.0 == popup_grid_load::TIMER => {
-            let _ = KillTimer(Some(hwnd), popup_grid_load::TIMER);
-            popup_grid_load::load_next(hwnd);
-            LRESULT(0)
-        }
         WM_TIMER if wparam.0 == popover::motion::TIMER => {
             match popover::motion::tick(hwnd) {
                 popover::motion::Tick::Closed => {
                     let _ = DestroyWindow(hwnd);
                 }
-                // A grid popup leaves its icons until the slide has ended.
-                popover::motion::Tick::Opened => popup_grid_load::load_next(hwnd),
+                // A grid popup leaves its icons and folder listing until the slide has ended.
+                popover::motion::Tick::Opened => popup_grid_wake::opened(hwnd),
                 _ => {}
             }
-            LRESULT(0)
-        }
-        popup_grid_load::WM_GRID_ICONS => {
-            popup_grid_load::load_next(hwnd);
             LRESULT(0)
         }
         WM_PAINT => {

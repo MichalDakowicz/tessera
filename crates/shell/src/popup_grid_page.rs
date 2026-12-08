@@ -16,6 +16,8 @@ impl GridPopup {
     /// `back` restores the page's own focus and first slot shown; a new page focuses its first
     /// tile that acts.
     pub(crate) fn show_page(&mut self, m: &popover::Px, back: bool) {
+        // A folder listing still running was for the page left behind.
+        self.scan = None;
         self.items = page_items(&self.model);
         self.lay_out_page(m);
         self.icons.reset(self.items.len());
@@ -32,8 +34,8 @@ impl GridPopup {
 
     /// Lay the page's tiles out in the largest client, under its action row when it has one.
     fn lay_out_page(&mut self, m: &popover::Px) {
-        let header = header(&self.model, m);
-        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), self.available, header);
+        let bands = bands(&self.model, m);
+        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), self.available, bands);
     }
 
     /// Take the bar's edge and work area as they are now (`fresh`), or keep the ones from before
@@ -75,14 +77,13 @@ impl GridPopup {
     }
 }
 
-/// The height of the page's action row: Back on a page opened from another, and a folder page's
-/// name on one opened from the bar. Zero on a grid's own page.
-pub(crate) fn header(model: &Model, m: &popover::Px) -> i32 {
-    if model.has_back() || is_folder(model) {
-        m.list_row
-    } else {
-        0
-    }
+/// The heights of the page's action rows. Above the tiles: Back on a page opened from another,
+/// and a folder page's name on one opened from the bar. Below them: a folder page's Open in File
+/// Explorer. Neither on a grid's own page.
+pub(crate) fn bands(model: &Model, m: &popover::Px) -> (i32, i32) {
+    let folder = is_folder(model);
+    let row = |shown: bool| if shown { m.list_row } else { 0 };
+    (row(model.has_back() || folder), row(folder))
 }
 
 /// Whether the page shown is a folder's.
@@ -160,6 +161,8 @@ pub(crate) unsafe fn changed(hwnd: HWND) {
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
     popup_grid_load::request(hwnd);
+    // A folder page just shown starts listing its folder.
+    popup_folder_page::start(hwnd);
 }
 
 #[cfg(test)]

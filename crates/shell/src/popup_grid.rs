@@ -10,6 +10,8 @@ use popup_grid_model::Model;
 
 /// Stands for the action row (Back) where a tile index goes: hover, press, focus and repaints.
 pub(crate) const BACK: usize = usize::MAX;
+/// Stands for a folder page's Open in File Explorer row, below the tiles, as `BACK` does.
+pub(crate) const EXPLORER: usize = usize::MAX - 1;
 
 thread_local! {
     static EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -41,6 +43,8 @@ pub(crate) struct GridPopup {
     pub area: Option<popup_grid_page::Area>,
     /// The action row's text: a back arrow and the page's name. Empty without the row.
     pub title: String,
+    /// The listing of the folder page shown, by its page token, until its result is taken.
+    pub scan: Option<(u64, folder_list::Scan)>,
 }
 
 /// A new epoch, never used before on this thread.
@@ -61,7 +65,7 @@ impl GridPopup {
     pub(crate) fn open(opener: Kind, model: Model, m: &popover::Px, available: (i32, i32)) -> GridPopup {
         let items = page_items(&model);
         let extent = items.len();
-        let layout = Layout::paged(m, columns(&model), extent, available, popup_grid_page::header(&model, m));
+        let layout = Layout::paged(m, columns(&model), extent, available, popup_grid_page::bands(&model, m));
         let title = popup_grid_page::title(&model);
         let mut popup = GridPopup {
             opener,
@@ -77,6 +81,7 @@ impl GridPopup {
             available,
             area: None,
             title,
+            scan: None,
         };
         popup.settle_focus();
         popup
@@ -94,7 +99,8 @@ impl GridPopup {
         if client == self.layout.size {
             return false;
         }
-        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), client, self.layout.header);
+        self.layout =
+            Layout::paged(m, columns(&self.model), self.items.len(), client, (self.layout.header, self.layout.footer));
         self.layout.fit_width(client.0);
         self.layout.show_from(first);
         self.reveal_focus();

@@ -4,7 +4,7 @@
 //! tooltip and launching all happen after it ends.
 
 use super::*;
-use popup_grid::BACK;
+use popup_grid::{BACK, EXPLORER};
 use popup_grid_hit::{cell, hit_in};
 use popup_grid_keyboard::key_move;
 use popup_grid_state::launch_path;
@@ -167,8 +167,8 @@ unsafe fn key(hwnd: HWND, wparam: WPARAM) -> Option<LRESULT> {
         let (old, new) = nav.as_ref().map_or((None, None), |n| (n.old, n.new));
         let cells = [cell(&s, old), cell(&s, new)];
         let g = s.popup_grid.as_ref()?;
-        // Only Back or a tile on screen: the wheel moves focus along, this is the backstop.
-        let shown = g.at().filter(|&i| i == BACK || g.layout.visible_slots().contains(&i));
+        // Only an action row or a tile on screen: the wheel moves focus along, this is the backstop.
+        let shown = g.at().filter(|&i| matches!(i, BACK | EXPLORER) || g.layout.visible_slots().contains(&i));
         let done = match shown.filter(|_| activate) {
             Some(i) => act(&mut s, i),
             None => (None, false),
