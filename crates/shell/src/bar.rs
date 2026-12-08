@@ -67,7 +67,12 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_SIZE => {
             let client = client_rect(hwnd);
-            STATE.with(|s| s.borrow_mut().invalidate_layout_if_resized(client));
+            // A resize moves the buttons, so a press in progress no longer names what it began on.
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.invalidate_layout_if_resized(client);
+                s.pointer.pressed = None;
+            });
             surface::release_if_resized(surface::Slot::Bar, client.right, client.bottom);
             LRESULT(0)
         }
@@ -124,6 +129,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_LBUTTONUP => {
             let up = hit(hwnd, lparam);
+            let pressed = STATE.with(|s| s.borrow().pointer.pressed);
             pointer::released(hwnd);
             // Decided from the menu as it was at the press (see `start_click`).
             let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
@@ -156,7 +162,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     return LRESULT(0);
                 }
             }
-            if let Some(k) = up {
+            if let Some(k) = status_actions::release_target(pressed, up) {
                 left_click(hwnd, k);
             }
             LRESULT(0)
@@ -210,7 +216,10 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_RBUTTONUP => {
             focus::bar_menu_press(false);
-            context_menu(hwnd, hit(hwnd, lparam));
+            let target = hit(hwnd, lparam);
+            if !status_actions::context_menu(hwnd, target) {
+                context_menu(hwnd, target);
+            }
             LRESULT(0)
         }
         WM_DESTROY => {

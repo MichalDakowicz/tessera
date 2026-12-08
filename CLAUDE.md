@@ -54,6 +54,7 @@ crates/shell   tessera.exe, the resident process.
   status_tip.rs  status cell tooltip text from the cached snapshots
   status_tip_tests.rs  status tooltip text unit tests
   status_font.rs  shared status glyph font (Fluent or MDL2 by coverage) and cell glyph paint
+  status_actions.rs  status cell clicks: Quick Settings or Notification Center, right-click entries
   bar_layout.rs  cached window groups and client-space geometry for bar paint and input
   bar_paint_bench.rs  offscreen release benchmark for repeated bar paints
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
