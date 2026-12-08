@@ -1,19 +1,25 @@
 //! The status sources' lifecycle on the UI thread: which sources the config wants watched,
 //! registering and removing them on start, reload and shutdown, and draining `WM_STATUS` into
-//! fresh reads. `status_publish.rs` puts the reads on the bar. Unit tested in `status_tests.rs`.
+//! fresh reads (`status/read.rs`, with the wheel). `status_publish.rs` puts the reads on the bar.
+//! Unit tested in `status_tests.rs`.
 
 use std::cell::{Cell, RefCell};
 
 use super::*;
-use crate::status_publish::{publish, sync_mask, wanted, Live};
+use crate::status_publish::{sync_mask, wanted, Live};
 use crate::status_signal::{Sink, Source, SIGNAL};
 use crate::status_watch::{pass, Boxed, Watches, ALL_DIRTY};
+
+mod read;
+use read::refresh;
+pub(crate) use read::wheel;
 
 struct Life {
     sta: bool,
     watches: Watches,
     battery: bool,
-    /// Per source: a read is running (it may pump), and the bits that arrived meanwhile.
+    /// Per source: a read or wheel holds the watch (it may pump), and the bits that arrived
+    /// meanwhile.
     reading: [bool; 3],
     again: [u32; 3],
     /// The bar's `WM_DESTROY` ran `stop`: nothing attaches, publishes or touches the bar again.
@@ -127,58 +133,6 @@ pub(crate) unsafe fn on_signal(bar: HWND, wparam: WPARAM, lparam: LPARAM) -> LRE
         refresh(bar, source, dirty);
     }
     LRESULT(0)
-}
-
-/// `steps` wheel detents over Volume: nudge the live endpoint and publish the value read back.
-/// A wheel during a volume read that pumps is dropped.
-///
-/// # Safety
-///
-/// `bar` is the live bar on the UI thread with no `STATE` borrow held.
-pub(crate) unsafe fn wheel(bar: HWND, steps: i32) {
-    let Some((mut w, generation)) = LIFE.with(|l| l.borrow_mut().watches.lend(Source::Volume)) else { return };
-    let reading = w.nudge(steps);
-    match LIFE.with(|l| l.borrow_mut().watches.restore(Source::Volume, w, generation)) {
-        Ok(()) => reading.into_iter().for_each(|r| publish(bar, r)),
-        Err(stale) => drop(stale),
-    }
-}
-
-/// Read `source` and publish what changed. A wake dispatched while a read pumps waits for that
-/// read to end, and a read whose generation was retired meanwhile is dropped unpublished.
-unsafe fn refresh(bar: HWND, source: Source, mut dirty: u32) {
-    if dirty == 0 {
-        return;
-    }
-    let i = source as usize;
-    let nested = LIFE.with(|l| {
-        let mut l = l.borrow_mut();
-        l.again[i] |= dirty;
-        std::mem::replace(&mut l.reading[i], true)
-    });
-    if nested {
-        return;
-    }
-    loop {
-        LIFE.with(|l| l.borrow_mut().again[i] = 0);
-        let Some((mut w, generation)) = LIFE.with(|l| l.borrow_mut().watches.lend(source)) else { break };
-        let reading = w.read(dirty);
-        let back = LIFE.with(|l| l.borrow_mut().watches.restore(source, w, generation));
-        match back {
-            Ok(()) => {
-                if let crate::status_watch::Reading::Battery(b) = &reading {
-                    LIFE.with(|l| l.borrow_mut().battery = b.is_some());
-                }
-                publish(bar, reading);
-            }
-            Err(stale) => drop(stale),
-        }
-        dirty = LIFE.with(|l| l.borrow().again[i]);
-        if dirty == 0 {
-            break;
-        }
-    }
-    LIFE.with(|l| l.borrow_mut().reading[i] = false);
 }
 
 /// Shutdown, from the bar's `WM_DESTROY`: no wake reaches the window any more, every
