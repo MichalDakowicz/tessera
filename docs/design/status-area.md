@@ -466,3 +466,26 @@ Implementation decisions (unit 5, event lifecycle), open for the owner to overtu
   glyph font. A snapshot change repaints only its cell and redraws a tooltip showing it.
 - The shell now pairs its successful `CoInitializeEx` with `CoUninitialize` at exit, after
   the status sources, pins and images are released.
+
+Implementation decisions (unit 6, audio), open for the owner to overturn:
+
+- The device client marks the binding dirty on `OnDefaultDeviceChanged` for `eRender/eMultimedia`
+  and on any `OnDeviceStateChanged`; added, removed and property events are ignored (a removed
+  or added default also changes the default or a state). A binding wake re-resolves the default
+  and keeps the registration when the endpoint id is unchanged, so capture-device changes cost
+  one lookup and no churn.
+- Endpoint replacement has no generation of its own: the old callback is unregistered before
+  the new one registers, and a late `OnNotify` from it can only re-read the live endpoint.
+- Any failed level read (not only `AUDCLNT_E_DEVICE_INVALIDATED`) rebinds once and reads again;
+  if that fails too the cell shows the unavailable glyph until the next wake or wheel. A
+  wheel with no live endpoint applies nothing but retries the binding, which is the
+  interaction-driven recovery of §2.
+- The wheel moves the scalar by exactly 0.02 per detent without snapping to whole percents,
+  like `SetMasterVolumeLevelScalar` callers in Windows. The partial delta keeps its sign, so
+  turning back cancels it first. It resets on mouse leave, a wheel off the Volume cell, a
+  mask change and an endpoint change. A wheel during a volume read that pumps is dropped.
+- tessera's own change carries a fixed event-context GUID; its `OnNotify` raises nothing,
+  since the wheel publishes the value it read back.
+- Recovery after an audio service restart rests on the endpoint reads failing and rebinding.
+  Whether the enumerator's device client survives the restart is unverified; if it does not,
+  default-device changes are missed until Volume is turned off and on again.
