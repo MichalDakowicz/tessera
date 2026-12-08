@@ -44,10 +44,14 @@ pub(crate) unsafe fn set(dpi: u32) {
     // The vertical pair reads top to bottom. The alpha path handles grayscale fallback.
     let font_v = make_font(dpi, CLEARTYPE_QUALITY, 2700);
     let font_v_aa = make_font(dpi, natural, 2700);
+    // The status glyph font exists only while some status item wants a cell.
+    let want_glyphs = STATE.with(|s| s.borrow().status.mask != StatusMask::EMPTY);
+    let glyphs = if want_glyphs { status_font::create(dpi) } else { Default::default() };
     free_fonts();
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.dpi = dpi;
+        s.status_font = glyphs;
         s.font = font;
         s.font_aa = font_aa;
         s.font_v = font_v;
@@ -62,15 +66,18 @@ pub(crate) unsafe fn set(dpi: u32) {
 
 /// Release the fonts owned by STATE after their last use, on the UI thread.
 pub(crate) unsafe fn free_fonts() {
-    let fonts = STATE.with(|s| {
+    let (fonts, glyphs) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        [
+        let glyphs = std::mem::take(&mut s.status_font);
+        let fonts = [
             std::mem::take(&mut s.font),
             std::mem::take(&mut s.font_aa),
             std::mem::take(&mut s.font_v),
             std::mem::take(&mut s.font_v_aa),
-        ]
+        ];
+        (fonts, glyphs)
     });
+    status_font::free(glyphs);
     for font in fonts {
         if !font.is_invalid() {
             let _ = DeleteObject(font.into());

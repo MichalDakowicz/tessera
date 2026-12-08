@@ -230,7 +230,8 @@ pub(crate) unsafe fn fill_text(out: &mut Vec<u16>, kind: Kind, client: RECT) {
             Kind::Pin(i) => Tip::Button { title, count: n, name: s.pins.get(i).map_or("", |p| p.label.as_str()) },
             Kind::Win(_) => Tip::Button { title, count: n, name: "" },
             Kind::Grid(i) => Tip::Grid(s.cfg.grids.get(i).map_or("", |g| g.name.as_str())),
-            Kind::Clock | Kind::Status(_) => Tip::Text(""),
+            Kind::Status(item) => Tip::Status(item, &s.status),
+            Kind::Clock => Tip::Text(""),
         };
         write(out, tip);
     });

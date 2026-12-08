@@ -1,6 +1,8 @@
 //! What the bar tooltip says and where it goes: pure parts, unit tested.
 
 use super::*;
+use crate::status_glyph::Status;
+use crate::status_layout::StatusItem;
 
 /// The text source of one bar button.
 pub(crate) enum Tip<'a> {
@@ -16,6 +18,8 @@ pub(crate) enum Tip<'a> {
         name: &'a str,
     },
     Text(&'a str),
+    /// A status cell: its text from the cached snapshots.
+    Status(StatusItem, &'a Status),
 }
 
 /// Write the tip's text into `out` as UTF-16 with a closing NUL. `out` is cleared first, so
@@ -27,6 +31,7 @@ pub(crate) fn write(out: &mut Vec<u16>, tip: Tip<'_>) {
         Tip::Overflow => out.extend("More".encode_utf16()),
         Tip::Text(t) => out.extend(t.encode_utf16()),
         Tip::Grid(name) => out.extend(name.trim().encode_utf16()),
+        Tip::Status(item, s) => crate::status_tip::write(out, item, s),
         Tip::Button { title, count, name } => match title.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => {
                 out.extend(t.encode_utf16());
