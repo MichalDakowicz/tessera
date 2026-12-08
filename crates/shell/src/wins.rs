@@ -129,11 +129,14 @@ pub(crate) unsafe fn win_img(path: &str, exe: &str, aumid: Option<&str>, px: i32
 pub(crate) unsafe fn make_win(h: HWND) -> Win {
     let path = window_exe_path(h);
     let exe = file_name_lower(Path::new(&path));
-    let (px, fonts) = STATE.with(|s| (icon_px(&s.borrow()), title_px::fonts(&s.borrow())));
+    let px = STATE.with(|s| icon_px(&s.borrow()));
     // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
     let aumid = shellimg::window_aumid(h).or_else(|| shellimg::process_aumid(h));
     let img = win_img(&path, &exe, aumid.as_deref(), px);
     let title = window_title(h);
+    // The fonts are read last, with nothing that can pump messages before `measure`: a
+    // WM_DPICHANGED handled during the shell queries above would free earlier handles.
+    let fonts = STATE.with(|s| title_px::fonts(&s.borrow()));
     let title_px = title_px::measure(fonts, &title);
     Win { hwnd: h, title, exe, icon: window_icon(h), img, aumid, path, title_px }
 }
