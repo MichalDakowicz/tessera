@@ -2,9 +2,9 @@
 //! the palette recompute on a Windows theme change, and the colour helpers.
 
 use super::*;
-use tessera_core::{palette, Palette};
+use tessera_core::{accent_pill_shade, bar_is_dark, palette, AccentSource, Palette};
 use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
 
 /// 0xRRGGBB to a GDI COLORREF (0x00BBGGRR).
 pub(crate) fn rgb(c: u32) -> COLORREF {
@@ -78,7 +78,34 @@ unsafe fn dwm_colorization() -> Option<u32> {
 ///
 /// Reads Windows theme and accent settings via `system_dark` and `system_accent`.
 pub(crate) unsafe fn resolve_palette(cfg: &Config) -> Palette {
-    palette(&cfg.theme, system_dark(), system_accent())
+    let mut p = palette(&cfg.theme, system_dark(), system_accent());
+    // The Windows accent draws taskbar pills in its own lighter or darker shade.
+    if cfg.theme.accent_source == AccentSource::System {
+        if let Some(c) = accent_palette().and_then(|v| accent_pill_shade(&v, bar_is_dark(&p))) {
+            p.accent_pill = c;
+        }
+    }
+    p
+}
+
+/// The 32-byte `AccentPalette` value: the shades Windows derives from the accent.
+///
+/// # Safety
+///
+/// Static NUL-terminated `w!` strings; `v` and `n` are live stack locals of the size passed.
+unsafe fn accent_palette() -> Option<[u8; 32]> {
+    let mut v = [0u8; 32];
+    let mut n = v.len() as u32;
+    let rc = RegGetValueW(
+        HKEY_CURRENT_USER,
+        w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"),
+        w!("AccentPalette"),
+        RRF_RT_REG_BINARY,
+        None,
+        Some(v.as_mut_ptr() as *mut c_void),
+        Some(&mut n),
+    );
+    (rc.0 == 0 && n as usize == v.len()).then_some(v)
 }
 
 /// Whether a bar message means Windows changed its theme, accent, transparency effects

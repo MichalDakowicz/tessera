@@ -31,6 +31,10 @@ pub const POPOVER_STYLES: &[(PopoverStyle, &str)] = &[
     (PopoverStyle::Soft, "Soft"),
 ];
 
+/// Bar button looks the shell can draw, in dropdown order.
+pub const BUTTON_STYLES: &[(ButtonStyle, &str)] =
+    &[(ButtonStyle::Windows, "Windows 11"), (ButtonStyle::Classic, "Classic (needs work)")];
+
 fn name_of<T: PartialEq>(value: &T, table: &[(T, &'static str)]) -> &'static str {
     table.iter().find(|(v, _)| v == value).map_or("", |(_, n)| n)
 }
@@ -80,6 +84,20 @@ fn popover_shown(value: &PopoverStyle) -> String {
 pub fn popover_combo(ui: &mut egui::Ui, id: &str, value: &mut PopoverStyle) -> bool {
     let shown = popover_shown(value);
     combo_with(ui, id, value, POPOVER_STYLES, &shown)
+}
+
+/// Closed text of the button style combo: a value not in the list is named, not hidden.
+fn button_shown(value: &ButtonStyle) -> String {
+    match name_of(value, BUTTON_STYLES) {
+        "" => format!("Unknown ({})", value.name()),
+        name => name.to_string(),
+    }
+}
+
+/// Button style combo; an unlisted value is kept until another item is picked.
+pub fn button_combo(ui: &mut egui::Ui, id: &str, value: &mut ButtonStyle) -> bool {
+    let shown = button_shown(value);
+    combo_with(ui, id, value, BUTTON_STYLES, &shown)
 }
 
 /// A headed section whose body is a two-column grid. Returns true when changed.
@@ -162,6 +180,21 @@ mod tests {
         // The listed values are written under their config names.
         let written: Vec<_> = POPOVER_STYLES.iter().map(|(v, _)| v.name()).collect();
         assert_eq!(written, ["windows", "compact", "square", "soft"]);
+    }
+
+    #[test]
+    fn button_styles_list_windows_first_and_unknown_values_survive() {
+        let names: Vec<_> = BUTTON_STYLES.iter().map(|(_, n)| *n).collect();
+        assert_eq!(names, ["Windows 11", "Classic (needs work)"]);
+        assert_eq!(button_shown(&Taskbar::default().button_style), "Windows 11");
+        let (mut cfg, clean) = Config::load_checked(r#"{"taskbar":{"button_style":"glass"}}"#);
+        assert!(clean);
+        assert_eq!(button_shown(&cfg.taskbar.button_style), "Unknown (glass)");
+        cfg.taskbar.icon_size = 32;
+        let (back, _) = Config::load_checked(&cfg.to_json().unwrap());
+        assert_eq!(back.taskbar.button_style, ButtonStyle::Other("glass".into()));
+        let written: Vec<_> = BUTTON_STYLES.iter().map(|(v, _)| v.name()).collect();
+        assert_eq!(written, ["windows", "classic"]);
     }
 
     #[test]
