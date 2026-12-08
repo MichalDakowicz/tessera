@@ -2,6 +2,8 @@
 
 use super::*;
 use popup_grid::BACK;
+use popup_grid_keyboard::{key_move, Nav};
+use popup_grid_nav::Move;
 use tessera_core::WINDOWS;
 
 fn app(path: &str) -> Slot {

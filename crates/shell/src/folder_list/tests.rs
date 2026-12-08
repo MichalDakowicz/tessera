@@ -98,10 +98,9 @@ fn cancellation_drops_an_unfinished_search() {
 fn errors_are_unavailable_and_stale_notices_do_not_take_the_result() {
     let raw = std::iter::once(Err(ERROR_ACCESS_DENIED.to_hresult().into()));
     assert!(matches!(collect(Path::new(r"C:\"), raw, &|| false), Some(Outcome::Unavailable)));
-    let (send, result) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
+    let result = Arc::new(Mutex::new(Some(Outcome::Unavailable)));
     let scan = Scan { token: 2, cancel: Arc::clone(&cancel), result };
-    send.send(Outcome::Unavailable).unwrap();
     assert!(scan.take(1).is_none());
     assert!(matches!(scan.take(2), Some(Outcome::Unavailable)));
     drop(scan);

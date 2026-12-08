@@ -14,6 +14,8 @@ pub(crate) struct Layout {
     pub viewport: RECT,
     /// Height of the action row above the tiles (a page's Back), or zero.
     pub header: i32,
+    /// Height of the action row below the tiles (a folder page's Open in File Explorer), or zero.
+    pub footer: i32,
     /// Width of the client the tiles are shown in: `size.0` until fitted to the window's
     /// (`fit_width`), which reflow and a scroll gutter may leave wider than the tiles take.
     width: i32,
@@ -38,17 +40,18 @@ impl Layout {
     /// `available` is the maximum client size after allowing for the placement gap.
     #[cfg(test)]
     pub fn new(px: &Px, columns: u8, slots: usize, available: (i32, i32)) -> Self {
-        Self::paged(px, columns, slots, available, 0)
+        Self::paged(px, columns, slots, available, (0, 0))
     }
 
-    /// As `new`, with an action row `header` px tall above the tiles. The row keeps at least a
-    /// pixel of the client for the tiles; it never scrolls.
-    pub fn paged(px: &Px, columns: u8, slots: usize, available: (i32, i32), header: i32) -> Self {
+    /// As `new`, with action rows `header` px tall above the tiles and `footer` px below them.
+    /// The rows keep at least a pixel of the client for the tiles; they never scroll.
+    pub fn paged(px: &Px, columns: u8, slots: usize, available: (i32, i32), (header, footer): (i32, i32)) -> Self {
         let (w, h) = (available.0.max(0), available.1.max(0));
         let pad_x = px.flyout_pad.min(w.saturating_sub(1).max(0) / 2);
         let pad_y = px.flyout_pad.min(h.saturating_sub(1).max(0) / 2);
         let header = header.clamp(0, (h - 2 * pad_y - 1).max(0));
-        let (inner_w, inner_h) = (w - 2 * pad_x, h - 2 * pad_y - header);
+        let footer = footer.clamp(0, (h - 2 * pad_y - header - 1).max(0));
+        let (inner_w, inner_h) = (w - 2 * pad_x, h - 2 * pad_y - header - footer);
         let (tile_w, tile_h) = (px.tile_w.max(1), px.tile_h.max(1));
         let fit_cols = |width: i32| usize::from(columns.max(1)).min((width / tile_w).max(1) as usize);
         let cell_h = tile_h.min(inner_h);
@@ -72,8 +75,8 @@ impl Layout {
             right: pad_x + cols as i32 * cell_w,
             bottom: pad_y + header + view.shown.min(rows) as i32 * cell_h,
         };
-        let size = (viewport.right + pad_x + gutter, viewport.bottom + pad_y);
-        Self { cols, size, viewport, header, width: size.0, slots, rows, cell_w, cell_h, view }
+        let size = (viewport.right + pad_x + gutter, viewport.bottom + footer + pad_y);
+        Self { cols, size, viewport, header, footer, width: size.0, slots, rows, cell_w, cell_h, view }
     }
 
     /// Span the client `width` px wide the tiles were laid out again for (the action row runs
@@ -148,19 +151,6 @@ impl Layout {
         Some(Tile { cell, face, icon, label })
     }
 
-    /// The action row and its face, across the client inside the pad, when there is one.
-    pub fn back(&self, px: &Px) -> Option<(RECT, RECT)> {
-        let pad = self.viewport.left;
-        let top = self.viewport.top - self.header;
-        let row = RECT { left: pad, top, right: self.width - pad, bottom: self.viewport.top };
-        (self.header > 0 && row.right > row.left).then(|| (row, face(px, row)))
-    }
-
-    /// Whether `p` is on the action row's face.
-    pub fn hit_back(&self, px: &Px, p: POINT) -> bool {
-        self.back(px).is_some_and(|(_, face)| contains(face, p))
-    }
-
     /// The caller supplies occupancy from the page model in original slot order.
     pub fn hit(&self, px: &Px, p: POINT, occupied: impl FnOnce(usize) -> bool) -> Option<usize> {
         if !contains(self.viewport, p) {
@@ -170,29 +160,6 @@ impl Layout {
         let row = self.view.top + ((p.y - self.viewport.top) / self.cell_h) as usize;
         let index = row.checked_mul(self.cols)?.checked_add(col)?;
         (index < self.slots && contains(face(px, self.cell(index)), p) && occupied(index)).then_some(index)
-    }
-
-    /// The scroll thumb, with a gap inside an outline covering `line` px of the client's edge.
-    pub fn thumb(&self, px: &Px, line: i32) -> Option<RECT> {
-        let clear = popup_rows::outline_clear(line);
-        let lo = self.viewport.top.max(clear);
-        let track = self.viewport.bottom.min(self.size.1 - clear) - lo;
-        let gutter = self.size.0 - self.viewport.right - self.viewport.left;
-        let width = px.thumb_w.min(gutter);
-        if self.rows <= self.view.shown || track <= 0 || width == 0 {
-            return None;
-        }
-        // Off the tiles and clear of the outline: a gutter too narrow for both narrows the
-        // thumb, and one with no column left between them shows none.
-        let right = (self.size.0 - px.thumb_inset.max(clear)).max(self.viewport.right + width).min(self.size.0 - clear);
-        let width = width.min(right - self.viewport.right);
-        if width <= 0 {
-            return None;
-        }
-        let fraction = |span: i32, part: usize, total: usize| (i64::from(span) * part as i64 / total as i64) as i32;
-        let height = fraction(track, self.view.shown, self.rows).clamp((px.thumb_w * 4).min(track), track);
-        let top = lo + fraction(track - height, self.view.top, self.rows - self.view.shown);
-        Some(RECT { left: right - width, top, right, bottom: top + height })
     }
 }
 
@@ -209,6 +176,9 @@ fn inset(r: RECT, by: i32) -> RECT {
 fn contains(r: RECT, p: POINT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
+
+#[path = "popup_grid_layout/actions.rs"]
+mod actions;
 
 #[cfg(test)]
 #[path = "popup_grid_layout_tests.rs"]

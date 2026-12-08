@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use windows::core::{Result, PCWSTR};
@@ -42,7 +42,8 @@ pub(crate) enum Outcome {
 pub(crate) struct Scan {
     token: u64,
     cancel: Arc<AtomicBool>,
-    result: mpsc::Receiver<Outcome>,
+    /// Filled once by the worker before it posts its notice.
+    result: Arc<Mutex<Option<Outcome>>>,
 }
 
 impl Scan {
@@ -55,11 +56,12 @@ impl Scan {
         let window = window.0 as isize;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
-        let (send, result) = mpsc::channel();
+        let result = Arc::new(Mutex::new(None));
+        let send = Arc::clone(&result);
         let worker = std::thread::Builder::new().spawn(move || {
             let cancelled = || worker_cancel.load(Ordering::Relaxed);
             let Some(outcome) = read(&path, &cancelled) else { return };
-            if !cancelled() && send.send(outcome).is_ok() && !cancelled() {
+            if !cancelled() && send.lock().map(|mut slot| *slot = Some(outcome)).is_ok() && !cancelled() {
                 // SAFETY: this is a pointer-free notice. The page owns its result and
                 // ignores late notices with a stale token, including a race with close.
                 let _ = unsafe {
@@ -77,7 +79,7 @@ impl Scan {
 
     /// Take the result for a matching notice without waiting for the worker.
     pub(crate) fn take(&self, token: u64) -> Option<Outcome> {
-        (self.token == token).then(|| self.result.try_recv().ok()).flatten()
+        (self.token == token).then(|| self.result.lock().ok()?.take()).flatten()
     }
 }
 
@@ -97,7 +99,9 @@ fn read(path: &str, cancelled: &impl Fn() -> bool) -> Option<Outcome> {
     let (search, first) = match Search::open(&folder.join("*").to_string_lossy()) {
         Ok(found) => found,
         Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
-            return collect(folder, std::iter::empty(), cancelled);
+            // Nothing matched: an empty folder (a drive root lists no `.` entry).
+            let empty = Outcome::Listed { folder: folder.to_path_buf(), entries: Vec::new(), limited: false };
+            return (!cancelled()).then_some(empty);
         }
         Err(_) => return (!cancelled()).then_some(Outcome::Unavailable),
     };
