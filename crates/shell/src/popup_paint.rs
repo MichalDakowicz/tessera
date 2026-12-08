@@ -92,12 +92,9 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 }
             }
             // One row: icon, then its text, over the hover fill drawn above.
-            let row = |i: usize, icon: HICON, img: Option<&logo::Img>, label: &str| {
+            let row = |i: usize, icon: HICON, img: Option<&logo::Img>, borrowed: bool, label: &str| {
                 let r = rows.rect(view, i, c.right);
-                match img {
-                    Some(img) => logo::draw(hdc, img, r.left + rows.icon_x, r.top + (rows.row - rows.icon) / 2),
-                    None => draw_icon(hdc, icon, &r, rows.icon, Some(rows.icon_x)),
-                }
+                row_icon(hdc, &rows, &r, icon, img, borrowed);
                 let mut tr =
                     RECT { left: r.left + rows.text_x, top: r.top, right: r.right - rows.icon_x, bottom: r.bottom };
                 text(hdc, label, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -107,21 +104,15 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
                 for (i, it) in items.iter().enumerate().skip(shown.start).take(shown.len()) {
                     // The shell image stands in only for an item whose file icon failed.
                     let img = s.popup_imgs.get(i).and_then(|x| x.as_ref()).filter(|_| it.icon.is_invalid());
-                    row(i, it.icon, img, &it.label);
+                    row(i, it.icon, img.map(|x| &**x), false, &it.label);
                 }
             } else {
-                // Overflow pins first, then windows; each row is (icon, image, text).
-                let empty = String::new();
-                // A row whose pin or window is gone stays as a blank row, so indices keep matching.
-                let pins = s.popup_pins.iter().map(|&i| {
-                    s.pins.get(i).map_or((HICON::default(), None, &empty), |p| (p.icon, p.img.as_ref(), &p.label))
-                });
-                let wins = s.popup_wins.iter().map(|h| s.wins.iter().find(|w| w.hwnd == *h));
-                let wins =
-                    wins.map(|w| w.map_or((HICON::default(), None, &empty), |w| (w.icon, w.img.as_ref(), &w.title)));
-                for (i, (icon, img, label)) in pins.chain(wins).enumerate().skip(shown.start).take(shown.len()) {
+                // Listed grids, pins and windows in row order; each row is (icon, image, text).
+                for (i, listed) in popup_more::listed(&s).enumerate().skip(shown.start).take(shown.len()) {
+                    let (icon, img, label) = popup_more::face(&s, listed);
                     // The bar's image may be a different size; use the copy scaled when the popup opened.
-                    row(i, icon, s.popup_imgs.get(i).and_then(|x| x.as_ref()).or(img), label);
+                    let scaled = s.popup_imgs.get(i).and_then(|x| x.as_deref());
+                    row(i, icon, scaled.or(img), matches!(listed, popup_more::Row::Grid(_)), label);
                 }
             }
             // Last, over the rows and thumb. The alpha path draws it into the frame instead.
@@ -132,3 +123,26 @@ pub(crate) unsafe fn paint_popup(hwnd: HWND) {
     surface::end(frame, hdc_win);
     let _ = EndPaint(hwnd, &ps);
 }
+
+/// The icon of the row at `r`: its image, else `icon` scaled once into the draw cache. A
+/// `borrowed` icon (the grids' shared folder icon, destroyed on reload) is drawn directly, so
+/// the resident cache never holds it.
+///
+/// # Safety
+///
+/// `hdc` must be a live GDI device context and `icon` a live or invalid `HICON`.
+unsafe fn row_icon(hdc: HDC, rows: &popup_rows::Rows, r: &RECT, icon: HICON, img: Option<&logo::Img>, borrowed: bool) {
+    let (x, y) = (r.left + rows.icon_x, r.top + (rows.row - rows.icon) / 2);
+    match img {
+        Some(img) => logo::draw(hdc, img, x, y),
+        None if borrowed && !icon.is_invalid() => {
+            let _ = DrawIconEx(hdc, x, y, icon, rows.icon, rows.icon, 0, None, DI_NORMAL);
+        }
+        None if borrowed => {}
+        None => draw_icon(hdc, icon, r, rows.icon, Some(rows.icon_x)),
+    }
+}
+
+#[cfg(test)]
+#[path = "popup_paint_tests.rs"]
+mod tests;

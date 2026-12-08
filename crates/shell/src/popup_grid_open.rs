@@ -6,15 +6,16 @@ use popup_grid::GridPopup;
 use popup_open::{is_popup_open, open_mode, OpenMode, Opening};
 use popup_window::{Body, Placing};
 
-/// Open the popup for the configured grid `index`, anchored to the button's screen rect, in place
-/// of any popup that is open (the new one is shown before the old closes). A click on the button
-/// of the grid whose popup is open closes it instead.
+/// Open the popup for the configured grid `index`, anchored to the screen rect of bar button `at`
+/// (the grid's own, or More when it lists the grid), in place of any popup that is open (the new
+/// one is shown before the old closes). A click on the button of the grid whose popup is open
+/// closes it instead.
 ///
 /// # Safety
 ///
 /// `bar` must be the live bar window on the COM/GDI+-initialized UI thread, with no STATE borrow
 /// held.
-pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
+pub(crate) unsafe fn show_grid(bar: HWND, index: usize, at: Kind, button: RECT) {
     let Some(_opening) = Opening::begin() else { return };
     let previous = STATE.with(|s| s.borrow().popup_hwnd);
     let was_replacing = is_popup_open(previous);
@@ -44,14 +45,11 @@ pub(crate) unsafe fn show_grid(bar: HWND, index: usize, button: RECT) {
     if open_mode(was_replacing, is_popup_open(previous)) == OpenMode::Abort {
         return;
     }
-    // The bar may have moved or laid its buttons out again meanwhile: the content was made for
-    // the button as it was (a reload that changed the grids is caught by the generation in
-    // `popup_window::show`).
-    if input::button_screen_rect(bar, Kind::Grid(index)) != Some(button) {
-        return;
-    }
+    // The bar may have moved or laid its buttons out again meanwhile, or a reload changed the
+    // grids. `popup_window::show` catches both, by the button and the generation, as for the row
+    // popups: a swap that went stale cancels the old popup, which hands focus back.
     let (width, height) = grid.layout.size;
-    let at = Placing { bar, previous, was_replacing, button, edge, work, width, height, generation };
+    let at = Placing { bar, previous, was_replacing, kind: at, button, edge, work, width, height, generation };
     let Some(p) = popup_window::show(at, look, Body { grid: Some(grid), ..Default::default() }) else { return };
     // Without a slide, get the fallback icons on screen before the shell loads start.
     let _ = UpdateWindow(p);
