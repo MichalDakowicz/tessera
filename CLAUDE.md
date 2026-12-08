@@ -99,8 +99,9 @@ crates/shell   tessera.exe, the resident process.
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
   popup_tests.rs  popup close claim unit tests
-  popup_rows_input.rs  row popup hover, press, wheel and release handlers
-  popup_rows_input_tests.rs  row popup release decision unit tests
+  popup_rows_input.rs  row popup hover, press and wheel handlers
+  popup_rows_input/release.rs  released row actions and the replace-or-close decisions
+  popup_rows_input/release_tests.rs  row popup release decision unit tests
   popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
   popup_open_tests.rs  popup open mode, swap order, repeat-click and focus unit tests
   popup_prepare.rs  prepares popup style, geometry and row icons before replacing the window
