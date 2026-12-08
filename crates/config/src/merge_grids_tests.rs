@@ -98,6 +98,59 @@ fn a_renamed_duplicate_moves_without_taking_the_other_ones_edits() {
 }
 
 #[test]
+fn renaming_or_deleting_the_first_duplicate_keeps_an_outside_edit_to_the_second() {
+    let tray = |paths: &[&str]| grid("X", Placement::NextToTray, paths);
+    let base = vec![tray(&["a"]), start("Y"), tray(&["b"])];
+    let theirs = vec![tray(&["a"]), start("Y"), tray(&["b", "c"])];
+    // The first X renamed here.
+    let mut mine = base.clone();
+    mine[0].name = "X 2".into();
+    let (out, conflict, _) = merge_grids(&base, &mine, &theirs);
+    assert_eq!(out, vec![mine[0].clone(), start("Y"), tray(&["b", "c"])]);
+    assert!(!conflict);
+    // The first X deleted here.
+    let mine = vec![start("Y"), tray(&["b"])];
+    let (out, conflict, reordered) = merge_grids(&base, &mine, &theirs);
+    assert_eq!(out, vec![start("Y"), tray(&["b", "c"])]);
+    assert!(!conflict && !reordered);
+    // The first X renamed and moved here, the second edited in the file.
+    let mut mine = base.clone();
+    mine[0].name = "X 2".into();
+    mine[0].placement = Placement::NextToStart;
+    assert_eq!(move_grid(&mut mine, 0, true), Some(1));
+    let (out, conflict, _) = merge_grids(&base, &mine, &theirs);
+    assert_eq!(out, vec![start("Y"), mine[1].clone(), tray(&["b", "c"])]);
+    assert!(!conflict);
+}
+
+#[test]
+fn shell_pins_reach_the_taskbar_pinned_grid_past_a_same_named_one() {
+    let shadow = grid(PINNED_GRID, Placement::StartMenu, &["s"]);
+    let pins = grid(PINNED_GRID, Placement::InTaskbar, &["a"]);
+    let base = vec![shadow.clone(), pins.clone()];
+    let theirs = vec![shadow.clone(), with_slot(&pins, "b")];
+    // The Start menu grid renamed here.
+    let renamed = Grid { name: "Start".into(), ..shadow.clone() };
+    let m = merge(&cfg(&base), &cfg(&[renamed.clone(), pins.clone()]), &cfg(&theirs));
+    assert_eq!(m.cfg.grids, vec![renamed, with_slot(&pins, "b")]);
+    assert_eq!(m.taken, ["pins"]);
+    assert!(!m.conflict);
+    // The Start menu grid deleted here.
+    let m = merge(&cfg(&base), &cfg(std::slice::from_ref(&pins)), &cfg(&theirs));
+    assert_eq!(m.cfg.grids, vec![with_slot(&pins, "b")]);
+    assert!(!m.conflict);
+}
+
+#[test]
+fn grids_added_on_both_sides_pair_by_name() {
+    let base = vec![start("A")];
+    let mine = vec![start("A"), start("N")];
+    let (out, conflict, _) = merge_grids(&base, &mine, &mine);
+    assert_eq!(names(&out), ["A", "N"]);
+    assert!(!conflict);
+}
+
+#[test]
 fn moved_order_survives_an_atomic_save_and_reload() {
     let d = std::env::temp_dir().join(format!("tessera-grid-order-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);

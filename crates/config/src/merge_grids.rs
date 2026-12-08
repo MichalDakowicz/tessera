@@ -1,34 +1,40 @@
-//! Grid part of the three-way merge: every grid by name, and the order they are in.
+//! Grid part of the three-way merge: every grid by identity, and the order they are in.
 //!
-//! Grids pair up by name, the nth grid of a repeated name with the nth one on the other side.
+//! Each side's grids pair with the base's by [`pair`], not by name alone, so renaming or
+//! deleting one of two grids that share a name leaves the other paired with itself. Grids new on
+//! both sides pair by name, the nth new grid of a name with the nth on the other side.
 //! The order comes from whichever side moved grids that both sides have: a move made here
 //! survives the shell's pin edits, and a move made in the file survives edits made here.
 
 use tessera_core::Grid;
 
+use crate::grid_pair::pair;
 use crate::merge::pick;
 
-type Key = (String, usize);
+/// A base grid by index, or a grid new on its side by name and position among new equal names.
+#[derive(Clone, PartialEq, Debug)]
+enum Key {
+    Base(usize),
+    New(String, usize),
+}
 type Keyed<'a> = Vec<(Key, &'a Grid)>;
 
-/// Grids by name (the nth grid of a repeated name matches the nth one on the other side).
-fn keyed(grids: &[Grid]) -> Keyed<'_> {
+/// The grids of `side`, keyed by the base grid each one is.
+fn keyed<'a>(base: &[Grid], side: &'a [Grid]) -> Keyed<'a> {
     let mut counts: Vec<(&str, usize)> = vec![];
-    grids
-        .iter()
-        .map(|g| {
-            let n = match counts.iter_mut().find(|(s, _)| *s == g.name) {
-                Some((_, n)) => {
-                    *n += 1;
-                    *n
-                }
-                None => {
-                    counts.push((&g.name, 0));
-                    0
-                }
-            };
-            ((g.name.clone(), n), g)
-        })
+    let mut new = |name: &'a str| match counts.iter_mut().find(|(s, _)| *s == name) {
+        Some((_, n)) => {
+            *n += 1;
+            *n
+        }
+        None => {
+            counts.push((name, 0));
+            0
+        }
+    };
+    side.iter()
+        .zip(pair(base, side))
+        .map(|(g, b)| (b.map_or_else(|| Key::New(g.name.clone(), new(&g.name)), Key::Base), g))
         .collect()
 }
 
@@ -75,10 +81,10 @@ fn merged_order(base: &[Key], mine: &[Key], theirs: &[Key]) -> (Vec<Key>, bool) 
 /// the grids kept from `mine` changed.
 pub fn merge_grids(base: &[Grid], mine: &[Grid], theirs: &[Grid]) -> (Vec<Grid>, bool, bool) {
     if mine == base {
-        let reordered = moved(&keys(&keyed(base)), &keys(&keyed(theirs)));
+        let reordered = moved(&keys(&keyed(base, base)), &keys(&keyed(base, theirs)));
         return (theirs.to_vec(), false, reordered);
     }
-    let (kb, km, kt) = (keyed(base), keyed(mine), keyed(theirs));
+    let (kb, km, kt) = (keyed(base, base), keyed(base, mine), keyed(base, theirs));
     let (order, mut conflict) = merged_order(&keys(&kb), &keys(&km), &keys(&kt));
     let mut out = vec![];
     let mut kept = vec![];
@@ -96,7 +102,7 @@ pub fn merge_grids(base: &[Grid], mine: &[Grid], theirs: &[Grid]) -> (Vec<Grid>,
 
 /// Grids of `after` that are new or differ from `before`, and grids missing from `after`.
 pub fn differing(before: &[Grid], after: &[Grid]) -> Vec<Grid> {
-    let (kb, ka) = (keyed(before), keyed(after));
+    let (kb, ka) = (keyed(before, before), keyed(before, after));
     let mut out: Vec<Grid> =
         ka.iter().filter(|(k, g)| find(&kb, k).as_ref() != Some(*g)).map(|(_, g)| (*g).clone()).collect();
     out.extend(kb.iter().filter(|(k, _)| find(&ka, k).is_none()).map(|(_, g)| (*g).clone()));

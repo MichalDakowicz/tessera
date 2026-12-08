@@ -8,6 +8,7 @@ mod autostart;
 mod fresh;
 mod general;
 mod grid_order;
+mod grid_pair;
 mod grid_rename;
 mod grid_slots;
 mod grids;
