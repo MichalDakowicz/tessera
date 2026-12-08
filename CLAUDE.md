@@ -45,6 +45,7 @@ crates/shell   tessera.exe, the resident process.
   wins.rs        open-window tracking, rescans, redraws
   groups.rs      grouping windows under pins and by app
   layout.rs      bar metrics and button layout
+  layout/input.rs  button layout inputs and how they are read from the shell state
   layout_tests.rs  bar geometry unit tests for `layout::compute`
   layout_zones.rs  adjacent grid zone geometry and placement
   status_layout.rs  status cluster reservation before the clock: items, mask, cell packing
