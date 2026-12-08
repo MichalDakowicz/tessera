@@ -428,6 +428,27 @@ the combined layout tests: `next_to_tray` before status, and More with both.
 4. Entries of a folder page always open: a subfolder opens in File Explorer,
    never as another page.
 
+### 2026-12-08, grid unit 15 (low impact)
+
+1. The placement picker lists In the taskbar, Next to Start, Next to the tray and
+   In the Start menu, with a hint line under it per placement, as Windows 11
+   Settings puts a description under a setting.
+2. Move earlier and Move later appear only for grids next to Start or the tray. A
+   step trades places with the previous or next grid of the same placement; grids of
+   other placements keep their positions. Earlier is left on a horizontal bar and
+   higher on a side bar.
+3. The rename before a move is a modal dialog, like a Windows 11 Settings content
+   dialog: the shared name in the text, a box filled with the first free
+   "name 2", "name 3" ..., a primary **Rename and move** enabled only for a free
+   non-empty name, and **Cancel**. Escape or a click outside cancels.
+4. The `Pinned` grid's placement picker is disabled only while it is named `Pinned`
+   and placed in the taskbar, with a hint that taskbar pins are saved there.
+5. The grid order merges like a unit: the side that moved grids both sides have
+   sets the order (this side when both did, reported as a conflict when the orders
+   differ). A grid only one side has goes right after the grid before it on that side.
+6. New grids take the first unused "Grid n" name from the next number, so a new grid
+   never starts with a shared name.
+
 ## 8. Later
 
 - Add Up/Down and keyboard activation within the More popup.
