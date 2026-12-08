@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Opens Quick Settings or Notification Center from the status buttons, with sound and network menus
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Draws the Square style scroll thumb in Start flush against the outline
 - Keeps an open popup or Start menu the same size when the backdrop switches to Solid

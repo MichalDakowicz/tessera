@@ -14,8 +14,7 @@ pub(crate) const CMD_RIGHT: usize = 7;
 /// # Safety
 ///
 /// `hwnd` must be the live bar window on the UI thread with no `STATE` borrow held across
-/// `dark_menu::sync`, `SetForegroundWindow`, `TrackPopupMenuEx`, `open_settings`, or
-/// `DestroyWindow`; `menu` is destroyed immediately after `TrackPopupMenuEx`.
+/// `dark_menu::sync`, `track`, `open_settings`, or `DestroyWindow`; `track` destroys the menu.
 pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     dark_menu::sync(STATE.with(|s| s.borrow().pal.dark));
     let Ok(menu) = CreatePopupMenu() else { return };
@@ -62,13 +61,7 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
     }
     let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("tessera settings"));
     let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("Exit tessera"));
-    let mut pt = POINT::default();
-    let _ = GetCursorPos(&mut pt);
-    let bottom = STATE.with(|s| matches!(s.borrow().cfg.taskbar.position, Edge::Bottom));
-    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | if bottom { TPM_BOTTOMALIGN } else { TRACK_POPUP_MENU_FLAGS(0) };
-    let _ = SetForegroundWindow(hwnd);
-    let cmd = TrackPopupMenuEx(menu, flags.0, pt.x, pt.y, hwnd, None).0 as usize;
-    let _ = DestroyMenu(menu);
+    let cmd = track(hwnd, menu);
     match cmd {
         CMD_CLOSE => {
             for h in &wins {
@@ -107,6 +100,24 @@ pub(crate) unsafe fn context_menu(hwnd: HWND, target: Option<Kind>) {
         }
         _ => {}
     }
+}
+
+/// Show `menu` at the cursor as the bar's context menu, destroy it, and return the chosen
+/// command (0 for none).
+///
+/// # Safety
+///
+/// `hwnd` must be the live bar window on the UI thread and `menu` a popup menu this call now
+/// owns. No `STATE` borrow may be held: `SetForegroundWindow` and `TrackPopupMenuEx` pump.
+pub(crate) unsafe fn track(hwnd: HWND, menu: HMENU) -> usize {
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let bottom = STATE.with(|s| matches!(s.borrow().cfg.taskbar.position, Edge::Bottom));
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | if bottom { TPM_BOTTOMALIGN } else { TRACK_POPUP_MENU_FLAGS(0) };
+    let _ = SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenuEx(menu, flags.0, pt.x, pt.y, hwnd, None).0 as usize;
+    let _ = DestroyMenu(menu);
+    cmd
 }
 
 /// Open `path` with its default verb, parented to `owner` if given.

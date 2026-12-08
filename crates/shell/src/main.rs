@@ -98,6 +98,7 @@ mod shellimg;
 mod start;
 mod start_edit;
 mod state;
+mod status_actions;
 mod status_cover;
 mod status_font;
 mod status_glyph;
