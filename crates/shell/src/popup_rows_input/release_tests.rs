@@ -1,4 +1,4 @@
-//! Unit tests for `popup_rows_input`: which row clicks keep the popup open for a swap, and
+//! Unit tests for `popup_rows_input::release`: which row clicks keep the popup open for a swap, and
 //! what happens to it when the swap fails.
 
 use super::*;
