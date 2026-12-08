@@ -5,6 +5,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
+- Draws the Square style scroll thumb in Start flush against the outline
 - Shows nonempty grids beside Start or the tray as folder buttons with tooltips when they fit
 - Opens a tile popup from grids beside Start or the tray, with keyboard, hover and launch
 - Keeps keyboard focus in a grid popup after you scroll past an empty row
