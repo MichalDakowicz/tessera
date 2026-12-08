@@ -1,6 +1,7 @@
 //! The Start menu footer, as on the Windows 11 Start menu: a separator, the account (picture
 //! and name) on the left, the tessera settings gear and the power button on the right.
-//! Painting, mouse and actions. Geometry lives in `start_footer_layout`.
+//! Hit testing, hover and press state, keyboard order and the actions. Geometry lives in
+//! `start_footer_layout`, painting in `start_footer_paint`.
 
 use super::*;
 

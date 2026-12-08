@@ -172,3 +172,46 @@ fn only_clamped_cells_clip_their_icon() {
     let tiny = Layout::new(&m, 2, 4, (30, 30));
     assert!(needs_clip(&tiny.tile(&m, 0).unwrap(), &client(&tiny)));
 }
+
+#[test]
+fn a_group_page_paints_its_back_row_divider_and_empty_message() {
+    // SAFETY: as above; GDI+ is started once and left running.
+    unsafe {
+        logo::startup();
+        let mut cfg = config(PopoverStyle::Windows);
+        cfg.grids[0].slots = vec![Slot::Group { label: "Games".into(), items: vec![] }];
+        let look = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            reload::install_config(&mut s, &cfg, true);
+            s.dpi = 96;
+            Look::new(&s)
+        });
+        let (st, m) = (look.st, look.st.m);
+        let mut grid = GridPopup::new(0, &cfg.grids[0], &m, (2000, 2000));
+        assert_eq!(grid.act(&m, 0), (None, true));
+        let (row, face) = grid.layout.back(&m).unwrap();
+        let (w, h) = grid.layout.size;
+        let client = RECT { right: w, bottom: h, ..Default::default() };
+        let canvas = Canvas::new(w, h);
+        let (bg, line) = (rgb(st.c.flyout), COLORREF(0x0012_3456));
+        let paint = |grid: &GridPopup| {
+            fill(canvas.dc, &client, bg);
+            chrome(canvas.dc, grid, &st, [look.body(HFONT::default()), look.caption(HFONT::default())], line);
+        };
+        paint(&grid);
+        assert_eq!(GetPixel(canvas.dc, row.left, row.bottom - 1), line, "divider");
+        assert!(canvas.drawn(&face, bg), "the back arrow and name");
+        assert!(canvas.drawn(&grid.layout.viewport, bg), "the empty message");
+        let inside = |r: &RECT| GetPixel(canvas.dc, r.right - m.item_radius - 1, r.top + m.item_radius + 1);
+        assert_eq!(inside(&face), bg);
+        grid.hover = Some(popup_grid::BACK);
+        paint(&grid);
+        assert_eq!(inside(&face), rgb(st.c.flyout_hover));
+        grid.ring = true;
+        paint(&grid);
+        assert_eq!(
+            GetPixel(canvas.dc, (face.left + face.right) / 2, face.top - m.focus_inner - 1),
+            rgb(st.c.focus_outer)
+        );
+    }
+}

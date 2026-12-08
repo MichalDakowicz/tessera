@@ -6,8 +6,15 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Draws the Square style scroll thumb in Start flush against the outline
+- Keeps an open popup or Start menu the same size when the backdrop switches to Solid
+- Draws taskbar buttons like Windows 11: focused plate, accent pill, stacked plate for groups
+- Draws the bar's edge line in the Windows 11 colour with the Windows button look
+- Keeps a side-bar title whole when its window group is focused or hovered
+- Keeps side-bar titles whole when their button has room, at every display scale
+- Picks the Windows 11 or classic button look under Taskbar, Button style in settings
 - Shows nonempty grids beside Start or the tray as folder buttons with tooltips when they fit
 - Opens a tile popup from grids beside Start or the tray, with keyboard, hover and launch
+- Opens a group tile's items in the same grid popup, with Back to return to where you were
 - Keeps keyboard focus in a grid popup after you scroll past an empty row
 - Opens grids from More when they don't fit on the taskbar
 - Closes an open popup and returns focus when you click a More button with nothing to list

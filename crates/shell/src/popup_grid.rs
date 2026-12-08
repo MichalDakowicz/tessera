@@ -5,7 +5,7 @@
 use super::*;
 use popup_grid_icons::Icons;
 use popup_grid_layout::Layout;
-use popup_grid_model::Model;
+use popup_grid_model::{Model, PageKind};
 
 /// Where a tile's icon comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub(crate) struct Item {
 
 /// Longest label kept, in chars: two tile lines show far fewer, and `paint::text` draws this
 /// many without allocating.
-const LABEL_MAX: usize = 120;
+pub(crate) const LABEL_MAX: usize = 120;
 
 /// The tile for `slot`, or None for a hole. Labels follow the bar pins: the saved label, else
 /// the file stem, or the application part of an AppUserModelID.
@@ -50,6 +50,21 @@ fn item(slot: &Slot, enabled: bool) -> Option<Item> {
     };
     Some(Item { label: label.chars().take(LABEL_MAX).collect(), source, enabled })
 }
+
+/// The page's tiles up to its last filled slot; None is a hole. A group page with none keeps one
+/// hole, so its empty message has a cell to show in.
+pub(crate) fn page_items(model: &Model) -> Vec<Option<Item>> {
+    let Some(page) = model.page() else { return vec![] };
+    let slots = &page.slots[..page.extent()];
+    let mut items: Vec<_> = slots.iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
+    if items.is_empty() && page.kind == PageKind::Group {
+        items.push(None);
+    }
+    items
+}
+
+/// Stands for the action row (Back) where a tile index goes: hover, press, focus and repaints.
+pub(crate) const BACK: usize = usize::MAX;
 
 thread_local! {
     static EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -74,6 +89,12 @@ pub(crate) struct GridPopup {
     pub ring: bool,
     /// The tile focus was on at the last wheel scroll, kept while a scroll leaves none focused.
     pub anchor: Option<usize>,
+    /// The largest client the popup may take, for the pages it opens.
+    pub available: (i32, i32),
+    /// The bar's edge and work area it was placed against, to place it again for a new page.
+    pub area: Option<popup_grid_page::Area>,
+    /// The action row's text: a back arrow and the page's name. Empty without the row.
+    pub title: String,
 }
 
 /// A new epoch, never used before on this thread.
@@ -86,11 +107,8 @@ impl GridPopup {
     /// icons loaded.
     pub(crate) fn new(index: usize, grid: &Grid, m: &popover::Px, available: (i32, i32)) -> GridPopup {
         let model = Model::open_grid(grid);
-        let (extent, items) = model.page().map_or((0, vec![]), |page| {
-            let extent = page.extent();
-            let items = page.slots[..extent].iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
-            (extent, items)
-        });
+        let items = page_items(&model);
+        let extent = items.len();
         let layout = Layout::new(m, columns(&model), extent, available);
         let mut popup = GridPopup {
             index,
@@ -103,21 +121,29 @@ impl GridPopup {
             down: None,
             ring: false,
             anchor: None,
+            available,
+            area: None,
+            title: String::new(),
         };
         popup.settle_focus();
         popup
     }
 
     /// Lay the tiles out again for the client the window ended up with, when its frame took
-    /// pixels from the measured size, keeping the first row and the focused tile in view. True
-    /// when the geometry changed.
+    /// pixels from the measured size, keeping the first slot shown and the focused tile in view.
+    /// True when the geometry changed.
     pub(crate) fn fit(&mut self, m: &popover::Px, client: (i32, i32)) -> bool {
+        self.fit_from(m, client, self.layout.first())
+    }
+
+    /// As `fit`, showing the row of slot `first` first: the columns may change with the client.
+    pub(crate) fn fit_from(&mut self, m: &popover::Px, client: (i32, i32), first: usize) -> bool {
         if client == self.layout.size {
             return false;
         }
-        let top = self.layout.top();
-        self.layout = Layout::new(m, columns(&self.model), self.items.len(), client);
-        self.layout.set_top(top);
+        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), client, self.layout.header);
+        self.layout.fit_width(client.0);
+        self.layout.show_from(first);
         self.reveal_focus();
         (self.hover, self.down) = (None, None);
         self.icons.evict(self.layout.visible_slots(), self.layout.cols);
@@ -140,16 +166,17 @@ impl GridPopup {
 }
 
 /// The configured columns of the open page.
-fn columns(model: &Model) -> u8 {
+pub(crate) fn columns(model: &Model) -> u8 {
     model.page().map_or(1, |page| u8::try_from(page.columns).unwrap_or(u8::MAX))
 }
 
-/// Fit the open grid popup `hwnd`'s tiles to its client area, once its frame is final.
+/// Fit the open grid popup `hwnd`'s tiles to its client area, once its frame is final. `page`
+/// after a page change: show the slot the page itself keeps first (`GridPopup::fit_page`).
 ///
 /// # Safety
 ///
 /// `hwnd` must be a live popup of this thread, with no STATE borrow held.
-pub(crate) unsafe fn fit_client(hwnd: HWND) {
+pub(crate) unsafe fn fit_client(hwnd: HWND, page: bool) {
     let mut r = RECT::default();
     if GetClientRect(hwnd, &mut r).is_err() {
         return;
@@ -158,7 +185,12 @@ pub(crate) unsafe fn fit_client(hwnd: HWND) {
         let mut s = s.borrow_mut();
         let s = &mut *s;
         if let (true, Some(g), Some(l)) = (s.popup_hwnd == hwnd, s.popup_grid.as_mut(), s.popup_look.as_ref()) {
-            g.fit(&l.st.m, (r.right - r.left, r.bottom - r.top));
+            let client = (r.right - r.left, r.bottom - r.top);
+            if page {
+                g.fit_page(&l.st.m, client);
+            } else {
+                g.fit(&l.st.m, client);
+            }
         }
     });
 }

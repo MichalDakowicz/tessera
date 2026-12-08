@@ -50,8 +50,17 @@ crates/shell   tessera.exe, the resident process.
   overflow_tests.rs  whole-bar layout tests for titles, shrinking and overflow
   overflow_adjacent_tests.rs  tests for overflow with adjacent grids
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
+  title_px.rs    window title lengths for layout, measured in the rotated fonts paint uses
   clock.rs       locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
+  paint_button.rs  GDI content of one bar button (icon, logo, glyph, clock, title), lent the look's DC
+  face_windows.rs  Windows 11 button look (default): outlined plate, group stack, pill
+  face_geom.rs   pure plate, stack and pill geometry and state rules of the Windows look
+  face_geom_tests.rs  Windows look geometry unit tests (125 % reference metrics)
+  face_render_fixture.rs  offscreen bar fixture for the look tests: test STATE, 32-bit DIB paint
+  face_render_tests.rs  offscreen paint of the Windows and classic looks against a capture
+  face_render_mode_tests.rs  offscreen paint on the alpha path, light and white bars, and titles
+  face_classic.rs  classic button look (`button_style: classic`), kept as an option, needs work
   input.rs       hit testing and left clicks
   input_tests.rs  popup bar-press routing unit tests
   pointer.rs     hover and pressed state of bar buttons, targeted button repaints
@@ -67,6 +76,7 @@ crates/shell   tessera.exe, the resident process.
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
   popover/motion.rs     runs the animation on a window: layered alpha + move per frame, timer only while running
+  popover/motion/runs.rs  the running animations: one per window, two at once, generations against re-entry
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
   popup_rows_input.rs  row popup hover, press, wheel and release handlers
@@ -87,7 +97,10 @@ crates/shell   tessera.exe, the resident process.
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
   popup_grid_open.rs  opening a grid popup from a bar cell; the same cell again closes it
-  popup_grid_input.rs  grid popup mouse, hover, tile tooltip and key handlers
+  popup_grid_input.rs  grid popup mouse, hover and key handlers
+  popup_grid_tip.rs  grid tile tooltip for clipped labels
+  popup_grid_page.rs  group pages in the grid popup: show a page, Back, refit the window
+  popup_grid_page_tests.rs  group page, Back and empty group unit tests
   popup_grid_state.rs  grid popup pointer, focus and activation state, no window needed
   popup_grid_nav.rs  pure keyboard movement over grid tiles
   popup_grid_nav_tests.rs  grid popup keyboard movement unit tests
@@ -132,7 +145,7 @@ crates/shell   tessera.exe, the resident process.
   start_keys_tests.rs  Start keyboard movement unit tests
   start_enter.rs   Enter on Start, held until the open slide settles
   start_fg.rs      Start menu foreground: one ask on open, one guarded retry
-  start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
+  start_footer.rs  Start menu footer: hit testing, hover and press state, and the settings and power actions
   start_footer_paint.rs  Start menu footer fills, glyphs and account painting
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down
@@ -157,6 +170,7 @@ crates/shell   tessera.exe, the resident process.
   logo.rs        GDI+ drawing: scaled icons, rounded rects
   logo/start_mark.rs  bundled Start button pictures (Windows logo and tessera designs)
   logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
+  logo/round/gdi.rs  GDI drawing between GDI+ fills on a DC the graphics lends and takes back
   logo/picture.rs  account picture DIB clipped to an anti-aliased circle for the Start footer
   assets/        tracked images: windows-11.png and start-{hidden-t,cube,split}.png
                  (256 px) for the Start button; hidden-t.ico is the app icon of both
@@ -187,7 +201,13 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
   per app and under pinned apps with an active highlight, hover and pressed states on every
   button, cached bar layout between paints, and tessera's own tooltip window (`TesseraTip`)
   showing the window title, pin name or clock date; overflowing buttons shrink then move into
-  an overflow menu. Shell hook events drive all of it.
+  an overflow menu. Shell hook events drive all of it. `taskbar.button_style` `windows`
+  (default) draws Windows 11 buttons: a 40 x 40 DIP outlined plate (`theme.corner_radius`, 4 DIP by default) on the
+  focused app with a 16 x 3 DIP accent pill (Windows' own `AccentPalette` shade with the
+  system accent), a stacked plate peeking 5 DIP for a focused group, a 6 DIP grey pill on
+  running apps, none on pins with no windows, a lighter plate on hover and darker when held;
+  titled buttons get a plate the button's length with the pill centred, and the pill faces
+  the screen edge on side bars. `classic` keeps the first look and needs work.
 - Pins: `Pinned` grid in config plus read-only Windows taskbar pins (`sync_windows_pins`).
   Context menu: close, pin, unpin, move left/right, settings, exit. Group and overflow slots
   open a popup in the Windows 11 popover style (rounded corners, shadow, larger rows, widened
@@ -198,8 +218,10 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 - Grids `next_to_start` and `next_to_tray`: nonempty grids draw as folder buttons beside Start or
   the tray with tooltips when they fit. Clicking one opens a tile popup (same popover style,
   open slide/fade and close fade) with mouse, hover, keyboard and launch; folder tiles open
-  Explorer. The same cell again, Esc or focus loss closes it. Grids that do not fit are rows
-  in More (Start-side first, tray-side last); clicking one replaces More with its tile popup.
+  Explorer. Group tiles open their items as a page in the same popup under a Back row
+  (arrow + group name) that restores the previous focused tile and scroll; nested groups
+  show disabled. The same cell again, Esc or focus loss closes it. Grids that do not fit are
+  rows in More (Start-side first, tray-side last); clicking one replaces More with its tile popup.
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity,
   `theme.popover_style` `windows` | `compact` | `square` | `soft` with a config dropdown, and
@@ -222,13 +244,13 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
   or all five when account is hidden, with confirmation for sign out, restart and shut down;
   power actions close Start immediately and are verified by code review).
 - Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with
-  Start icon picker), Start (`show_account` toggle), Grids, Search; live reload,
-  external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
+  button style dropdown and Start icon picker), Start (`show_account` toggle), Grids, Search;
+  live reload, external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
   recover after failures; the config watch recovers when the tessera folder is removed or renamed.
 
 Not honoured by the shell yet. Do not claim these work:
 
-- Grid popup parts that are still inert: group tiles, `open: contents` folder previews in the popup,
+- Grid popup parts that are still inert: `open: contents` folder previews in the popup,
   keyboard movement in More, and the editor's placement choices for these grids.
 - Status-area configuration exists, but the status area is not built.
 

@@ -69,6 +69,12 @@ pub(crate) fn field_colours() -> (u32, u32) {
     (c.field, c.field_text_tertiary)
 }
 
+/// The backdrop the open menu's window got (it can differ from the bar's after a fallback to
+/// Solid), or None when no menu is open or the menu state is borrowed right now.
+pub(crate) fn own_backdrop() -> Option<tessera_core::Backdrop> {
+    START.with(|st| st.try_borrow().ok().and_then(|st| st.as_ref().map(|st| st.look.backdrop)))
+}
+
 /// Re-resolve the open menu's look and reapply its material and DWM frame (config or theme
 /// changed). New fonts go to the edit control before the old ones are freed. No borrow is held
 /// across the DWM calls or the messages.

@@ -145,13 +145,18 @@ unsafe fn open(
 
 /// Work area and full rect of the bar's monitor, or the primary screen when that is unknown.
 pub(crate) unsafe fn work_area(bar: HWND) -> (RECT, RECT) {
+    monitor_area(bar).unwrap_or_else(|| {
+        let screen =
+            RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+        (screen, screen)
+    })
+}
+
+/// Work area and full rect of the bar's monitor, or None when Windows cannot tell.
+pub(crate) unsafe fn monitor_area(bar: HWND) -> Option<(RECT, RECT)> {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let mon = MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY);
-    if GetMonitorInfoW(mon, &mut mi).as_bool() {
-        return (mi.rcWork, mi.rcMonitor);
-    }
-    let screen = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
-    (screen, screen)
+    GetMonitorInfoW(mon, &mut mi).as_bool().then_some((mi.rcWork, mi.rcMonitor))
 }
 
 /// Outer size of `hwnd` for a client area of `w` x `h`, with its current styles at its DPI.
