@@ -5,6 +5,9 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Shows the sound volume and mute state before the clock; scroll over it to change the volume
+- Picks in settings whether a taskbar folder opens File Explorer or shows its contents
+- Places grids next to Start or the tray in settings, and moves them earlier or later there
+- Keeps each grid name unique in settings, ignoring case, and keeps Pinned for taskbar pins
 - Shows a Notification Center button before the clock, which you can turn off in the config
 - Opens Quick Settings or Notification Center from the status buttons, with sound and network menus
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
