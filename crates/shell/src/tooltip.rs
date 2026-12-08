@@ -69,6 +69,11 @@ pub(crate) unsafe fn destroy() {
     SHOWN.set(false);
 }
 
+/// Whether the tooltip is up.
+pub(crate) fn shown() -> bool {
+    SHOWN.get()
+}
+
 /// Hide the tooltip if it is up. No STATE borrow may be held: hiding sends window messages.
 pub(crate) unsafe fn hide() {
     let tip = HWND_TIP.get();

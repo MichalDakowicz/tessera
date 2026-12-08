@@ -189,7 +189,7 @@ pub(crate) fn layout_input(c: &RECT, s: &State, g: &Groups) -> LayoutIn {
         } else {
             vec![]
         },
-        // Empty until the status sources run; changing it must invalidate the layout.
+        // `status_publish::sync_mask` invalidates the layout when it changes.
         status: s.status.mask,
     }
 }

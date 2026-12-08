@@ -1,37 +1,6 @@
-//! The bar window procedure, input and the clock timer.
+//! The bar window procedure and its input.
 
 use super::*;
-
-pub(crate) unsafe fn arm_clock(hwnd: HWND) {
-    let t = GetLocalTime();
-    let ms = 60_000 - (t.wSecond as u32 * 1000 + t.wMilliseconds as u32) + 50;
-    SetTimer(Some(hwnd), CLOCK_TIMER, ms, None);
-}
-
-/// Run the minute timer only while the clock is shown, so a hidden clock never wakes the shell.
-pub(crate) unsafe fn sync_clock(hwnd: HWND) {
-    if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
-        arm_clock(hwnd);
-    } else {
-        let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
-    }
-}
-
-/// The area name a `WM_SETTINGCHANGE` carries. `lparam` is null or points to a
-/// NUL terminated UTF-16 string that lives for the duration of the message.
-unsafe fn setting_name(lparam: LPARAM) -> Option<String> {
-    if lparam.0 == 0 {
-        return None;
-    }
-    PCWSTR(lparam.0 as *const u16).to_string().ok()
-}
-
-/// Whether `msg` means the palette and material must be rechecked (see `theme::changed`).
-/// `lparam` is read only for `WM_SETTINGCHANGE`, where `setting_name`'s contract holds.
-unsafe fn theme_message(msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
-    let name = if msg == WM_SETTINGCHANGE { setting_name(lparam) } else { None };
-    theme::changed(msg, wparam.0, name.as_deref())
-}
 
 pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if events::handle_message(hwnd, msg, wparam, lparam) {
@@ -61,6 +30,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             start::files_ready();
             LRESULT(0)
         }
+        status_signal::WM_STATUS => status::on_signal(hwnd, wparam, lparam),
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)
@@ -83,7 +53,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             DefWindowProcW(hwnd, msg, WPARAM(1), LPARAM(-1))
         }
         WM_TIMER if wparam.0 == CLOCK_TIMER => {
-            sync_clock(hwnd);
+            clock::sync_clock(hwnd);
             if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
@@ -225,6 +195,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
             tooltip::destroy();
+            status::stop();
             events::stop(hwnd);
             PostQuitMessage(0);
             LRESULT(0)

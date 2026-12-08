@@ -1,7 +1,23 @@
-//! Clock text: formatting by the Windows locale and the lines that fit a given width.
+//! The clock: its minute timer, formatting by the Windows locale and the lines that fit a
+//! given width.
 
 use super::*;
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_FORMAT_FLAGS};
+
+pub(crate) unsafe fn arm_clock(hwnd: HWND) {
+    let t = GetLocalTime();
+    let ms = 60_000 - (t.wSecond as u32 * 1000 + t.wMilliseconds as u32) + 50;
+    SetTimer(Some(hwnd), CLOCK_TIMER, ms, None);
+}
+
+/// Run the minute timer only while the clock is shown, so a hidden clock never wakes the shell.
+pub(crate) unsafe fn sync_clock(hwnd: HWND) {
+    if STATE.with(|s| s.borrow().cfg.taskbar.show_clock) {
+        arm_clock(hwnd);
+    } else {
+        let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
+    }
+}
 
 /// Time format picture: 24 h is zero padded, 12 h uses the locale's AM/PM designators.
 pub(crate) fn time_pattern(hour24: bool, ampm: bool) -> PCWSTR {
