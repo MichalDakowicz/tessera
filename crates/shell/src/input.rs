@@ -110,7 +110,8 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
                 popup_grid_open::show_grid(hwnd, i, kind, r);
             }
         }
-        Kind::Clock | Kind::Status(_) => {}
+        Kind::Status(item) => status_actions::activate(hwnd, item),
+        Kind::Clock => {}
     }
 }
 

@@ -6,6 +6,22 @@ use tessera_core::{accent_pill_shade, bar_is_dark, palette, AccentSource, Palett
 use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
 
+/// The area name a `WM_SETTINGCHANGE` carries. `lparam` is null or points to a
+/// NUL terminated UTF-16 string that lives for the duration of the message.
+unsafe fn setting_name(lparam: LPARAM) -> Option<String> {
+    if lparam.0 == 0 {
+        return None;
+    }
+    PCWSTR(lparam.0 as *const u16).to_string().ok()
+}
+
+/// Whether `msg` means the palette and material must be rechecked (see `theme::changed`).
+/// `lparam` is read only for `WM_SETTINGCHANGE`, where `setting_name`'s contract holds.
+pub(crate) unsafe fn theme_message(msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    let name = if msg == WM_SETTINGCHANGE { setting_name(lparam) } else { None };
+    theme::changed(msg, wparam.0, name.as_deref())
+}
+
 /// 0xRRGGBB to a GDI COLORREF (0x00BBGGRR).
 pub(crate) fn rgb(c: u32) -> COLORREF {
     COLORREF(((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF))

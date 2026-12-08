@@ -6,6 +6,8 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 - Places grids next to Start or the tray in settings, and moves them earlier or later there
 - Keeps each grid name unique in settings, ignoring case, and keeps Pinned for taskbar pins
+- Shows a Notification Center button before the clock, which you can turn off in the config
+- Opens Quick Settings or Notification Center from the status buttons, with sound and network menus
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Draws the Square style scroll thumb in Start flush against the outline
 - Keeps an open popup or Start menu the same size when the backdrop switches to Solid

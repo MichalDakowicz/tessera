@@ -429,3 +429,40 @@ Implementation decisions (unit 3, glyphs and tooltips), open for the owner to ov
   reports charging; without a percent the tip reads **Battery (charging)**, **Battery
   (plugged in)** or **Battery status unavailable**. A remaining time drops a zero part
   (**3 h**, **45 min**).
+
+Implementation decisions (unit 4, panel activation), open for the owner to overturn:
+
+- Right-click entries use Windows 11 order and wording: **Open volume mixer** then **Sound
+  settings** on Volume, **Network and Internet settings** on Network. Like Windows 11's
+  tray menus they list only the item's commands, without the tessera settings and exit
+  entries, which stay on the rest of the bar. The entries open their Settings page with
+  no fallback.
+- A press that starts on a status cell and ends anywhere else clicks nothing, and so does a
+  release on a cell whose press began elsewhere or was cancelled. Other buttons keep
+  acting on the release alone, as today. A status press takes no capture, so leaving the
+  bar cancels it. Every bar resize (`WM_SIZE`) and config reload clears the press; unit 5
+  must also clear `pointer.pressed` when the effective mask changes.
+- A status click with a tessera popup open passes through like a pin launch: the bar
+  activates, the popup closes on that, and the release closes any popup left without
+  handing focus back before the panel opens. Start closes on the bar's activation as it
+  already does for pin launches.
+
+Implementation decisions (unit 5, event lifecycle), open for the owner to overturn:
+
+- Volume, network and battery get a cell only while their source is registered (and, for the
+  battery, present). A source that cannot register shows no cell, as volume and network do
+  without an STA, so no inert cell appears before units 6, 7 and 9; Notification Center needs
+  no source and shows from this unit. A failed registration is tried again on the next config
+  reload, with no timer.
+- The wake is `WM_APP + 8`, the first code no tessera window uses (`+ 3` and `+ 5` to `+ 7`
+  belong to Start, folder listing and grid popups), so a misrouted post can never be confused.
+- Each source keeps its generation, dirty bits and pending gate in one atomic word, so
+  retiring a generation also releases its gate and drops its bits in one store, and a late
+  callback can neither re-take the gate nor leave bits in the next generation.
+- A source lent to a read that pumps stays live: a reload or mask sync during the read leaves
+  it alone, and a disable or shutdown during the read unregisters it once the read returns.
+  After shutdown nothing attaches, publishes or touches the bar.
+- A mask change resets hover and press like a reload, hides the tooltip and makes or frees the
+  glyph font. A snapshot change repaints only its cell and redraws a tooltip showing it.
+- The shell now pairs its successful `CoInitializeEx` with `CoUninitialize` at exit, after
+  the status sources, pins and images are released.

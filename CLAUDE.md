@@ -15,7 +15,7 @@ crates/shell   tessera.exe, the resident process.
   main.rs        module list, shared constants and the entry point
   lifecycle.rs   startup, the main loop on messages and watches, teardown
   state.rs       State, Win, Pin, Kind, Btn and the STATE thread_local
-  bar.rs         bar window: wndproc, input, clock timer
+  bar.rs         bar window: wndproc and input
   appbar.rs      Explorer app-bar registration and position negotiation
   events.rs      Explorer restart, display, DPI, and app-bar callbacks
   dark_menu.rs   dark mode for Win32 context menus
@@ -29,7 +29,8 @@ crates/shell   tessera.exe, the resident process.
   reload_diff.rs  config diff and cached Start logo decisions
   reload_tests.rs  config reload diff unit tests
   reload_memory.rs  headless measurement of resources used by a bar reload and repaint
-  theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
+  theme.rs       Windows theme and accent registry reads, theme change messages, palette
+                 recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
   alpha.rs       per-pixel alpha recovery from black/white GDI passes
@@ -54,6 +55,13 @@ crates/shell   tessera.exe, the resident process.
   status_tip.rs  status cell tooltip text from the cached snapshots
   status_tip_tests.rs  status tooltip text unit tests
   status_font.rs  shared status glyph font (Fluent or MDL2 by coverage) and cell glyph paint
+  status_actions.rs  status cell clicks: Quick Settings or Notification Center, right-click entries
+  status.rs      status source lifecycle: watched sources per config, reconcile on reload, WM_STATUS reads
+  status_tests.rs  status lifecycle, effective mask and snapshot store unit tests
+  status_signal.rs  cross-thread status wake: generations, dirty bits, pending gate, WM_STATUS post
+  status_signal_tests.rs  status wake coalescing, stale generation, failed post and COM sink tests
+  status_watch.rs  status source registrations: slots, generation order on add, remove and shutdown
+  status_publish.rs  status reads onto the bar: snapshot compare, cell repaint, mask, glyph font
   bar_layout.rs  cached window groups and client-space geometry for bar paint and input
   bar_paint_bench.rs  offscreen release benchmark for repeated bar paints
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
@@ -61,7 +69,7 @@ crates/shell   tessera.exe, the resident process.
   overflow_adjacent_tests.rs  tests for overflow with adjacent grids
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
   title_px.rs    window title lengths for layout, measured in the rotated fonts paint uses
-  clock.rs       locale clock/date formatting and line fitting for the bar width
+  clock.rs       minute timer, locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
   paint_button.rs  GDI content of one bar button (icon, logo, glyph, clock, title), lent the look's DC
   face_windows.rs  Windows 11 button look (default): outlined plate, group stack, pill
@@ -286,7 +294,8 @@ Not honoured by the shell yet. Do not claim these work:
 
 - Grid popup parts that are still inert: keyboard movement in More, and the editor's folder
   activation choice for these grids (`open: contents` is set by hand for now).
-- Status-area configuration exists, but the status area is not built.
+- Status area: only the Notification Center button shows. Volume, network and battery have
+  cells, glyphs and clicks but no Windows sources yet, so they stay hidden.
 
 Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
 bars, virtual desktop filtering, a Win key that opens tessera's Start, on-disk search index.
