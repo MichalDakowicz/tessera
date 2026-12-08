@@ -22,7 +22,7 @@ pub(crate) fn button_opens_popup(kind: Kind, pin_opens: bool, win_count: usize) 
         Kind::Win(_) => win_count > 1,
         // Windows keeps the popup open on a press of its button and closes it on the release.
         Kind::Grid(_) => true,
-        Kind::Start | Kind::Clock => false,
+        Kind::Start | Kind::Clock | Kind::Status(_) => false,
     }
 }
 
@@ -110,7 +110,7 @@ pub(crate) unsafe fn left_click(hwnd: HWND, kind: Kind) {
                 popup_grid_open::show_grid(hwnd, i, kind, r);
             }
         }
-        Kind::Clock => {}
+        Kind::Clock | Kind::Status(_) => {}
     }
 }
 

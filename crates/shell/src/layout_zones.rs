@@ -3,9 +3,6 @@
 use super::{scale, LayoutIn};
 use crate::overflow::icon_slots;
 
-// The status cluster will reserve space here, immediately before the clock.
-const STATUS_LEN: i32 = 0;
-
 pub(super) struct Zones {
     pub start: bool,
     pub leading: usize,
@@ -21,10 +18,11 @@ pub(super) struct Zones {
 }
 
 impl Zones {
-    pub(super) fn new(i: &LayoutIn, clock_pos: i32, bw: i32, gap: i32, leading: usize, trailing: usize) -> Self {
+    /// `reserved` is where the trailing reservation (status, then clock) begins.
+    pub(super) fn new(i: &LayoutIn, reserved: i32, bw: i32, gap: i32, leading: usize, trailing: usize) -> Self {
         let pad = scale(12, i.dpi);
         let region_gap = gap.max(scale(8, i.dpi));
-        let end = clock_pos - STATUS_LEN - pad;
+        let end = reserved - pad;
         let start = i.show_start && end - pad >= bw;
         let start_len = if start { bw } else { 0 };
         let after_start = if start { gap } else { 0 };

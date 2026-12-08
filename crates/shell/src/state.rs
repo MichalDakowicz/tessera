@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Gdi::HFONT;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 use crate::popup_look::Look;
+use crate::status_layout::StatusItem;
 use crate::{bar_layout, focus, grid_projection, logo, pointer, popup_grid, popup_more, popup_prepare, popup_rows};
 
 pub(crate) struct Win {
@@ -122,6 +123,8 @@ pub(crate) enum Kind {
     Grid(usize),
     /// Lists the buttons that do not fit on the bar.
     Overflow,
+    /// A system status cell in the cluster before the clock.
+    Status(StatusItem),
     Clock,
 }
 
