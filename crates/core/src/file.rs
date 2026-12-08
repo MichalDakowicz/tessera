@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use crate::{decode_config_bytes, is_utf16_config, Config};
 
 /// What reading the config file gave.
+// Made once per read and matched straight away, so the inline `Config` costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Loaded {
     /// No such file.

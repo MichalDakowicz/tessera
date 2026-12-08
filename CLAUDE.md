@@ -50,8 +50,17 @@ crates/shell   tessera.exe, the resident process.
   overflow_tests.rs  whole-bar layout tests for titles, shrinking and overflow
   overflow_adjacent_tests.rs  tests for overflow with adjacent grids
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
+  title_px.rs    window title lengths for layout, measured in the rotated fonts paint uses
   clock.rs       locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
+  paint_button.rs  GDI content of one bar button (icon, logo, glyph, clock, title), lent the look's DC
+  face_windows.rs  Windows 11 button look (default): outlined plate, group stack, pill
+  face_geom.rs   pure plate, stack and pill geometry and state rules of the Windows look
+  face_geom_tests.rs  Windows look geometry unit tests (125 % reference metrics)
+  face_render_fixture.rs  offscreen bar fixture for the look tests: test STATE, 32-bit DIB paint
+  face_render_tests.rs  offscreen paint of the Windows and classic looks against a capture
+  face_render_mode_tests.rs  offscreen paint on the alpha path, light and white bars, and titles
+  face_classic.rs  classic button look (`button_style: classic`), kept as an option, needs work
   input.rs       hit testing and left clicks
   input_tests.rs  popup bar-press routing unit tests
   pointer.rs     hover and pressed state of bar buttons, targeted button repaints
@@ -157,6 +166,7 @@ crates/shell   tessera.exe, the resident process.
   logo.rs        GDI+ drawing: scaled icons, rounded rects
   logo/start_mark.rs  bundled Start button pictures (Windows logo and tessera designs)
   logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
+  logo/round/gdi.rs  GDI drawing between GDI+ fills on a DC the graphics lends and takes back
   logo/picture.rs  account picture DIB clipped to an anti-aliased circle for the Start footer
   assets/        tracked images: windows-11.png and start-{hidden-t,cube,split}.png
                  (256 px) for the Start button; hidden-t.ico is the app icon of both
@@ -187,7 +197,13 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
   per app and under pinned apps with an active highlight, hover and pressed states on every
   button, cached bar layout between paints, and tessera's own tooltip window (`TesseraTip`)
   showing the window title, pin name or clock date; overflowing buttons shrink then move into
-  an overflow menu. Shell hook events drive all of it.
+  an overflow menu. Shell hook events drive all of it. `taskbar.button_style` `windows`
+  (default) draws Windows 11 buttons: a 40 x 40 DIP outlined plate (`theme.corner_radius`, 4 DIP by default) on the
+  focused app with a 16 x 3 DIP accent pill (Windows' own `AccentPalette` shade with the
+  system accent), a stacked plate peeking 5 DIP for a focused group, a 6 DIP grey pill on
+  running apps, none on pins with no windows, a lighter plate on hover and darker when held;
+  titled buttons get a plate the button's length with the pill centred, and the pill faces
+  the screen edge on side bars. `classic` keeps the first look and needs work.
 - Pins: `Pinned` grid in config plus read-only Windows taskbar pins (`sync_windows_pins`).
   Context menu: close, pin, unpin, move left/right, settings, exit. Group and overflow slots
   open a popup in the Windows 11 popover style (rounded corners, shadow, larger rows, widened
@@ -222,8 +238,8 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
   or all five when account is hidden, with confirmation for sign out, restart and shut down;
   power actions close Start immediately and are verified by code review).
 - Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with
-  Start icon picker), Start (`show_account` toggle), Grids, Search; live reload,
-  external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
+  button style dropdown and Start icon picker), Start (`show_account` toggle), Grids, Search;
+  live reload, external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
   recover after failures; the config watch recovers when the tessera folder is removed or renamed.
 
 Not honoured by the shell yet. Do not claim these work:

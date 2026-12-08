@@ -17,6 +17,8 @@ pub struct Palette {
     pub face_edge: u32,
     pub indicator: u32,
     pub indicator_active: u32,
+    /// Accent of the Windows-style pill: the accent, or the shade Windows uses for it.
+    pub accent_pill: u32,
     pub back_card: u32,
     pub back_card_edge: u32,
     pub menu_bg: u32,
@@ -91,6 +93,7 @@ pub fn palette(theme: &Theme, system_dark: bool, system_accent: Option<u32>) -> 
         face_edge: pick(0x363636, 0xD0D0D0),
         indicator: pick(0x8E8E8E, 0x707070),
         indicator_active: accent,
+        accent_pill: accent,
         back_card: pick(0x242424, 0xE6E6E6),
         back_card_edge: pick(0x363636, 0xC8C8C8),
         menu_bg: pick(0x202020, 0xF3F3F3),

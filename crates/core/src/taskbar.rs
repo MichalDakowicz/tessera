@@ -18,6 +18,9 @@ pub struct Taskbar {
     /// Gap from the screen edge when floating, px at 96 dpi, valid 0..=32.
     pub margin: u8,
     pub labels: Labels,
+    /// Look of the bar buttons: Windows 11 (default) or tessera's classic look.
+    #[serde(default)]
+    pub button_style: crate::ButtonStyle,
     /// Button width when labels are titles, valid 80..=320.
     pub label_width: u16,
     pub show_start: bool,
@@ -54,6 +57,7 @@ impl Default for Taskbar {
             floating: false,
             margin: 8,
             labels: Labels::Icons,
+            button_style: crate::ButtonStyle::Windows,
             label_width: 160,
             show_start: true,
             start_icon: StartIcon::HiddenT,
