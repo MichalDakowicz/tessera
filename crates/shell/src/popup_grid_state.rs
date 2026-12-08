@@ -164,8 +164,8 @@ impl GridPopup {
 }
 
 /// What launching `slot` opens: an app, or a folder in Explorer. None for a blank path, which
-/// opens nothing, and for a group, which opens a page instead. Contents pages come with the
-/// folder routing of grid unit 13.
+/// opens nothing, and for a group, which opens a page instead. A folder set to show its contents
+/// has its path here too: it opens its page instead (`Model::activate`) except on a folder page.
 pub(crate) fn launch_path(slot: &Slot) -> Option<&str> {
     match slot {
         Slot::App { path, .. } | Slot::Folder { path, .. } => Some(path.as_str()).filter(|p| !p.trim().is_empty()),

@@ -129,6 +129,7 @@ mod tests {
                 local: None,
                 synced: false,
                 items: vec![],
+                contents: false,
             });
             for (i, (exe, title, title_px)) in [
                 ("editor.exe", "Short", 40),

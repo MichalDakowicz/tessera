@@ -124,6 +124,7 @@ pub(crate) fn clear_popup_state(hwnd: HWND) {
         s.popup = None;
         s.popup_hwnd = HWND::default();
         s.popup_prev = HWND::default();
+        s.popup_kind = None;
         s.popup_focus = focus::Saved::NONE;
         s.popup_view = Default::default();
         s.popup_wins = Vec::new();

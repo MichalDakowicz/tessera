@@ -204,3 +204,28 @@ fn the_back_row_spans_the_client_after_a_reflow_with_a_scroll_gutter() {
     let (row, _) = p.layout.back(&m).unwrap();
     assert_eq!((row.left, row.right), (m.flyout_pad, client.0 - m.flyout_pad));
 }
+
+#[test]
+fn a_contents_folder_tile_opens_a_folder_page_under_back() {
+    let docs = Slot::Folder { path: r"C:\Docs".into(), label: None, open: tessera_core::FolderOpen::Contents };
+    let mut p = popup(2, vec![app("a"), docs], (1000, 1000));
+    assert_eq!(press(&mut p, 1), (None, true));
+    assert_eq!(p.title, "\u{2190}  Docs");
+    assert_eq!(p.layout.header, px().list_row);
+    assert_eq!(p.items, vec![None], "one cell until the contents come");
+    assert_eq!(p.at(), Some(BACK));
+    assert_eq!(press(&mut p, BACK), (None, true));
+    assert_eq!(p.items.len(), 2);
+}
+
+#[test]
+fn a_folder_page_from_the_bar_names_its_folder_with_no_back() {
+    let model = popup_grid_model::Model::open_root_folder("Docs".into(), r"C:\Docs".into());
+    let mut p = GridPopup::open(Kind::Pin(3), model, &px(), (1000, 1000));
+    assert_eq!((p.opener, p.title.as_str()), (Kind::Pin(3), "Docs"));
+    assert_eq!(p.layout.header, px().list_row);
+    assert!(p.layout.back(&px()).is_some(), "the name row");
+    assert_eq!(p.at(), None, "nothing to focus until unit 14 adds the Explorer action");
+    assert_eq!(press(&mut p, BACK), (None, false), "the name row does nothing");
+    assert_eq!(p.items, vec![None]);
+}

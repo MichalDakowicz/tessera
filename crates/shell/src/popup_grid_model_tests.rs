@@ -113,3 +113,57 @@ fn group_columns_follow_item_count_up_to_four() {
         assert_eq!(model.page().unwrap().columns, columns);
     }
 }
+
+fn contents(path: &str, label: Option<&str>) -> Slot {
+    Slot::Folder { path: path.into(), label: label.map(Into::into), open: tessera_core::FolderOpen::Contents }
+}
+
+#[test]
+fn a_contents_folder_tile_opens_its_page_and_an_explorer_folder_launches() {
+    let tiles = vec![folder(), contents(r"C:\Users\me\Docs", None), contents(r"C:\Data", Some("Work"))];
+    let mut model = Model::open_grid(&grid(tiles));
+    assert_eq!(model.activate(Focus::Tile(0)), Activation::Launch(folder()), "the default opens in Explorer");
+    model.page_mut().unwrap().focus = Some(Focus::Tile(0));
+    assert_eq!(model.activate(Focus::Tile(1)), Activation::PageChanged);
+    let page = model.page().unwrap();
+    assert_eq!(page.label, "Docs");
+    assert_eq!(page.focus, Some(Focus::Back));
+    assert!(
+        matches!(&page.kind, PageKind::Folder { path, contents: FolderContents::Loading } if path == r"C:\Users\me\Docs")
+    );
+    assert!(model.back());
+    assert_eq!(model.page().unwrap().focus, Some(Focus::Tile(0)), "a click keeps the keyboard focus");
+    model.activate(Focus::Tile(2));
+    assert_eq!(model.page().unwrap().label, "Work");
+}
+
+#[test]
+fn a_contents_folder_in_a_group_page_opens_under_back_but_not_inside_a_folder_page() {
+    let group = Slot::Group { label: "group".into(), items: vec![contents(r"C:\D", None)] };
+    let mut model = Model::open_grid(&grid(vec![group]));
+    model.activate(Focus::Tile(0));
+    assert_eq!(model.activate(Focus::Tile(0)), Activation::PageChanged);
+    let token = model.open_folder("x".into(), "x".into(), true, None);
+    model.set_folder_contents(token, FolderContents::Loaded { items: vec![contents(r"C:\D\E", None)], limited: false });
+    // An entry of a folder page opens, with no recursive page.
+    assert_eq!(model.activate(Focus::Tile(0)), Activation::Launch(contents(r"C:\D\E", None)));
+}
+
+#[test]
+fn a_root_folder_page_has_no_back_and_focuses_explorer() {
+    let model = Model::open_root_folder("Docs".into(), r"C:\Docs".into());
+    assert!(!model.has_back());
+    let page = model.page().unwrap();
+    assert_eq!((page.label.as_str(), page.focus), ("Docs", Some(Focus::Explorer)));
+    assert!(matches!(&page.kind, PageKind::Folder { path, .. } if path == r"C:\Docs"));
+}
+
+#[test]
+fn folder_labels_fall_back_to_the_last_component() {
+    assert_eq!(folder_label(r"C:\Users\me\Docs", None), "Docs");
+    assert_eq!(folder_label(r"C:\Users\me\Docs", Some("")), "Docs");
+    assert_eq!(folder_label(r"C:\Docs", Some("Mine")), "Mine");
+    assert_eq!(folder_label(r"C:\", None), r"C:\");
+    assert!(contents_folder(&folder()).is_none());
+    assert!(contents_folder(&app()).is_none());
+}

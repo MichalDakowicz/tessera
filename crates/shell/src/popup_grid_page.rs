@@ -7,6 +7,7 @@ use super::*;
 use popover::placement::{place, Kind as Place};
 use popup_grid::{columns, next_epoch, page_items, GridPopup, LABEL_MAX};
 use popup_grid_layout::Layout;
+use popup_grid_model::{Model, PageKind};
 use popup_grid_state::Act;
 
 impl GridPopup {
@@ -29,9 +30,9 @@ impl GridPopup {
         }
     }
 
-    /// Lay the page's tiles out in the largest client, under the Back row when it has one.
+    /// Lay the page's tiles out in the largest client, under its action row when it has one.
     fn lay_out_page(&mut self, m: &popover::Px) {
-        let header = if self.model.has_back() { m.list_row } else { 0 };
+        let header = header(&self.model, m);
         self.layout = Layout::paged(m, columns(&self.model), self.items.len(), self.available, header);
     }
 
@@ -74,13 +75,32 @@ impl GridPopup {
     }
 }
 
-/// The Back row's text: a back arrow and the name of the page shown.
-fn title(model: &popup_grid_model::Model) -> String {
-    match model.page().filter(|_| model.has_back()) {
-        Some(page) => {
-            std::iter::once('\u{2190}').chain("  ".chars()).chain(page.label.chars().take(LABEL_MAX)).collect()
-        }
-        None => String::new(),
+/// The height of the page's action row: Back on a page opened from another, and a folder page's
+/// name on one opened from the bar. Zero on a grid's own page.
+pub(crate) fn header(model: &Model, m: &popover::Px) -> i32 {
+    if model.has_back() || is_folder(model) {
+        m.list_row
+    } else {
+        0
+    }
+}
+
+/// Whether the page shown is a folder's.
+fn is_folder(model: &Model) -> bool {
+    model.page().is_some_and(|p| matches!(p.kind, PageKind::Folder { .. }))
+}
+
+/// The action row's text: a back arrow and the name of the page shown, or a folder page's name
+/// alone when there is nothing to go back to.
+pub(crate) fn title(model: &Model) -> String {
+    let Some(page) = model.page() else { return String::new() };
+    let label = page.label.chars().take(LABEL_MAX);
+    if model.has_back() {
+        std::iter::once('\u{2190}').chain("  ".chars()).chain(label).collect()
+    } else if is_folder(model) {
+        label.collect()
+    } else {
+        String::new()
     }
 }
 

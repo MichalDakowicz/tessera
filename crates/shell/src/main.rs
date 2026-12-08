@@ -62,6 +62,7 @@ mod pins;
 mod pointer;
 mod popover;
 mod popup;
+mod popup_folder;
 mod popup_grid;
 mod popup_grid_icons;
 mod popup_grid_input;

@@ -142,6 +142,7 @@ pub(super) unsafe fn show(at: Placing, look: Look, body: Body) -> Option<HWND> {
         s.popup_focus = focus;
         s.popup_hwnd = p;
         s.popup_anchor = button;
+        s.popup_kind = Some(kind);
         s.popup_wins = body.wins;
         s.popup_pins = body.pins;
         s.popup_grids = body.grids;

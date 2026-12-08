@@ -1,6 +1,7 @@
 //! Pins: building them from config slots, freeing them, and editing the local pinned grid.
 
 use super::*;
+use tessera_core::FolderOpen;
 
 pub(crate) fn grids_at(cfg: &Config, placement: Placement) -> impl Iterator<Item = &Grid> {
     cfg.grids.iter().filter(move |g| g.placement == placement)
@@ -24,6 +25,7 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
         local: None,
         synced: false,
         items: vec![],
+        contents: false,
     };
     match s {
         Slot::Empty => None,
@@ -55,7 +57,8 @@ pub(crate) unsafe fn pin_from(s: &Slot, with_img: bool) -> Option<Pin> {
             let img = image(&|| shellimg::from_path(&resolved, px));
             // Bar and overflow both prefer the shell image when it exists.
             let icon = if img.is_none() { pin_icon(&resolved, is_app) } else { HICON::default() };
-            Some(Pin { exe, icon, img, ..blank(name, Some(path.clone())) })
+            let contents = matches!(s, Slot::Folder { open: FolderOpen::Contents, .. });
+            Some(Pin { exe, icon, img, contents, ..blank(name, Some(path.clone())) })
         }
         Slot::Group { label, items } => {
             let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());

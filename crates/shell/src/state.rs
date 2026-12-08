@@ -41,6 +41,8 @@ pub(crate) struct Pin {
     pub(crate) synced: bool,
     /// Group slots only: items shown in the popup.
     pub(crate) items: Vec<Pin>,
+    /// A folder set to show its contents: a click opens its page rather than File Explorer.
+    pub(crate) contents: bool,
 }
 
 pub(crate) struct State {
@@ -64,6 +66,8 @@ pub(crate) struct State {
     pub(crate) popup_hwnd: HWND,
     /// The button that anchored the current popup, in screen coordinates.
     pub(crate) popup_anchor: RECT,
+    /// That button's kind, to anchor a popup that replaces this one to it.
+    pub(crate) popup_kind: Option<Kind>,
     /// The application window that was active when the popup opened; row clicks toggle against it.
     pub(crate) popup_prev: HWND,
     /// The foreground window and its owner, for Escape to hand focus back safely.
@@ -145,6 +149,7 @@ thread_local! {
         popup: None,
         popup_hwnd: HWND::default(),
         popup_anchor: RECT::default(),
+        popup_kind: None,
         popup_prev: HWND::default(),
         popup_focus: focus::Saved::NONE,
         popup_view: popup_rows::View { top: 0, shown: 0, wheel: 0 },

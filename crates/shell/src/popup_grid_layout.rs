@@ -36,6 +36,7 @@ impl Layout {
     /// `slots` is one past the last filled slot, or zero. Internal holes count
     /// toward it. This keeps retained slots and omits trailing empty rows.
     /// `available` is the maximum client size after allowing for the placement gap.
+    #[cfg(test)]
     pub fn new(px: &Px, columns: u8, slots: usize, available: (i32, i32)) -> Self {
         Self::paged(px, columns, slots, available, 0)
     }

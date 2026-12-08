@@ -33,3 +33,11 @@ fn a_failed_grid_swap_keeps_more_open() {
     assert!(!close_after_row(true, true, false));
     assert!(!close_after_row(false, false, true));
 }
+
+#[test]
+fn a_row_replaces_only_a_popup_still_open_after_capture() {
+    assert!(row_may_act(true, true), "the open popup is replaced");
+    assert!(!row_may_act(true, false), "a popup closing meanwhile is not replaced by a fresh open");
+    // A row that closed the popup itself still launches or toggles.
+    assert!(row_may_act(false, false) && row_may_act(false, true));
+}
