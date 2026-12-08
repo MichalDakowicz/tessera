@@ -1,15 +1,30 @@
-//! Grids page: pick a grid, set its placement and size, edit its slots.
+//! Grids page: pick a grid, set its placement, size and order, edit its slots.
 
 use eframe::egui;
 use tessera_core::*;
 
-use crate::slots::{slot_editor, slot_text};
+use crate::grid_name::{draft_problem, name_box, NameDraft};
+use crate::grid_order::*;
+use crate::grid_rename::{rename_prompt, Rename};
+use crate::grid_slots::{slots_len, slots_section};
 use crate::widgets::*;
 
 #[derive(Default)]
 pub struct GridsState {
     pub selected_grid: usize,
     pub selected_slot: Option<usize>,
+    /// A move waiting for its grid to get a name no other grid uses.
+    rename: Option<Rename>,
+    /// A name typed into the Name box that cannot be saved yet.
+    name_draft: Option<NameDraft>,
+}
+
+impl GridsState {
+    /// Drop the rename prompt and any unsaved name: after a reload, or while saving is off.
+    pub fn drop_pending(&mut self) {
+        self.rename = None;
+        self.name_draft = None;
+    }
 }
 
 pub fn selection_after_reload(old: &[Grid], index: usize, new: &[Grid]) -> Option<usize> {
@@ -19,11 +34,24 @@ pub fn selection_after_reload(old: &[Grid], index: usize, new: &[Grid]) -> Optio
     old.get(index).and_then(|g| new.iter().position(|n| n.name == g.name)).or(Some(index.min(new.len() - 1)))
 }
 
+/// What the placement means on screen, shown under the picker.
+fn placement_hint(g: &Grid) -> &'static str {
+    if placement_locked(g) {
+        return "Pins you make on the taskbar are saved here, so it stays in the taskbar";
+    }
+    match g.placement {
+        Placement::InTaskbar => "Each filled slot is its own taskbar button",
+        Placement::NextToStart => "One folder button beside Start opens this grid once a slot is filled",
+        Placement::NextToTray => "One folder button at the clock end opens this grid once a slot is filled",
+        Placement::StartMenu => "Filled slots appear under Pinned in Start",
+    }
+}
+
 pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> bool {
     let mut changed = false;
     if ui.button("+ New grid").clicked() {
         grids.push(Grid {
-            name: format!("Grid {}", grids.len() + 1),
+            name: new_grid_name(grids),
             placement: Placement::InTaskbar,
             columns: 3,
             rows: 1,
@@ -47,19 +75,47 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
     });
     st.selected_grid = st.selected_grid.min(grids.len() - 1);
     let gi = st.selected_grid;
-    let mut delete = false;
-    let mut resized = false;
+    let can = [step_target(grids, gi, false).is_some(), step_target(grids, gi, true).is_some()];
+    let (mut delete, mut resized, mut step) = (false, false, None);
     {
-        let g = &mut grids[gi];
         changed |= section(ui, "Grid", |ui| {
-            let mut c = row(ui, "Name", |ui| ui.text_edit_singleline(&mut g.name).changed());
-            c |= row(ui, "Placement", |ui| placement_combo(ui, "placement", &mut g.placement));
+            let mut c = row(ui, "Name", |ui| name_box(ui, &mut st.name_draft, grids, gi));
+            if let Some(problem) = draft_problem(&mut st.name_draft, grids, gi) {
+                hint(ui, problem);
+            }
+            let g = &mut grids[gi];
+            let locked = placement_locked(g);
+            c |= row(ui, "Placement", |ui| {
+                ui.add_enabled_ui(!locked, |ui| combo(ui, "placement", &mut g.placement, PLACEMENTS)).inner
+            });
+            hint(ui, placement_hint(g));
+            if movable(g) {
+                row(ui, "Order", |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(can[0], egui::Button::new("Move earlier")).clicked() {
+                            step = Some(false);
+                        }
+                        if ui.add_enabled(can[1], egui::Button::new("Move later")).clicked() {
+                            step = Some(true);
+                        }
+                    });
+                    false
+                });
+                hint(ui, "Among grids placed here: earlier is left on a top or bottom bar, higher on a side bar");
+            }
             // Edits only: a grid saved with more than 12 columns is not shrunk by being viewed,
             // but typing 255 in the box is clamped to the range.
             let edits = egui::SliderClamping::Edits;
             resized |=
                 row(ui, "Columns", |ui| ui.add(egui::Slider::new(&mut g.columns, 1..=12).clamping(edits)).changed());
+            if movable(g) {
+                hint(ui, "Sets the popup width, as far as the screen allows");
+            }
             resized |= row(ui, "Rows", |ui| ui.add(egui::Slider::new(&mut g.rows, 1..=6).clamping(edits)).changed());
+            if movable(g) {
+                hint(ui, "Only sizes this editor: the popup ends at the row of the last filled slot");
+            }
+            hint(ui, "Making the grid smaller keeps filled slots");
             c |= resized;
             row(ui, "", |ui| {
                 delete = ui.button("Delete grid").clicked();
@@ -67,6 +123,7 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
             });
             c
         });
+        let g = &mut grids[gi];
         if resized {
             g.columns = g.columns.max(1);
             g.rows = g.rows.max(1);
@@ -75,97 +132,33 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
         }
         slots_section(ui, st, g, &mut changed);
     }
+    if let Some(later) = step {
+        if name_shared(grids, gi) {
+            st.rename = Some(Rename::new(grids, gi, later));
+        } else if let Some(j) = move_grid(grids, gi, later) {
+            st.selected_grid = j;
+            changed = true;
+        }
+    }
     if delete {
         grids.remove(gi);
         st.selected_slot = None;
+        st.drop_pending();
         changed = true;
     }
-    changed
-}
-
-/// How many slots a grid of this size keeps: the cells it shows, but never fewer than up to
-/// the last filled slot, so shrinking the grid hides pins instead of deleting them.
-fn slots_len(slots: &[Slot], columns: u8, rows: u8) -> usize {
-    let used = slots.iter().rposition(|s| *s != Slot::Empty).map_or(0, |i| i + 1);
-    (columns as usize * rows as usize).max(used)
-}
-
-fn slots_section(ui: &mut egui::Ui, st: &mut GridsState, g: &mut Grid, changed: &mut bool) {
-    ui.add_space(8.0);
-    ui.heading("Slots");
-    ui.add_space(4.0);
-    let cols = (g.columns as usize).max(1);
-    let total = cols * g.rows as usize;
-    egui::ScrollArea::both().id_salt("slots_scroll").auto_shrink([false, true]).show(ui, |ui| {
-        egui::Grid::new("slots").spacing([6.0, 6.0]).show(ui, |ui| {
-            for i in 0..total {
-                // A grid saved with fewer slots shows the missing cells as empty.
-                let slot = g.slots.get(i).unwrap_or(&Slot::Empty);
-                let b = egui::Button::new(slot_text(slot)).selected(st.selected_slot == Some(i));
-                if ui.add_sized([84.0, 64.0], b).clicked() {
-                    st.selected_slot = Some(i);
-                }
-                if (i + 1) % cols == 0 {
-                    ui.end_row();
-                }
-            }
-        });
-    });
-    let Some(si) = st.selected_slot.filter(|&i| i < total) else { return };
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.strong(format!("Slot {}", si + 1));
-        if ui.add_enabled(si > 0, egui::Button::new("◀ Move")).clicked() {
-            *changed |= swap_slots(&mut g.slots, si, si - 1);
-            st.selected_slot = Some(si - 1);
-        }
-        if ui.add_enabled(si + 1 < total, egui::Button::new("Move ▶")).clicked() {
-            *changed |= swap_slots(&mut g.slots, si, si + 1);
-            st.selected_slot = Some(si + 1);
-        }
-        if ui.button("Clear").clicked() {
-            *changed |= set_slot(&mut g.slots, si, Slot::Empty);
-        }
-    });
-    // Edit a copy; the grid only grows when the editor reports a change.
-    let mut slot = g.slots.get(si).cloned().unwrap_or(Slot::Empty);
-    if slot_editor(ui, &mut slot, true, "kind") {
-        set_slot(&mut g.slots, si, slot);
-        *changed = true;
-    }
-}
-
-/// Put `slot` at `i`, extending the list only when that changes something. True when changed.
-fn set_slot(slots: &mut Vec<Slot>, i: usize, slot: Slot) -> bool {
-    if slots.get(i).unwrap_or(&Slot::Empty) == &slot {
-        return false;
-    }
-    if slots.len() <= i {
-        slots.resize(i + 1, Slot::Empty);
-    }
-    slots[i] = slot;
-    true
-}
-
-/// Swap two slots (either may lie past the end). True when anything changed.
-fn swap_slots(slots: &mut Vec<Slot>, a: usize, b: usize) -> bool {
-    let (sa, sb) = (slots.get(a).cloned().unwrap_or(Slot::Empty), slots.get(b).cloned().unwrap_or(Slot::Empty));
-    set_slot(slots, a, sb) | set_slot(slots, b, sa)
+    changed | rename_prompt(ui.ctx(), &mut st.rename, &mut st.selected_grid, grids)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn grid(name: &str) -> Grid {
+        Grid { name: name.into(), placement: Placement::InTaskbar, columns: 1, rows: 1, slots: vec![] }
+    }
+
     #[test]
     fn selection_kept_by_name_across_insert_remove_reorder_and_rename() {
-        let grid = |name: &str| Grid {
-            name: name.into(),
-            placement: Placement::InTaskbar,
-            columns: 1,
-            rows: 1,
-            slots: vec![],
-        };
         let old = vec![grid("A"), grid("B"), grid("C")];
         assert_eq!(selection_after_reload(&old, 1, &[grid("X"), grid("A"), grid("B")]), Some(2));
         assert_eq!(selection_after_reload(&old, 1, &[grid("B"), grid("C")]), Some(0));
@@ -176,27 +169,21 @@ mod tests {
     }
 
     #[test]
-    fn shrinking_never_drops_filled_slots() {
-        let app = Slot::App { path: "a".into(), label: None };
-        let mut slots = vec![Slot::Empty; 15];
-        slots[13] = app;
-        assert_eq!(slots_len(&slots, 3, 1), 14);
-        assert_eq!(slots_len(&slots, 15, 1), 15);
-        assert_eq!(slots_len(&vec![Slot::Empty; 4], 2, 1), 2);
-        assert_eq!(slots_len(&[], 3, 2), 6);
+    fn placement_hints_name_the_pinned_lock() {
+        assert!(placement_hint(&grid(PINNED_GRID)).contains("stays in the taskbar"));
+        assert!(placement_hint(&grid("Agents")).contains("own taskbar button"));
+        let tray = Grid { placement: Placement::NextToTray, ..grid("Agents") };
+        assert!(placement_hint(&tray).contains("clock end"));
     }
 
     #[test]
-    fn slots_grow_only_on_real_change() {
-        let app = Slot::App { path: "a".into(), label: None };
-        let mut slots = vec![Slot::Empty; 2];
-        assert!(!set_slot(&mut slots, 5, Slot::Empty));
-        assert!(!swap_slots(&mut slots, 4, 5));
-        assert_eq!(slots.len(), 2);
-        assert!(set_slot(&mut slots, 5, app.clone()));
-        assert_eq!(slots.len(), 6);
-        assert!(swap_slots(&mut slots, 5, 6));
-        assert_eq!(slots[6], app);
-        assert_eq!(slots[5], Slot::Empty);
+    fn dropping_pending_state_forgets_an_unsaved_name() {
+        let mut g = vec![grid("A"), grid("B")];
+        let mut st = GridsState::default();
+        crate::grid_name::type_name(&mut st.name_draft, &mut g, 0, "b".into());
+        assert!(draft_problem(&mut st.name_draft, &g, 0).is_some());
+        st.drop_pending();
+        assert!(draft_problem(&mut st.name_draft, &g, 0).is_none());
+        assert!(st.name_draft.is_none());
     }
 }

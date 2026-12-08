@@ -287,10 +287,11 @@ closing changes the middle count, with both tray-side buttons still at the end.
   columns set the popup width within the available work area. The last filled slot
   determines the popup height within that area. Shrinking the editor matrix
   preserves filled slots. Provide Move earlier/later for adjacent grids in the Grids
-  page and preserve order across atomic saves and reload merges. `merge.rs` keys
-  grids by name and by position among equal names, so reordering two grids with
-  the same name can pair them wrongly with an outside edit; the editor asks for a
-  distinct name before moving one. Keep shell pin editing tied to `Pinned` with
+  page and preserve order across atomic saves and reload merges. The merge pairs
+  each side's grids with the base by identity (`grid_pair.rs`), not by name and
+  position among equal names, so renaming, deleting or moving one of two grids
+  that share a name keeps an outside edit on the other; the editor still asks for
+  a distinct name before moving one. Keep shell pin editing tied to `Pinned` with
   `InTaskbar`. The editor locks that grid's placement.
 - Add a folder activation selector in the Folder editor for taskbar placements.
   Keep the folder picker, labels and any saved activation choice when moving a
@@ -446,6 +447,44 @@ the combined layout tests: `next_to_tray` before status, and More with both.
    that File Explorer never shows. A name that is not valid Unicode is left out.
 5. A listing that finishes during the open slide waits for the slide's end before the
    window grows, as icon loading does.
+
+### 2026-12-08, grid unit 15 (low impact)
+
+1. The placement picker lists In the taskbar, Next to Start, Next to the tray and
+   In the Start menu, with a hint line under it per placement, as Windows 11
+   Settings puts a description under a setting.
+2. Move earlier and Move later appear only for grids next to Start or the tray. A
+   step trades places with the previous or next grid of the same placement; grids of
+   other placements keep their positions. Earlier is left on a horizontal bar and
+   higher on a side bar.
+3. The rename before a move is a modal dialog, like a Windows 11 Settings content
+   dialog: the shared name in the text, a box filled with the first free
+   "name 2", "name 3" ..., a primary **Rename and move** enabled only for a free
+   non-empty name, and **Cancel**. Escape or a click outside cancels.
+4. The `Pinned` grid's placement picker is disabled only while it is named `Pinned`
+   and placed in the taskbar, with a hint that taskbar pins are saved there.
+5. The grid order merges like a unit: the side that moved grids both sides have
+   sets the order (this side when both did, reported as a conflict when the orders
+   differ). A grid only one side has goes right after the grid before it on that side.
+6. New grids take the first unused "Grid n" name from the next number, so a new grid
+   never starts with a shared name.
+
+### 2026-12-08, grid unit 15 review (low impact)
+
+1. Grid names clash ignoring case and surrounding spaces, as Windows treats names
+   that differ only in case as the same. `Pinned` in any case is kept for the grid
+   already called exactly `Pinned`, which the shell matches exactly.
+2. The inline Name box saves only a name the rename dialog would accept, trimmed.
+   An invalid name stays in the box with a hint line under it and is not saved;
+   leaving the box shows the saved name again.
+3. Enter on an invalid name in the rename dialog keeps the box focused. A blank
+   name proposes the next free "Grid n". The dialog and any unsaved name close on
+   reload and while saving is off.
+4. The merge pairs each side's grids with the base in passes: the first `Pinned`
+   in the taskbar (the shell's pin grid), then equal grids in order, then same
+   names, most shared slots first, then renames (another name, same size and
+   slots). Grids new on both sides pair by name. A rename and a slot edit to the
+   same grid within one save still read as a delete and an add.
 
 ## 8. Later
 
