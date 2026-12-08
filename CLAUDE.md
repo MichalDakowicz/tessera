@@ -192,6 +192,8 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
   grid_order.rs  pure grid rules: who moves, same-placement steps, distinct and new names
   grid_rename.rs  rename prompt before moving a grid whose name another grid shares
   grid_slots.rs  slot matrix, slot moves, kept slots past a shrunken matrix
+  merge_grids.rs  grid part of the outside-edit merge: grids by name, order from the side that moved them
+  merge_grids_tests.rs  grid merge, move and atomic save round-trip tests
 ```
 
 - The shell and the config app only talk through `%APPDATA%\tessera\config.json`. The config

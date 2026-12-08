@@ -2,10 +2,12 @@
 //!
 //! `base` is what the app last read or wrote, `mine` the in-memory edits, `theirs` the file
 //! now (a hand edit, or the shell's pins). Each unit (the theme, the taskbar and search
-//! sections, and every grid by name) takes whichever side changed it; when both did, mine
-//! wins and that is reported as a conflict.
+//! sections, every grid by name, and the grid order) takes whichever side changed it; when
+//! both did, mine wins and that is reported as a conflict.
 
-use tessera_core::{decode_config_bytes, Config, Grid, PINNED_GRID};
+use tessera_core::{decode_config_bytes, Config, PINNED_GRID};
+
+use crate::merge_grids::{differing, merge_grids};
 
 pub struct Merged {
     pub cfg: Config,
@@ -21,7 +23,7 @@ pub fn parse_base(bytes: Option<&[u8]>) -> Config {
 }
 
 /// One unit: the value to keep, and whether both sides changed it differently.
-fn pick<T: PartialEq + Clone>(base: &T, mine: &T, theirs: &T) -> (T, bool) {
+pub(crate) fn pick<T: PartialEq + Clone>(base: &T, mine: &T, theirs: &T) -> (T, bool) {
     if mine == base {
         (theirs.clone(), false)
     } else if theirs == base || mine == theirs {
@@ -48,8 +50,11 @@ pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Merged {
     section("search", c, search != mine.search);
     let (start, c) = pick(&base.start, &mine.start, &theirs.start);
     section("start", c, start != mine.start);
-    let (grids, c) = merge_grids(&base.grids, &mine.grids, &theirs.grids);
+    let (grids, c, reordered) = merge_grids(&base.grids, &mine.grids, &theirs.grids);
     conflict |= c;
+    if reordered {
+        taken.push("grids");
+    }
     for g in differing(&mine.grids, &grids) {
         let name = if g.name == PINNED_GRID { "pins" } else { "grids" };
         if !taken.contains(&name) {
@@ -57,59 +62,6 @@ pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Merged {
         }
     }
     Merged { cfg: Config { theme, taskbar, grids, search, start }, taken, conflict }
-}
-
-type Keyed<'a> = Vec<((String, usize), &'a Grid)>;
-
-/// Grids by name (the nth grid of a repeated name matches the nth one on the other side).
-fn keyed(grids: &[Grid]) -> Keyed<'_> {
-    let mut counts: Vec<(&str, usize)> = vec![];
-    grids
-        .iter()
-        .map(|g| {
-            let n = match counts.iter_mut().find(|(s, _)| *s == g.name) {
-                Some((_, n)) => {
-                    *n += 1;
-                    *n
-                }
-                None => {
-                    counts.push((&g.name, 0));
-                    0
-                }
-            };
-            ((g.name.clone(), n), g)
-        })
-        .collect()
-}
-
-fn find(k: &Keyed, key: &(String, usize)) -> Option<Grid> {
-    k.iter().find(|(kk, _)| kk == key).map(|(_, g)| (*g).clone())
-}
-
-fn merge_grids(base: &[Grid], mine: &[Grid], theirs: &[Grid]) -> (Vec<Grid>, bool) {
-    if mine == base {
-        return (theirs.to_vec(), false);
-    }
-    let (kb, km, kt) = (keyed(base), keyed(mine), keyed(theirs));
-    let order: Vec<&(String, usize)> =
-        km.iter().chain(kt.iter().filter(|(k, _)| find(&km, k).is_none())).map(|(k, _)| k).collect();
-    let mut out = vec![];
-    let mut conflict = false;
-    for key in order {
-        let (g, c) = pick(&find(&kb, key), &find(&km, key), &find(&kt, key));
-        conflict |= c;
-        out.extend(g);
-    }
-    (out, conflict)
-}
-
-/// Grids of `after` that are new or differ from `before`, and grids missing from `after`.
-fn differing(before: &[Grid], after: &[Grid]) -> Vec<Grid> {
-    let (kb, ka) = (keyed(before), keyed(after));
-    let mut out: Vec<Grid> =
-        ka.iter().filter(|(k, g)| find(&kb, k).as_ref() != Some(*g)).map(|(_, g)| (*g).clone()).collect();
-    out.extend(kb.iter().filter(|(k, _)| find(&ka, k).is_none()).map(|(_, g)| (*g).clone()));
-    out
 }
 
 pub fn conflict_message(backup_name: &str) -> String {
@@ -125,7 +77,7 @@ pub fn taken_message(taken: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tessera_core::{Placement, Slot};
+    use tessera_core::{Grid, Placement, Slot};
 
     fn pinned(paths: &[&str]) -> Grid {
         Grid {
