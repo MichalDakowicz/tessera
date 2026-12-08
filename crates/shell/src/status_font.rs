@@ -12,7 +12,7 @@ const GLYPH: i32 = 16;
 
 /// The glyph font and which status glyphs it can draw. The default (no font, nothing covered)
 /// draws every cell's label in the bar font.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct GlyphFont {
     pub font: HFONT,
     pub cover: Cover,
@@ -79,7 +79,10 @@ unsafe fn coverage(dc: HDC, font: HFONT) -> Cover {
         return Cover::default();
     }
     let old = SelectObject(dc, font.into());
-    let mut idx = [0u16; GLYPHS.len()];
+    if old.is_invalid() {
+        return Cover::default();
+    }
+    let mut idx = [0xFFFFu16; GLYPHS.len()];
     let n = GetGlyphIndicesW(
         dc,
         PCWSTR(GLYPHS.as_ptr()),
@@ -88,7 +91,7 @@ unsafe fn coverage(dc: HDC, font: HFONT) -> Cover {
         GGI_MARK_NONEXISTING_GLYPHS,
     );
     SelectObject(dc, old);
-    if n == GDI_ERROR as u32 {
+    if n != GLYPHS.len() as u32 {
         return Cover::default();
     }
     Cover::from_indices(&idx)
