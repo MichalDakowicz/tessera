@@ -19,9 +19,13 @@ pub const SORTS: &[(SearchSort, &str)] = &[
     (SearchSort::Size, "Size"),
     (SearchSort::Modified, "Date modified"),
 ];
-/// Placements the shell can draw today.
-pub const PLACEMENTS: &[(Placement, &str)] =
-    &[(Placement::InTaskbar, "In the taskbar"), (Placement::StartMenu, "In the Start menu")];
+/// Grid placements, in dropdown order.
+pub const PLACEMENTS: &[(Placement, &str)] = &[
+    (Placement::InTaskbar, "In the taskbar"),
+    (Placement::NextToStart, "Next to Start"),
+    (Placement::NextToTray, "Next to the tray"),
+    (Placement::StartMenu, "In the Start menu"),
+];
 
 /// Popover styles the shell can draw today, in dropdown order.
 pub const POPOVER_STYLES: &[(PopoverStyle, &str)] = &[
@@ -60,16 +64,6 @@ pub fn combo_with<T: PartialEq + Clone>(
         }
     });
     changed
-}
-
-/// Placement combo; an unsupported loaded value is shown read-only as the closed text.
-pub fn placement_combo(ui: &mut egui::Ui, id: &str, value: &mut Placement) -> bool {
-    let shown = match value {
-        Placement::NextToStart => "Next to Start (not shown yet)",
-        Placement::NextToTray => "Next to tray (not shown yet)",
-        _ => name_of(value, PLACEMENTS),
-    };
-    combo_with(ui, id, value, PLACEMENTS, shown)
 }
 
 /// Closed text of the popover style combo: a value not in the list is named, not hidden.
@@ -157,6 +151,24 @@ mod tests {
         assert_eq!(name_of(&Labels::Titles, LABELS), "Icons and titles");
         assert_eq!(name_of(&Anchor::Center, ANCHORS), "Centre");
         assert_eq!(name_of(&SearchSort::Modified, SORTS), "Date modified");
+    }
+
+    #[test]
+    fn every_placement_is_listed_and_round_trips() {
+        let names: Vec<_> = PLACEMENTS.iter().map(|(_, n)| *n).collect();
+        assert_eq!(names, ["In the taskbar", "Next to Start", "Next to the tray", "In the Start menu"]);
+        for (p, _) in PLACEMENTS {
+            let mut cfg = Config::default();
+            cfg.grids.push(Grid { name: "g".into(), placement: *p, columns: 2, rows: 1, slots: vec![] });
+            let (back, clean) = Config::load_checked(&cfg.to_json().unwrap());
+            assert!(clean);
+            assert_eq!(back.grids.last().unwrap().placement, *p);
+        }
+        let (cfg, clean) = Config::load_checked(
+            r#"{"grids":[{"name":"a","placement":"next_to_tray","columns":2,"rows":1,"slots":[]}]}"#,
+        );
+        assert!(clean);
+        assert_eq!(cfg.grids[0].placement, Placement::NextToTray);
     }
 
     #[test]

@@ -188,6 +188,10 @@ crates/shell   tessera.exe, the resident process.
                  (256 px) for the Start button; hidden-t.ico is the app icon of both
                  exes, embedded through app.rc by each crate's build.rs
 crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Exits when closed.
+  grids.rs       Grids page: grid picker, name, placement (Pinned locked), order, size
+  grid_order.rs  pure grid rules: who moves, same-placement steps, distinct and new names
+  grid_rename.rs  rename prompt before moving a grid whose name another grid shares
+  grid_slots.rs  slot matrix, slot moves, kept slots past a shrunken matrix
 ```
 
 - The shell and the config app only talk through `%APPDATA%\tessera\config.json`. The config
@@ -256,14 +260,16 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
   or all five when account is hidden, with confirmation for sign out, restart and shut down;
   power actions close Start immediately and are verified by code review).
 - Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with
-  button style dropdown and Start icon picker), Start (`show_account` toggle), Grids, Search;
+  button style dropdown and Start icon picker), Start (`show_account` toggle), Grids (all four
+  placements, Move earlier/later for grids beside Start or the tray after a rename prompt when
+  the name is shared, `Pinned` placement locked), Search;
   live reload, external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
   recover after failures; the config watch recovers when the tessera folder is removed or renamed.
 
 Not honoured by the shell yet. Do not claim these work:
 
 - Grid popup parts that are still inert: `open: contents` folder previews in the popup,
-  keyboard movement in More, and the editor's placement choices for these grids.
+  and keyboard movement in More.
 - Status-area configuration exists, but the status area is not built.
 
 Not built at all: notification area / tray icons, window thumbnails on hover, multi-monitor
