@@ -30,6 +30,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             start::files_ready();
             LRESULT(0)
         }
+        status_signal::WM_STATUS => status::on_signal(hwnd, wparam, lparam),
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)
@@ -194,6 +195,7 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
             tooltip::destroy();
+            status::stop();
             events::stop(hwnd);
             PostQuitMessage(0);
             LRESULT(0)

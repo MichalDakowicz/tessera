@@ -108,6 +108,7 @@ pub(crate) unsafe fn apply_config(hwnd: HWND, cfg: Config, force_pins: bool) {
         material::apply_all(hwnd);
     }
     clock::sync_clock(hwnd);
+    status::reconcile(hwnd);
     let _ = InvalidateRect(Some(hwnd), None, true);
     popup::repaint();
     start::sync_footer();

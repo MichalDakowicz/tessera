@@ -7,9 +7,10 @@ pub(super) fn run() -> Result<()> {
     // using the live bar, and STATE borrows end before any message-pumping calls.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ =
-            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED)
-                .ok();
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        // S_OK and S_FALSE both mean this thread is an STA and owe one CoUninitialize;
+        // RPC_E_CHANGED_MODE means it is not, so the COM status sources stay off.
+        let sta = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let hinst = GetModuleHandleW(None)?;
         let class = w!("TesseraBar");
         let wc = WNDCLASSW {
@@ -39,6 +40,7 @@ pub(super) fn run() -> Result<()> {
         )?;
 
         tooltip::create(hwnd);
+        status::start(hwnd, sta);
         logo::startup();
         dpi::init(hwnd);
         let mut watches = watch::Watches::new();
@@ -76,6 +78,8 @@ pub(super) fn run() -> Result<()> {
         }
         watch_retry::sync_timer(hwnd, None);
         drop(watches);
+        // Normally done by the bar's WM_DESTROY; again here in case the loop ended without it.
+        status::stop();
         let pins = STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.invalidate_layout();
@@ -90,6 +94,10 @@ pub(super) fn run() -> Result<()> {
         logo::clear_cache();
         drop(STATE.with(|s| s.borrow_mut().grid_icon.take()));
         logo::shutdown();
+        // Every COM object is gone: status sources stopped with the bar, pins and images above.
+        if sta {
+            CoUninitialize();
+        }
     }
     Ok(())
 }
