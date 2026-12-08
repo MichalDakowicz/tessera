@@ -65,7 +65,7 @@ pub(crate) unsafe fn content(dc: HDC, s: &State, b: &Btn, g: &Groups, at: &Spot,
                 icon.draw(dc, &ir, icon_px(s));
             }
         }
-        Kind::Status(_) => {}
+        Kind::Status(item) => status_font::draw(dc, item, &s.status, &s.status_font, &face),
         Kind::Clock => {
             let pad = sc(s, if horiz { 10 } else { 3 });
             clock::draw(dc, &at.r, pass.now, &s.cfg, horiz, pad, pass.clock_lines);
