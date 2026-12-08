@@ -91,7 +91,7 @@ fn an_empty_group_keeps_focus_on_back() {
 #[test]
 fn the_back_row_spans_the_popup_above_the_tiles() {
     let m = px();
-    let layout = popup_grid_layout::Layout::paged(&m, 2, 2, (1000, 1000), m.list_row);
+    let layout = popup_grid_layout::Layout::paged(&m, 2, 2, (1000, 1000), (m.list_row, 0));
     let (row, face) = layout.back(&m).unwrap();
     assert_eq!(
         row,
@@ -110,7 +110,7 @@ fn the_back_row_spans_the_popup_above_the_tiles() {
     assert_eq!(layout.hit(&m, POINT { x: face.left, y: face.top }, |_| true), None);
     // No row on a grid page; a cramped popup keeps a pixel for its tiles.
     assert!(popup_grid_layout::Layout::new(&m, 2, 2, (1000, 1000)).back(&m).is_none());
-    let tight = popup_grid_layout::Layout::paged(&m, 1, 1, (200, 30), m.list_row);
+    let tight = popup_grid_layout::Layout::paged(&m, 1, 1, (200, 30), (m.list_row, 0));
     assert_eq!((tight.header, tight.viewport.bottom - tight.viewport.top), (21, 1));
 }
 
@@ -225,7 +225,7 @@ fn a_folder_page_from_the_bar_names_its_folder_with_no_back() {
     assert_eq!((p.opener, p.title.as_str()), (Kind::Pin(3), "Docs"));
     assert_eq!(p.layout.header, px().list_row);
     assert!(p.layout.back(&px()).is_some(), "the name row");
-    assert_eq!(p.at(), None, "nothing to focus until unit 14 adds the Explorer action");
+    assert_eq!(p.at(), Some(popup_grid::EXPLORER), "the Explorer action, its only control");
     assert_eq!(press(&mut p, BACK), (None, false), "the name row does nothing");
     assert_eq!(p.items, vec![None]);
 }

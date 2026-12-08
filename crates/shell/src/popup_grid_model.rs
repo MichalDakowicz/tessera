@@ -7,12 +7,7 @@ use tessera_core::{FolderOpen, Grid, Slot};
 #[derive(Debug, Clone, PartialEq)]
 pub enum FolderContents {
     Loading,
-    #[allow(dead_code)] // Folder pages (grid unit 14).
-    Loaded {
-        items: Vec<Slot>,
-        limited: bool,
-    },
-    #[allow(dead_code)] // Folder pages (grid unit 14).
+    Loaded { items: Vec<Slot>, limited: bool },
     Unavailable,
 }
 
@@ -34,7 +29,8 @@ pub struct Page {
     pub focus: Option<Focus>,
     /// The first slot shown when this page was left for another, for Back to show it again.
     pub scroll: usize,
-    folder_token: Option<u64>,
+    /// Names a folder page's listing, unique within its model; None on other pages.
+    pub folder_token: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +147,6 @@ impl Model {
         token
     }
 
-    #[allow(dead_code)] // Folder pages (grid unit 14).
     pub fn set_folder_contents(&mut self, token: u64, contents: FolderContents) -> bool {
         let Some(page) = self.page_mut() else { return false };
         if page.folder_token != Some(token) {

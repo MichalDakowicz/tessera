@@ -152,26 +152,19 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
     if let Some(done) = popup_grid_input::handle(hwnd, msg, wparam, lparam) {
         return done;
     }
+    if let Some(done) = popup_grid_wake::handle(hwnd, msg, wparam, lparam) {
+        return done;
+    }
     match msg {
-        // The next icon lookup, once input and paints have been handled.
-        WM_TIMER if wparam.0 == popup_grid_load::TIMER => {
-            let _ = KillTimer(Some(hwnd), popup_grid_load::TIMER);
-            popup_grid_load::load_next(hwnd);
-            LRESULT(0)
-        }
         WM_TIMER if wparam.0 == popover::motion::TIMER => {
             match popover::motion::tick(hwnd) {
                 popover::motion::Tick::Closed => {
                     let _ = DestroyWindow(hwnd);
                 }
-                // A grid popup leaves its icons until the slide has ended.
-                popover::motion::Tick::Opened => popup_grid_load::load_next(hwnd),
+                // A grid popup leaves its icons and folder listing until the slide has ended.
+                popover::motion::Tick::Opened => popup_grid_wake::opened(hwnd),
                 _ => {}
             }
-            LRESULT(0)
-        }
-        popup_grid_load::WM_GRID_ICONS => {
-            popup_grid_load::load_next(hwnd);
             LRESULT(0)
         }
         WM_PAINT => {
@@ -228,39 +221,5 @@ pub(crate) unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WP
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_first_close_path_claims_a_popup() {
-        let a = HWND(0x10 as *mut c_void);
-        let b = HWND(0x20 as *mut c_void);
-        assert!(claim_close(a));
-        assert!(!claim_close(a), "a reentrant path must not destroy it again");
-        assert!(claim_close(b), "a newer popup is its own close");
-        CLOSING.set(HWND::default());
-    }
-
-    #[test]
-    fn is_closing_tracks_claimed_and_fading_popups_only() {
-        let a = HWND(0x10 as *mut c_void);
-        let b = HWND(0x20 as *mut c_void);
-        CLOSING.set(HWND::default());
-        assert!(!is_closing(HWND::default()));
-        assert!(!is_closing(a));
-        {
-            let _opening = popover::motion::TestRun::open(a);
-            assert!(!is_closing(a), "an open slide is not a close");
-        }
-        {
-            let _fading = popover::motion::TestRun::close(a);
-            assert!(is_closing(a), "a close fade marks the popup closing");
-            assert!(!is_closing(b));
-        }
-        assert!(!is_closing(a));
-        assert!(claim_close(a));
-        assert!(is_closing(a));
-        assert!(!is_closing(b));
-        CLOSING.set(HWND::default());
-    }
-}
+#[path = "popup_tests.rs"]
+mod tests;

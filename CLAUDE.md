@@ -98,6 +98,7 @@ crates/shell   tessera.exe, the resident process.
   popover/motion/window.rs  window-style steps of a frame: layered style, constant alpha, move, repaint
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
+  popup_tests.rs  popup close claim unit tests
   popup_rows_input.rs  row popup hover, press, wheel and release handlers
   popup_rows_input_tests.rs  row popup release decision unit tests
   popup_open.rs  opening group, window-list and overflow popups: icons, size and placement
@@ -108,25 +109,36 @@ crates/shell   tessera.exe, the resident process.
   popup_swap.rs  shows and paints a popup, destroying the one it replaces only afterwards
   popup_grid_model.rs  pure grid popup pages and navigation
   popup_folder.rs  routes folders set to show contents from bar pins, group rows and More to their page
+  popup_folder_page.rs  folder page listing: started on show, result applied to its page only, dropped on leave
+  popup_folder_page_tests.rs  folder page result, states, focus and stale result unit tests
   folder_list.rs  one-shot folder preview enumeration and result notices
   folder_list/path.rs  checks folder paths and metadata before enumeration
   folder_list/tests.rs  folder listing and worker delivery tests
   popup_look.rs  open popup style, row metrics, fonts and shadow window class
   popup_more.rs  list popup rows in order: hidden grids beside Start, pins, windows, grids beside the tray
   popup_grid_layout.rs  pure flyout tile geometry, reflow, scrolling and hit testing
+  popup_grid_layout/actions.rs  flyout action row and scroll thumb geometry
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
+  popup_grid_items.rs  grid popup tiles from page slots: label, icon source, enabled
   popup_grid_open.rs  opening a grid popup from a bar cell; the same cell again closes it
   popup_grid_input.rs  grid popup mouse, hover and key handlers
+  popup_grid_hit.rs  grid popup hit testing and the cells to repaint
   popup_grid_tip.rs  grid tile tooltip for clipped labels
   popup_grid_page.rs  group pages in the grid popup: show a page, Back, refit the window
   popup_grid_page_tests.rs  group page, Back and empty group unit tests
   popup_grid_state.rs  grid popup pointer, focus and activation state, no window needed
+  popup_grid_keyboard.rs  grid popup key mapping and keyboard focus movement
   popup_grid_nav.rs  pure keyboard movement over grid tiles
   popup_grid_nav_tests.rs  grid popup keyboard movement unit tests
+  popup_grid_nav_foot.rs  pure keyboard movement to and from a folder page's Explorer row
+  popup_grid_nav_foot_tests.rs  folder page Explorer row keyboard movement unit tests
   popup_grid_icons.rs  grid tile icons: fallbacks and a two-viewport cache with linear eviction
   popup_grid_load.rs  grid icon lookups, one per wake, queued behind input and paint
+  popup_grid_wake.rs  grid popup wakes: icon lookups, folder listing results, end of the open slide
   popup_grid_paint.rs  grid tiles, hover and pressed faces, focus ring and scroll thumb
+  popup_grid_footer.rs  folder page status text and the Open in File Explorer row
+  popup_grid_footer_tests.rs  offscreen paint test of a folder page's status and Explorer row
   popup_grid_layout_tests.rs  flyout tile geometry unit tests
   popup_grid_model_tests.rs  grid popup page model unit tests
   popup_rows.rs  pure popup row metrics, visible range, scroll offset and hit testing
@@ -238,7 +250,9 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 - Grids `next_to_start` and `next_to_tray`: nonempty grids draw as folder buttons beside Start or
   the tray with tooltips when they fit. Clicking one opens a tile popup (same popover style,
   open slide/fade and close fade) with mouse, hover, keyboard and launch; folder tiles open
-  Explorer. Group tiles open their items as a page in the same popup under a Back row
+  Explorer, or with `open: contents` (bar pins, group rows and More too) a page of the folder's
+  subfolders and files (stock icons, listed on a one-shot thread, up to 256 entries) with an Open
+  in File Explorer row and loading, empty, unavailable and capped states. Group tiles open their items as a page in the same popup under a Back row
   (arrow + group name) that restores the previous focused tile and scroll; nested groups
   show disabled. The same cell again, Esc or focus loss closes it. Grids that do not fit are
   rows in More (Start-side first, tray-side last); clicking one replaces More with its tile popup.
@@ -270,8 +284,8 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 
 Not honoured by the shell yet. Do not claim these work:
 
-- Grid popup parts that are still inert: `open: contents` folder previews in the popup,
-  keyboard movement in More, and the editor's placement choices for these grids.
+- Grid popup parts that are still inert: keyboard movement in More, and the editor's placement
+  and folder activation choices for these grids (`open: contents` is set by hand for now).
 - Status area: only the Notification Center button shows. Volume, network and battery have
   cells, glyphs and clicks but no Windows sources yet, so they stay hidden.
 
