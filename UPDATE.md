@@ -19,6 +19,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Keeps keyboard focus in a grid popup after you scroll past an empty row
 - Opens grids from More when they don't fit on the taskbar
 - Opens a folder set to show its contents as a popup page from the taskbar, groups, More and grids
+- Lists a folder page's subfolders and files, with Open in File Explorer and its status
 - Closes an open popup and returns focus when you click a More button with nothing to list
 - Closes a grid's tile popup and returns focus when you click its folder button again
 - A quick second Start click keeps the menu closed even if the pointer moves

@@ -18,14 +18,21 @@ pub(crate) struct Icons {
     slots: Vec<Icon>,
     app: Option<logo::Img>,
     folder: Option<logo::Img>,
+    /// A file on a folder page.
+    file: Option<logo::Img>,
 }
 
 impl Icons {
     pub(crate) fn new(len: usize) -> Icons {
-        Icons { slots: std::iter::repeat_with(|| Icon::Pending).take(len).collect(), app: None, folder: None }
+        Icons {
+            slots: std::iter::repeat_with(|| Icon::Pending).take(len).collect(),
+            app: None,
+            folder: None,
+            file: None,
+        }
     }
 
-    /// Load the stock application and folder icons at `px`.
+    /// Load the stock application, folder and document icons at `px`.
     ///
     /// # Safety
     ///
@@ -34,13 +41,17 @@ impl Icons {
     pub(crate) unsafe fn load_fallbacks(&mut self, px: i32) {
         self.app = owned(stock_icon(SIID_APPLICATION), px);
         self.folder = owned(stock_icon(SIID_FOLDER), px);
+        self.file = owned(stock_icon(SIID_DOCNOASSOC), px);
     }
 
     /// The image to draw for slot `i`.
     pub(crate) fn get(&self, i: usize, source: &Source) -> Option<&logo::Img> {
         match self.slots.get(i) {
             Some(Icon::Loaded(img)) => Some(img),
-            _ if matches!(source, Source::Folder(_) | Source::Group) => self.folder.as_ref(),
+            _ if matches!(source, Source::Folder(_) | Source::Group | Source::Entry { folder: true }) => {
+                self.folder.as_ref()
+            }
+            _ if matches!(source, Source::Entry { folder: false }) => self.file.as_ref(),
             _ => self.app.as_ref(),
         }
     }
@@ -97,7 +108,7 @@ unsafe fn owned(icon: HICON, px: i32) -> Option<logo::Img> {
 /// COM and GDI+ must be initialized on this thread, with no STATE borrow held.
 pub(crate) unsafe fn load(source: &Source, px: i32) -> Option<logo::Img> {
     match source {
-        Source::Group => None,
+        Source::Group | Source::Entry { .. } => None,
         Source::Aumid(aumid) => shellimg::from_aumid(aumid, px),
         // Both shell calls refuse anything not on a local fixed drive.
         Source::App(path) | Source::Folder(path) => {

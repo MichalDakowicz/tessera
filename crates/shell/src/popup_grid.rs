@@ -4,67 +4,14 @@
 
 use super::*;
 use popup_grid_icons::Icons;
+pub(crate) use popup_grid_items::{page_items, Item, Source, LABEL_MAX};
 use popup_grid_layout::Layout;
-use popup_grid_model::{Model, PageKind};
-
-/// Where a tile's icon comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Source {
-    /// A packaged app, by AppUserModelID.
-    Aumid(String),
-    App(String),
-    Folder(String),
-    /// A group draws the stock folder icon; there is nothing to look up.
-    Group,
-}
-
-/// One filled tile, in the page's slot order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Item {
-    pub label: String,
-    pub source: Source,
-    pub enabled: bool,
-}
-
-/// Longest label kept, in chars: two tile lines show far fewer, and `paint::text` draws this
-/// many without allocating.
-pub(crate) const LABEL_MAX: usize = 120;
-
-/// The tile for `slot`, or None for a hole. Labels follow the bar pins: the saved label, else
-/// the file stem, or the application part of an AppUserModelID.
-fn item(slot: &Slot, enabled: bool) -> Option<Item> {
-    let named = |label: &Option<String>| label.clone().filter(|l| !l.is_empty());
-    let stem =
-        |path: &str| Path::new(path).file_stem().map_or_else(|| path.into(), |s| s.to_string_lossy().into_owned());
-    let (label, source) = match slot {
-        Slot::Empty => return None,
-        Slot::App { path, label } => match path.strip_prefix(winpins::APPS_FOLDER) {
-            Some(aumid) => {
-                let app = aumid.rsplit('!').next().unwrap_or(aumid);
-                (named(label).unwrap_or_else(|| app.into()), Source::Aumid(aumid.into()))
-            }
-            None => (named(label).unwrap_or_else(|| stem(path)), Source::App(path.clone())),
-        },
-        Slot::Folder { path, label, .. } => (named(label).unwrap_or_else(|| stem(path)), Source::Folder(path.clone())),
-        Slot::Group { label, .. } => (label.clone(), Source::Group),
-    };
-    Some(Item { label: label.chars().take(LABEL_MAX).collect(), source, enabled })
-}
-
-/// The page's tiles up to its last filled slot; None is a hole. A group or folder page with none
-/// keeps one hole, so its message has a cell to show in.
-pub(crate) fn page_items(model: &Model) -> Vec<Option<Item>> {
-    let Some(page) = model.page() else { return vec![] };
-    let slots = &page.slots[..page.extent()];
-    let mut items: Vec<_> = slots.iter().enumerate().map(|(i, s)| item(s, page.actionable(i))).collect();
-    if items.is_empty() && matches!(page.kind, PageKind::Group | PageKind::Folder { .. }) {
-        items.push(None);
-    }
-    items
-}
+use popup_grid_model::Model;
 
 /// Stands for the action row (Back) where a tile index goes: hover, press, focus and repaints.
 pub(crate) const BACK: usize = usize::MAX;
+/// Stands for a folder page's Open in File Explorer row, below the tiles, as `BACK` does.
+pub(crate) const EXPLORER: usize = usize::MAX - 1;
 
 thread_local! {
     static EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -88,6 +35,9 @@ pub(crate) struct GridPopup {
     pub down: Option<usize>,
     /// Draw the focus ring on the page's focused tile (after keyboard use).
     pub ring: bool,
+    /// A key moved focus while the folder page shown was still loading: its listing keeps that
+    /// focus rather than moving it to the first entry. Cleared whenever a page is shown.
+    pub folder_key: bool,
     /// The tile focus was on at the last wheel scroll, kept while a scroll leaves none focused.
     pub anchor: Option<usize>,
     /// The largest client the popup may take, for the pages it opens.
@@ -96,6 +46,8 @@ pub(crate) struct GridPopup {
     pub area: Option<popup_grid_page::Area>,
     /// The action row's text: a back arrow and the page's name. Empty without the row.
     pub title: String,
+    /// The listing of the folder page shown, by its page token, until its result is taken.
+    pub scan: Option<(u64, folder_list::Scan)>,
 }
 
 /// A new epoch, never used before on this thread.
@@ -116,7 +68,7 @@ impl GridPopup {
     pub(crate) fn open(opener: Kind, model: Model, m: &popover::Px, available: (i32, i32)) -> GridPopup {
         let items = page_items(&model);
         let extent = items.len();
-        let layout = Layout::paged(m, columns(&model), extent, available, popup_grid_page::header(&model, m));
+        let layout = Layout::paged(m, columns(&model), extent, available, popup_grid_page::bands(&model, m));
         let title = popup_grid_page::title(&model);
         let mut popup = GridPopup {
             opener,
@@ -128,10 +80,12 @@ impl GridPopup {
             hover: None,
             down: None,
             ring: false,
+            folder_key: false,
             anchor: None,
             available,
             area: None,
             title,
+            scan: None,
         };
         popup.settle_focus();
         popup
@@ -149,7 +103,8 @@ impl GridPopup {
         if client == self.layout.size {
             return false;
         }
-        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), client, self.layout.header);
+        self.layout =
+            Layout::paged(m, columns(&self.model), self.items.len(), client, (self.layout.header, self.layout.footer));
         self.layout.fit_width(client.0);
         self.layout.show_from(first);
         self.reveal_focus();

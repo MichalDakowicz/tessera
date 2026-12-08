@@ -428,6 +428,25 @@ the combined layout tests: `next_to_tray` before status, and More with both.
 4. Entries of a folder page always open: a subfolder opens in File Explorer,
    never as another page.
 
+### 2026-12-08, grid unit 14 (low impact)
+
+1. Open in File Explorer is a row across the foot of a folder page, over a `divider`,
+   like the settings link at the foot of a Windows 11 quick settings page. It stays put
+   while the tiles scroll. Loading, empty and unavailable show in the tile area, in
+   `caption_text` and `text_secondary`.
+2. When the listing stops at its cap, "Not all items shown" sits at the right end of the
+   Explorer row while the action keeps its whole name. If every entry read was hidden
+   or left out, the note shows in the tile area instead of "Folder is empty".
+3. A folder page opened from the bar focuses Open in File Explorer while it loads; one
+   opened from a tile focuses Back. The first entry takes focus when the listing comes,
+   unless a key moved the focus meanwhile. Down past the last row and Tab after the last
+   tile reach the Explorer row; Tab from it goes round to Back or the first tile.
+4. Entries draw the stock folder or document icon, with no per-type icon, so preview
+   reads only directory records (§5). Names are as listed, except the `.lnk` and `.url`
+   that File Explorer never shows. A name that is not valid Unicode is left out.
+5. A listing that finishes during the open slide waits for the slide's end before the
+   window grows, as icon loading does.
+
 ### 2026-12-08, grid unit 15 (low impact)
 
 1. The placement picker lists In the taskbar, Next to Start, Next to the tray and
