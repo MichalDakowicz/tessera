@@ -165,6 +165,7 @@ crates/shell   tessera.exe, the resident process.
   logo.rs        GDI+ drawing: scaled icons, rounded rects
   logo/start_mark.rs  bundled Start button pictures (Windows logo and tessera designs)
   logo/round.rs  reusable GDI+ graphics, path and brush state for rounded fills
+  logo/round/gdi.rs  GDI drawing between GDI+ fills on a DC the graphics lends and takes back
   logo/picture.rs  account picture DIB clipped to an anti-aliased circle for the Start footer
   assets/        tracked images: windows-11.png and start-{hidden-t,cube,split}.png
                  (256 px) for the Start button; hidden-t.ico is the app icon of both
