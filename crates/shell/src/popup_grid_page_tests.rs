@@ -189,3 +189,18 @@ fn a_page_takes_the_current_work_area_or_keeps_the_last_one() {
     assert_eq!(press(&mut p, BACK), (None, true));
     assert!(p.layout.size.0 <= p.available.0);
 }
+
+#[test]
+fn the_back_row_spans_the_client_after_a_reflow_with_a_scroll_gutter() {
+    let m = px();
+    let mut p = popup(1, vec![group("Games", (0..8).map(|i| app(&format!("{i}"))).collect())], (1000, 1000));
+    assert_eq!(press(&mut p, 0), (None, true));
+    assert_eq!(p.layout.cols, 4);
+    // The frame leaves a pixel less across and a row less down: three columns and a thumb.
+    let client = (p.layout.size.0 - 1, p.layout.size.1 - m.tile_h);
+    assert!(p.fit_page(&m, client));
+    assert_eq!(p.layout.cols, 3);
+    assert!(p.layout.size.0 < client.0, "the tiles and gutter take less than the client");
+    let (row, _) = p.layout.back(&m).unwrap();
+    assert_eq!((row.left, row.right), (m.flyout_pad, client.0 - m.flyout_pad));
+}

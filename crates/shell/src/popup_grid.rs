@@ -142,6 +142,7 @@ impl GridPopup {
             return false;
         }
         self.layout = Layout::paged(m, columns(&self.model), self.items.len(), client, self.layout.header);
+        self.layout.fit_width(client.0);
         self.layout.show_from(first);
         self.reveal_focus();
         (self.hover, self.down) = (None, None);

@@ -14,6 +14,9 @@ pub(crate) struct Layout {
     pub viewport: RECT,
     /// Height of the action row above the tiles (a page's Back), or zero.
     pub header: i32,
+    /// Width of the client the tiles are shown in: `size.0` until fitted to the window's
+    /// (`fit_width`), which reflow and a scroll gutter may leave wider than the tiles take.
+    width: i32,
     slots: usize,
     rows: usize,
     cell_w: i32,
@@ -69,7 +72,13 @@ impl Layout {
             bottom: pad_y + header + view.shown.min(rows) as i32 * cell_h,
         };
         let size = (viewport.right + pad_x + gutter, viewport.bottom + pad_y);
-        Self { cols, size, viewport, header, slots, rows, cell_w, cell_h, view }
+        Self { cols, size, viewport, header, width: size.0, slots, rows, cell_w, cell_h, view }
+    }
+
+    /// Span the client `width` px wide the tiles were laid out again for (the action row runs
+    /// across it), never narrower than the tiles.
+    pub fn fit_width(&mut self, width: i32) {
+        self.width = width.max(self.size.0);
     }
 
     /// Visible original slot indices, including holes. The final row can be partial.
@@ -138,11 +147,11 @@ impl Layout {
         Some(Tile { cell, face, icon, label })
     }
 
-    /// The action row and its face, across the popup inside the pad, when there is one.
+    /// The action row and its face, across the client inside the pad, when there is one.
     pub fn back(&self, px: &Px) -> Option<(RECT, RECT)> {
         let pad = self.viewport.left;
         let top = self.viewport.top - self.header;
-        let row = RECT { left: pad, top, right: self.size.0 - pad, bottom: self.viewport.top };
+        let row = RECT { left: pad, top, right: self.width - pad, bottom: self.viewport.top };
         (self.header > 0 && row.right > row.left).then(|| (row, face(px, row)))
     }
 
