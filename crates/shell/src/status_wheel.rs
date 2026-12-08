@@ -34,6 +34,19 @@ pub(crate) fn reset() {
     REST.set(0);
 }
 
+/// Whether a hover change from `from` to `to` takes the pointer off the Volume cell.
+pub(crate) fn leaves_volume(from: Option<Kind>, to: Option<Kind>) -> bool {
+    let volume = Some(Kind::Status(StatusItem::Volume));
+    from == volume && to != volume
+}
+
+/// The hovered button changed inside the bar: leaving the Volume cell drops the partial delta.
+pub(crate) fn hovered(from: Option<Kind>, to: Option<Kind>) {
+    if leaves_volume(from, to) {
+        reset();
+    }
+}
+
 /// `WM_MOUSEWHEEL` on the bar: over the Volume cell, apply whole detents to the volume.
 ///
 /// # Safety
@@ -44,7 +57,10 @@ pub(crate) unsafe fn on_wheel(bar: HWND, wparam: WPARAM, lparam: LPARAM) -> LRES
     // The high word of `wparam` is the signed delta; `lparam` the signed screen point.
     let delta = i32::from((wparam.0 >> 16) as u16 as i16);
     let mut p = point(lparam);
-    let _ = ScreenToClient(bar, &mut p);
+    if !ScreenToClient(bar, &mut p).as_bool() {
+        reset();
+        return LRESULT(0);
+    }
     let over =
         with_bar_layout(client_rect(bar), |_, l| l.buttons.iter().find(|b| pointer::inside(&b.r, p)).map(|b| b.kind));
     if over != Some(Kind::Status(StatusItem::Volume)) {
@@ -84,6 +100,16 @@ mod tests {
     #[test]
     fn extreme_deltas_do_not_overflow() {
         assert_eq!(detents(i32::MAX - 1, 120).0, i32::MAX / DETENT);
+    }
+
+    #[test]
+    fn only_leaving_the_volume_cell_drops_the_partial_delta() {
+        let volume = Some(Kind::Status(StatusItem::Volume));
+        assert!(leaves_volume(volume, Some(Kind::Clock)));
+        assert!(leaves_volume(volume, None));
+        assert!(!leaves_volume(Some(Kind::Clock), volume));
+        assert!(!leaves_volume(Some(Kind::Clock), Some(Kind::Status(StatusItem::Network))));
+        assert!(!leaves_volume(volume, volume));
     }
 
     #[test]

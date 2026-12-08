@@ -482,8 +482,9 @@ Implementation decisions (unit 6, audio), open for the owner to overturn:
   interaction-driven recovery of §2.
 - The wheel moves the scalar by exactly 0.02 per detent without snapping to whole percents,
   like `SetMasterVolumeLevelScalar` callers in Windows. The partial delta keeps its sign, so
-  turning back cancels it first. It resets on mouse leave, a wheel off the Volume cell, a
-  mask change and an endpoint change. A wheel during a volume read that pumps is dropped.
+  turning back cancels it first. It is cleared when the pointer leaves the cell, on a wheel
+  off the Volume cell, a mask change and an endpoint change. A wheel during a volume read that
+  pumps is dropped; a wake during a wheel is read after it.
 - tessera's own change carries a fixed event-context GUID; its `OnNotify` raises nothing,
   since the wheel publishes the value it read back.
 - Recovery after an audio service restart rests on the endpoint reads failing and rebinding.
