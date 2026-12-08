@@ -51,7 +51,18 @@ pub(crate) fn exit() {
 /// Whether the box must paint itself through the buffer: only on the alpha path, so the opaque
 /// default keeps the control's own painting.
 pub(crate) fn wanted() -> bool {
-    STATE.with(|s| material::alpha_on(&s.borrow(), false))
+    // The menu's own backdrop (it can fall back to Solid alone); the bar's before the menu has a look.
+    let own = super::start::own_backdrop();
+    STATE.with(|s| {
+        let s = s.borrow();
+        alpha_path(s.cfg.theme.opacity, own.unwrap_or_else(|| material::backdrop(&s)))
+    })
+}
+
+/// Whether the box paints through the buffer: only when the menu window itself is on the alpha
+/// path for `backdrop` at `opacity`, so an opaque Start keeps the control's own painting.
+pub(crate) fn alpha_path(opacity: u8, backdrop: tessera_core::Backdrop) -> bool {
+    material::needs_alpha(opacity, backdrop, false)
 }
 
 /// Paint the edit control `hwnd` fully opaque. The control is asked to render into the buffer
@@ -196,6 +207,15 @@ mod tests {
         assert!(!redraws(WM_PAINT, WPARAM(0)));
         assert!(!redraws(WM_TIMER, WPARAM(0)));
         assert!(!redraws(0x010E, WPARAM(0)));
+    }
+
+    #[test]
+    fn an_opaque_start_keeps_the_control_painting() {
+        use tessera_core::Backdrop::*;
+        assert!(!alpha_path(100, Solid));
+        assert!(alpha_path(99, Solid));
+        assert!(alpha_path(100, Mica));
+        assert!(alpha_path(100, Acrylic));
     }
 
     #[test]
