@@ -414,6 +414,20 @@ the combined layout tests: `next_to_tray` before status, and More with both.
 4. A page change during the open slide ends the slide at once, then places the
    window again for the new page's size.
 
+### 2026-12-08, grid unit 13 (low impact)
+
+1. Clicking a folder pin again while its contents page is open closes the page,
+   as a grid button does and as Windows closes a flyout on its own button.
+2. A folder page opened from the bar, a group row or More names its folder in the
+   action row where Back would be. That row does nothing. A folder page opened from
+   a grid or group tile shows Back and the folder name there, as group pages do.
+3. A group row's folder page stands for the group's button. Clicking that button
+   again shows the group's rows, as a repeat click on a group keeps its popup open
+   today. If the page cannot replace the group popup, the rows stay open, as for a
+   grid row in More.
+4. Entries of a folder page always open: a subfolder opens in File Explorer,
+   never as another page.
+
 ## 8. Later
 
 - Add Up/Down and keyboard activation within the More popup.
