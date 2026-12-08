@@ -15,7 +15,7 @@ crates/shell   tessera.exe, the resident process.
   main.rs        module list, shared constants and the entry point
   lifecycle.rs   startup, the main loop on messages and watches, teardown
   state.rs       State, Win, Pin, Kind, Btn and the STATE thread_local
-  bar.rs         bar window: wndproc, input, clock timer
+  bar.rs         bar window: wndproc and input
   appbar.rs      Explorer app-bar registration and position negotiation
   events.rs      Explorer restart, display, DPI, and app-bar callbacks
   dark_menu.rs   dark mode for Win32 context menus
@@ -29,7 +29,8 @@ crates/shell   tessera.exe, the resident process.
   reload_diff.rs  config diff and cached Start logo decisions
   reload_tests.rs  config reload diff unit tests
   reload_memory.rs  headless measurement of resources used by a bar reload and repaint
-  theme.rs       Windows theme and accent registry reads, palette recompute, colour helpers
+  theme.rs       Windows theme and accent registry reads, theme change messages, palette
+                 recompute, colour helpers
   material.rs    opacity, Acrylic/Mica backdrops, and floating window shape
   surface.rs     opaque double buffer and dual-pass DIB pair for translucent drawing
   alpha.rs       per-pixel alpha recovery from black/white GDI passes
@@ -62,7 +63,7 @@ crates/shell   tessera.exe, the resident process.
   overflow_adjacent_tests.rs  tests for overflow with adjacent grids
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
   title_px.rs    window title lengths for layout, measured in the rotated fonts paint uses
-  clock.rs       locale clock/date formatting and line fitting for the bar width
+  clock.rs       minute timer, locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
   paint_button.rs  GDI content of one bar button (icon, logo, glyph, clock, title), lent the look's DC
   face_windows.rs  Windows 11 button look (default): outlined plate, group stack, pill
