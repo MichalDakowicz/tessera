@@ -50,6 +50,7 @@ crates/shell   tessera.exe, the resident process.
   overflow_tests.rs  whole-bar layout tests for titles, shrinking and overflow
   overflow_adjacent_tests.rs  tests for overflow with adjacent grids
   labels.rs      window titles on bar buttons (rotated on side bars), the overflow glyph
+  title_px.rs    window title lengths for layout, measured in the rotated fonts paint uses
   clock.rs       locale clock/date formatting and line fitting for the bar width
   paint.rs       bar painting, double buffered
   paint_button.rs  GDI content of one bar button (icon, logo, glyph, clock, title), lent the look's DC

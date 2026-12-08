@@ -125,12 +125,12 @@ fn reload_memory() {
         let slots = apps.iter().map(|p| Slot::App { path: p.to_string_lossy().into_owned(), label: None }).collect();
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            let font = s.font;
+            let fonts = title_px::fonts(&s);
             s.wins = apps[..4]
                 .iter()
                 .map(|p| {
                     let title = format!("{} — running window", p.file_stem().unwrap().to_string_lossy());
-                    let title_px = text_px(font, &title);
+                    let title_px = title_px::measure(fonts, &title);
                     Win {
                         hwnd: HWND::default(),
                         title,

@@ -129,12 +129,12 @@ pub(crate) unsafe fn win_img(path: &str, exe: &str, aumid: Option<&str>, px: i32
 pub(crate) unsafe fn make_win(h: HWND) -> Win {
     let path = window_exe_path(h);
     let exe = file_name_lower(Path::new(&path));
-    let (px, font) = STATE.with(|s| (icon_px(&s.borrow()), s.borrow().font));
+    let (px, fonts) = STATE.with(|s| (icon_px(&s.borrow()), title_px::fonts(&s.borrow())));
     // Same source as the Windows taskbar: the app's AppUserModelID, else its exe.
     let aumid = shellimg::window_aumid(h).or_else(|| shellimg::process_aumid(h));
     let img = win_img(&path, &exe, aumid.as_deref(), px);
     let title = window_title(h);
-    let title_px = text_px(font, &title);
+    let title_px = title_px::measure(fonts, &title);
     Win { hwnd: h, title, exe, icon: window_icon(h), img, aumid, path, title_px }
 }
 
@@ -203,12 +203,12 @@ pub(crate) unsafe fn refresh_window(own: HWND, h: HWND) {
         let mut s = s.borrow_mut();
         let labels = s.cfg.taskbar.labels == Labels::Titles;
         let in_popup = s.popup_wins.contains(&h);
-        let font = s.font;
+        let fonts = title_px::fonts(&s);
         let Some(w) = s.wins.iter_mut().find(|w| w.hwnd == h) else { return (false, false, labels, in_popup) };
         let title_new = w.title != title;
         if title_new {
             // Measuring on a screen DC pumps no messages, so holding the borrow is fine.
-            w.title_px = text_px(font, &title);
+            w.title_px = title_px::measure(fonts, &title);
             w.title = title;
         }
         let icon_new = std::mem::replace(&mut w.icon, icon) != icon;

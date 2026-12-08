@@ -90,6 +90,7 @@ mod start_edit;
 mod surface;
 mod theme;
 mod tip_text;
+mod title_px;
 mod tooltip;
 mod track;
 mod watch;

@@ -6,6 +6,30 @@ fn font_height(dpi: u32) -> i32 {
     -(9 * dpi as i32 / 72)
 }
 
+/// The bar font for `dpi` in `quality`, with its baseline turned by `angle` tenths of a degree.
+///
+/// # Safety
+///
+/// Called on the UI thread; the caller frees the font with `DeleteObject` after its last use.
+pub(crate) unsafe fn make_font(dpi: u32, quality: FONT_QUALITY, angle: i32) -> HFONT {
+    CreateFontW(
+        font_height(dpi),
+        0,
+        angle,
+        angle,
+        400,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        quality,
+        0,
+        w!("Segoe UI"),
+    )
+}
+
 /// Called before the first config is applied, while the bar is still starting up.
 pub(crate) unsafe fn init(hwnd: HWND) {
     let dpi = GetDpiForWindow(hwnd);
@@ -14,30 +38,12 @@ pub(crate) unsafe fn init(hwnd: HWND) {
 
 /// Called on the UI thread with no edit control or paint still using the old fonts.
 pub(crate) unsafe fn set(dpi: u32) {
-    let make_font = |quality, angle| {
-        CreateFontW(
-            font_height(dpi),
-            0,
-            angle,
-            angle,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            quality,
-            0,
-            w!("Segoe UI"),
-        )
-    };
     let natural = FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as u8);
-    let font = make_font(CLEARTYPE_QUALITY, 0);
-    let font_aa = make_font(natural, 0);
+    let font = make_font(dpi, CLEARTYPE_QUALITY, 0);
+    let font_aa = make_font(dpi, natural, 0);
     // The vertical pair reads top to bottom. The alpha path handles grayscale fallback.
-    let font_v = make_font(CLEARTYPE_QUALITY, 2700);
-    let font_v_aa = make_font(natural, 2700);
+    let font_v = make_font(dpi, CLEARTYPE_QUALITY, 2700);
+    let font_v_aa = make_font(dpi, natural, 2700);
     free_fonts();
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -47,7 +53,7 @@ pub(crate) unsafe fn set(dpi: u32) {
         s.font_v = font_v;
         s.font_v_aa = font_v_aa;
         for win in &mut s.wins {
-            win.title_px = text_px(font, &win.title);
+            win.title_px = title_px::measure([font_v, font_v_aa], &win.title);
         }
         s.invalidate_layout();
         s.img_px = 0; // Refresh both icon and logo images even if one size rounds to the old px.
