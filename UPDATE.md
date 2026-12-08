@@ -4,6 +4,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 
 ## 0.1.0 — Unreleased
 
+- Picks in settings whether a taskbar folder opens File Explorer or shows its contents
 - Places grids next to Start or the tray in settings, and moves them earlier or later there
 - Keeps each grid name unique in settings, ignoring case, and keeps Pinned for taskbar pins
 - Shows a Notification Center button before the clock, which you can turn off in the config

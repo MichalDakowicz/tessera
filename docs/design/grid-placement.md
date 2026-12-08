@@ -486,6 +486,18 @@ the combined layout tests: `next_to_tray` before status, and More with both.
    slots). Grids new on both sides pair by name. A rename and a slot edit to the
    same grid within one save still read as a delete and an add.
 
+### 2026-12-08, grid unit 16 (low impact)
+
+1. The Folder editor shows an **Opens** dropdown, In File Explorer or Show contents,
+   with a hint line under it per choice, as unit 15 does for placement. It shows for
+   grids in the taskbar and beside Start or the tray, and for folders inside their
+   groups.
+2. In a Start menu grid the dropdown is hidden and a hint says folders there open in
+   File Explorer. A saved Show contents stays in the file, the hint says it applies
+   again on the taskbar, and moving the grid back brings the dropdown back with it.
+3. Changing a slot's kind away from Folder and back starts the folder fresh, with In
+   File Explorer, as its path and label already do.
+
 ## 8. Later
 
 - Add Up/Down and keyboard activation within the More popup.
