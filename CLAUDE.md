@@ -67,6 +67,7 @@ crates/shell   tessera.exe, the resident process.
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
   popover/motion.rs     runs the animation on a window: layered alpha + move per frame, timer only while running
+  popover/motion/runs.rs  the running animations: one per window, two at once, generations against re-entry
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
   popup_rows_input.rs  row popup hover, press, wheel and release handlers
