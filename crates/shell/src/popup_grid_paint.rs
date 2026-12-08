@@ -13,12 +13,12 @@ pub(crate) const EMPTY_GROUP: &str = "Empty group";
 
 /// The face colour of tile `i`, if it has one: pressed while the button that went down on it is
 /// still over it, else hover.
-fn face(grid: &GridPopup, st: &popover::Style, i: usize) -> Option<u32> {
+pub(crate) fn face(grid: &GridPopup, st: &popover::Style, i: usize) -> Option<u32> {
     let down = grid.down == Some(i);
     (grid.hover == Some(i)).then_some(if down { st.c.flyout_pressed } else { st.c.flyout_hover })
 }
 
-fn grow(r: &RECT, by: i32) -> RECT {
+pub(crate) fn grow(r: &RECT, by: i32) -> RECT {
     RECT { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by }
 }
 
@@ -100,19 +100,7 @@ pub(crate) unsafe fn chrome(hdc: HDC, grid: &GridPopup, st: &popover::Style, fon
     let Some((row, face_r)) = grid.layout.back(m) else { return };
     // Under the ring, which may reach the row's last pixel.
     fill(hdc, &RECT { top: row.bottom - 1, ..row }, divider);
-    let ring = grid.ring && grid.model.page().is_some_and(|p| p.focus == Some(Focus::Back));
-    let colour = face(grid, st, BACK);
-    if ring || colour.is_some() {
-        if let Some(mut g) = logo::Round::new(hdc) {
-            if ring {
-                let by = m.focus_outer + m.focus_inner;
-                g.ring(&grow(&face_r, by), rgb(c.focus_outer).0, m.focus_outer, corners::ring(m.item_radius, by));
-            }
-            if let Some(colour) = colour {
-                g.fill(&face_r, rgb(colour).0, None, m.item_radius);
-            }
-        }
-    }
+    popup_grid_footer::action(hdc, grid, st, &face_r, BACK, Focus::Back);
     let old = SelectObject(hdc, fonts[0].into());
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, rgb(c.text));

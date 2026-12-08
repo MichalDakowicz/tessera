@@ -78,6 +78,8 @@ unsafe fn show(bar: HWND, opener: Kind, (at, button): (Kind, RECT), model: impl 
     let (width, height) = grid.layout.size;
     let at = Placing { bar, previous, was_replacing, kind: at, button, edge, work, width, height, generation };
     let Some(p) = popup_window::show(at, look, Body { grid: Some(grid), ..Default::default() }) else { return };
+    // A folder page starts listing its folder now that it has a window to post the result to.
+    popup_folder_page::start(p);
     // Without a slide, get the fallback icons on screen before the shell loads start.
     let _ = UpdateWindow(p);
     popup_grid_load::request(p);
