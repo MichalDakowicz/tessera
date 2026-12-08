@@ -180,7 +180,11 @@ pub(crate) unsafe fn released(hwnd: HWND, lparam: LPARAM) {
     // Releasing capture pumped: a popup that started closing meanwhile is not replaced.
     let may_act = row_may_act(reopens, is_live(hwnd));
     match win {
-        Some(_) if overflow && has_bar => click_windows(bar, Kind::Overflow, ws, active),
+        Some(_) if overflow && has_bar => {
+            if may_act {
+                click_windows(bar, Kind::Overflow, ws, active);
+            }
+        }
         Some(h) => toggle(h, active),
         None => {}
     }
