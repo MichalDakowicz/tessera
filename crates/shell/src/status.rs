@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use super::*;
 use crate::status_publish::{publish, sync_mask};
 use crate::status_signal::{Sink, Source, SIGNAL};
-use crate::status_watch::{Boxed, Watches, ALL_DIRTY};
+use crate::status_watch::{pass, Boxed, Watches, ALL_DIRTY};
 
 /// Which status items have a live source; Notifications needs none.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -104,27 +104,6 @@ pub(crate) unsafe fn reconcile(bar: HWND) {
         }
     }
     RECONCILING.set(false);
-}
-
-/// One reconcile pass: attach (`true`) each wanted source that is not live and detach (`false`)
-/// each live one no longer wanted. Every step may pump into the bar's `WM_DESTROY`, so the pass
-/// ends as soon as `stopped` says so. Returns whether it finished with the bar still up.
-pub(crate) fn pass(
-    want: [bool; 3],
-    live: impl Fn(Source) -> bool,
-    stopped: impl Fn() -> bool,
-    mut act: impl FnMut(Source, bool),
-) -> bool {
-    for source in Source::ALL {
-        if stopped() {
-            return false;
-        }
-        let on = want[source as usize];
-        if on != live(source) {
-            act(source, on);
-        }
-    }
-    !stopped()
 }
 
 /// Register `source`, then seed its snapshot so a change during registration is not missed.

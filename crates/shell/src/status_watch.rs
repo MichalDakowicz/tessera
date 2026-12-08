@@ -132,3 +132,24 @@ impl Watches {
         self.slots.each_mut().map(Slot::take)
     }
 }
+
+/// One reconcile pass: attach (`true`) each wanted source that is not live and detach (`false`)
+/// each live one no longer wanted. Every step may pump into the bar's `WM_DESTROY`, so the pass
+/// ends as soon as `stopped` says so. Returns whether it finished with the bar still up.
+pub(crate) fn pass(
+    want: [bool; 3],
+    live: impl Fn(Source) -> bool,
+    stopped: impl Fn() -> bool,
+    mut act: impl FnMut(Source, bool),
+) -> bool {
+    for source in Source::ALL {
+        if stopped() {
+            return false;
+        }
+        let on = want[source as usize];
+        if on != live(source) {
+            act(source, on);
+        }
+    }
+    !stopped()
+}
