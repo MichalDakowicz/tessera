@@ -12,7 +12,9 @@ this repo is run; the rules below are adapted from it.
 ```
 crates/core    shared config schema (serde). The contract between the two apps.
 crates/shell   tessera.exe, the resident process.
-  main.rs        module list, State/Kind/Btn, the STATE thread_local, the main loop
+  main.rs        module list, shared constants and the entry point
+  lifecycle.rs   startup, the main loop on messages and watches, teardown
+  state.rs       State, Win, Pin, Kind, Btn and the STATE thread_local
   bar.rs         bar window: wndproc, input, clock timer
   appbar.rs      Explorer app-bar registration and position negotiation
   events.rs      Explorer restart, display, DPI, and app-bar callbacks
@@ -77,6 +79,7 @@ crates/shell   tessera.exe, the resident process.
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
   popover/motion.rs     runs the animation on a window: layered alpha + move per frame, timer only while running
   popover/motion/runs.rs  the running animations: one per window, two at once, generations against re-entry
+  popover/motion/window.rs  window-style steps of a frame: layered style, constant alpha, move, repaint
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
   popup_rows_input.rs  row popup hover, press, wheel and release handlers
