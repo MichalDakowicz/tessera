@@ -123,6 +123,41 @@ fn a_wake_queued_before_renewal_is_ignored_and_frees_nothing() {
 }
 
 #[test]
+fn a_second_wake_with_nothing_new_reads_nothing() {
+    let (s, sink) = live(Source::Volume);
+    let p = Posts::new();
+    s.raise(sink, 1, p.post(true));
+    let (w, l) = wake(sink);
+    assert_eq!(s.take(w, l), Some((Source::Volume, 1)));
+    assert_eq!(s.take(w, l), None);
+}
+
+#[test]
+fn a_sink_retired_mid_raise_leaves_no_bits_in_the_next_generation() {
+    use std::sync::atomic::AtomicBool;
+    static S: Signal = Signal::new();
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let bit = |generation: u32| 1 << (generation % 31);
+    S.set_bar(1);
+    S.renew(Source::Network);
+    // A callback thread raising whichever generation it last saw, with a bit naming it.
+    let raiser = std::thread::spawn(move || {
+        while !DONE.load(Ordering::Acquire) {
+            let generation = S.generation(Source::Network);
+            S.raise(Sink { source: Source::Network, generation }, bit(generation), |_, _, _| true);
+        }
+    });
+    for _ in 0..20_000 {
+        let new = S.renew(Source::Network);
+        if let Some((_, dirty)) = S.take(wake(new).0, wake(new).1) {
+            assert_eq!(dirty & !bit(new.generation), 0, "stale bits in generation {}", new.generation);
+        }
+    }
+    DONE.store(true, Ordering::Release);
+    raiser.join().unwrap();
+}
+
+#[test]
 fn foreign_and_zero_messages_are_ignored() {
     let (s, sink) = live(Source::Volume);
     assert_eq!(s.take(WPARAM(3), LPARAM(1)), None);
@@ -136,7 +171,7 @@ fn foreign_and_zero_messages_are_ignored() {
 #[test]
 fn generations_skip_zero_when_they_wrap() {
     let s = Signal::new();
-    s.lines[0].state.store(u64::from(u32::MAX) << 1, Ordering::Release);
+    s.lines[0].store(idle(u32::MAX), Ordering::Release);
     assert_eq!(s.renew(Source::Volume).generation, 1);
 }
 
