@@ -212,6 +212,7 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
   grid_order.rs  pure grid rules: who moves, same-placement steps, distinct and new names
   grid_rename.rs  rename prompt before moving a grid whose name another grid shares
   grid_slots.rs  slot matrix, slot moves, kept slots past a shrunken matrix
+  slots.rs       slot editor: kind, path, label, a folder's Opens choice, group items
   merge_grids.rs  grid part of the outside-edit merge: grids by name, order from the side that moved them
   merge_grids_tests.rs  grid merge, move and atomic save round-trip tests
 ```
@@ -227,7 +228,7 @@ crates/config  tessera-config.exe, on-demand settings and grid editor (egui). Ex
 
 ## 1. Current scope (0.1.0, unreleased)
 
-What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
+What works now, per `UPDATE.md` and the merged PRs (#1 to #79):
 
 - App bar on any screen edge (docked or floating with rounded corners and margin) that
   reserves its space; hideable Start button (left or centred) with a selectable picture
@@ -286,14 +287,14 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 - Config app (`tessera-config`): General (Start with Windows), Appearance, Taskbar (with
   button style dropdown and Start icon picker), Start (`show_account` toggle), Grids (all four
   placements, Move earlier/later for grids beside Start or the tray after a rename prompt when
-  the name is shared, `Pinned` placement locked), Search;
+  the name is shared, `Pinned` placement locked, folder slots' Opens choice In File Explorer or
+  Show contents on taskbar placements, kept but hidden in Start menu grids), Search;
   live reload, external-edit merge, and `config.json.bad` backup on parse error. Config and pin watches
   recover after failures; the config watch recovers when the tessera folder is removed or renamed.
 
 Not honoured by the shell yet. Do not claim these work:
 
-- Grid popup parts that are still inert: keyboard movement in More, and the editor's folder
-  activation choice for these grids (`open: contents` is set by hand for now).
+- Keyboard movement in More (rows take the mouse and Escape only).
 - Status area: only the Notification Center button shows. Volume, network and battery have
   cells, glyphs and clicks but no Windows sources yet, so they stay hidden.
 
