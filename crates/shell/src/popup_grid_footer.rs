@@ -63,6 +63,10 @@ pub(crate) unsafe fn action(hdc: HDC, grid: &GridPopup, st: &popover::Style, fac
 pub(crate) unsafe fn draw(hdc: HDC, grid: &GridPopup, st: &popover::Style, fonts: [HFONT; 2], divider: COLORREF) {
     let (m, c) = (&st.m, &st.c);
     let (area, note) = status(grid);
+    let foot = grid.layout.foot(m);
+    if area.is_none() && foot.is_none() {
+        return;
+    }
     let old = SelectObject(hdc, fonts[1].into());
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, rgb(c.text_secondary));
@@ -70,7 +74,7 @@ pub(crate) unsafe fn draw(hdc: HDC, grid: &GridPopup, st: &popover::Style, fonts
         let mut r = grid.layout.viewport;
         text(hdc, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-    if let Some((row, face_r)) = grid.layout.foot(m) {
+    if let Some((row, face_r)) = foot {
         // Above the ring, which may reach the row's first pixel.
         fill(hdc, &RECT { bottom: row.top + 1, ..row }, divider);
         action(hdc, grid, st, &face_r, EXPLORER, Focus::Explorer);

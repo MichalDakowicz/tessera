@@ -99,7 +99,9 @@ fn read(path: &str, cancelled: &impl Fn() -> bool) -> Option<Outcome> {
     let (search, first) = match Search::open(&folder.join("*").to_string_lossy()) {
         Ok(found) => found,
         Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
-            return collect(folder, std::iter::empty(), cancelled);
+            // Nothing matched: an empty folder (a drive root lists no `.` entry).
+            let empty = Outcome::Listed { folder: folder.to_path_buf(), entries: Vec::new(), limited: false };
+            return (!cancelled()).then_some(empty);
         }
         Err(_) => return (!cancelled()).then_some(Outcome::Unavailable),
     };
