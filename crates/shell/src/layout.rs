@@ -13,7 +13,7 @@ pub(crate) fn is_horizontal(e: Edge) -> bool {
     matches!(e, Edge::Top | Edge::Bottom)
 }
 
-fn scale(px: i32, dpi: u32) -> i32 {
+pub(crate) fn scale(px: i32, dpi: u32) -> i32 {
     px * dpi as i32 / 96
 }
 
@@ -57,6 +57,8 @@ pub(crate) struct LayoutIn {
     /// Title text width (device px, not scaled) of each pin, then each window group; 0 (or
     /// missing) for no title. Only read when `labels` is on.
     pub titles: Vec<i32>,
+    /// Status items that want a cell before the clock.
+    pub status: StatusMask,
 }
 
 /// Shortest titled button beyond the icon, so a title keeps a few letters.
@@ -106,7 +108,8 @@ pub(crate) fn compute_with_overflow<'a>(
     }
     .min(total);
     let clock_pos = total - clock_len;
-    let zones = zones::Zones::new(i, clock_pos, bw, gap, leading.len(), trailing.len());
+    let status = status_layout::place(i.status, total, clock_pos, i.show_clock, i.dpi);
+    let zones = zones::Zones::new(i, status.begin, bw, gap, leading.len(), trailing.len());
     // A titled button wants its preferred length across, or along a side bar the icon cell
     // plus its title written downwards; never more than the configured width.
     let full = scale(i.label_width, i.dpi).max(bw);
@@ -127,7 +130,8 @@ pub(crate) fn compute_with_overflow<'a>(
     let middle_len =
         (0..f.shown).map(blen).sum::<i32>() + f.overflow as i32 * bw + (middle_slots as i32 - 1).max(0) * gap;
     let origin = zones.origin(total, middle_len, horiz && i.anchor == Anchor::Center);
-    let mut v = Vec::with_capacity(zones.start as usize + zones.leading + middle_slots + zones.trailing + 1);
+    let fixed = zones.start as usize + zones.leading + zones.trailing + status.shown.len() + 1;
+    let mut v = Vec::with_capacity(fixed + middle_slots);
     let mut pos = origin;
     let start = zones.start.then_some(Kind::Start);
     for kind in start.into_iter().chain(leading[..zones.leading].iter().copied().map(Kind::Grid)) {
@@ -145,6 +149,9 @@ pub(crate) fn compute_with_overflow<'a>(
     for &index in shown_trailing {
         v.push(Btn { r: mk(pos, bw), kind: Kind::Grid(index), label: false });
         pos += bw + gap;
+    }
+    for (item, pos) in status.cells() {
+        v.push(Btn { r: mk(pos, status.cell), kind: Kind::Status(item), label: false });
     }
     if i.show_clock {
         v.push(Btn { r: mk(clock_pos, clock_len), kind: Kind::Clock, label: false });
@@ -182,6 +189,8 @@ pub(crate) fn layout_input(c: &RECT, s: &State, g: &Groups) -> LayoutIn {
         } else {
             vec![]
         },
+        // Stays empty until the status sources run; a change of this mask must invalidate the layout.
+        status: StatusMask::EMPTY,
     }
 }
 

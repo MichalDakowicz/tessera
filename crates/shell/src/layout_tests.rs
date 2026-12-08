@@ -19,6 +19,7 @@ pub(crate) fn base() -> LayoutIn {
         label_width: 160,
         // Idle pins; the window title is 60 px wide.
         titles: vec![0, 0, 60],
+        status: StatusMask::EMPTY,
     }
 }
 

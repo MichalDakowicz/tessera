@@ -399,3 +399,15 @@ Review judgement calls, open for the owner to overturn:
 - Sinks stay agile (thread-agnostic) instead of forcing NLM delivery onto the
   UI STA, so no callback can reenter a modal loop.
 - Wi-Fi ships without strength bars until a signal-only wake is shown on screen.
+
+Implementation decisions (unit 2, layout), open for the owner to overturn:
+
+- On a short bar the cells first lose their gaps, then shrink together to the longest
+  equal length that fits (never above 32 DIP, never below 24 DIP), then the leading
+  cell drops and the remaining cells regrow under the same rule. Cell lengths are
+  whole pixels, so a leftover pixel or two stays before the first cell.
+- The clock keeps today's behaviour on a bar shorter than the clock: it is clamped to
+  the client length rather than omitted. Status yields first, since its budget is
+  what remains between the leading pad and the clock.
+- `layout_input` passes an empty status mask until unit 5 supplies the effective
+  one; unit 5 must call `invalidate_layout` when that mask changes.

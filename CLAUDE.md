@@ -46,6 +46,8 @@ crates/shell   tessera.exe, the resident process.
   layout.rs      bar metrics and button layout
   layout_tests.rs  bar geometry unit tests for `layout::compute`
   layout_zones.rs  adjacent grid zone geometry and placement
+  status_layout.rs  status cluster reservation before the clock: items, mask, cell packing
+  status_layout_tests.rs  status cluster geometry unit tests, alone and in the bar layout
   bar_layout.rs  cached window groups and client-space geometry for bar paint and input
   bar_paint_bench.rs  offscreen release benchmark for repeated bar paints
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot
