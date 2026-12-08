@@ -46,13 +46,12 @@ pub fn draft_problem(draft: &mut Option<NameDraft>, grids: &[Grid], i: usize) ->
 pub fn name_box(ui: &mut egui::Ui, draft: &mut Option<NameDraft>, grids: &mut [Grid], i: usize) -> bool {
     let mut text = current(draft, grids, i).map_or_else(|| grids[i].name.clone(), |d| d.text.clone());
     let edit = ui.text_edit_singleline(&mut text);
-    if edit.changed() {
-        return type_name(draft, grids, i, text);
-    }
+    // A frame can both change the text and lose focus, so the draft is judged after the edit.
+    let changed = edit.changed() && type_name(draft, grids, i, text);
     if edit.lost_focus() {
         *draft = None;
     }
-    false
+    changed
 }
 
 #[cfg(test)]

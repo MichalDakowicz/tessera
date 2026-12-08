@@ -175,4 +175,15 @@ mod tests {
         let tray = Grid { placement: Placement::NextToTray, ..grid("Agents") };
         assert!(placement_hint(&tray).contains("clock end"));
     }
+
+    #[test]
+    fn dropping_pending_state_forgets_an_unsaved_name() {
+        let mut g = vec![grid("A"), grid("B")];
+        let mut st = GridsState::default();
+        crate::grid_name::type_name(&mut st.name_draft, &mut g, 0, "b".into());
+        assert!(draft_problem(&mut st.name_draft, &g, 0).is_some());
+        st.drop_pending();
+        assert!(draft_problem(&mut st.name_draft, &g, 0).is_none());
+        assert!(st.name_draft.is_none());
+    }
 }
