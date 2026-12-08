@@ -446,3 +446,19 @@ Implementation decisions (unit 4, panel activation), open for the owner to overt
   activates, the popup closes on that, and the release closes any popup left without
   handing focus back before the panel opens. Start closes on the bar's activation as it
   already does for pin launches.
+
+Implementation decisions (unit 5, event lifecycle), open for the owner to overturn:
+
+- Volume, network and battery get a cell only while their source is registered (and, for the
+  battery, present). A source that cannot register shows no cell, as volume and network do
+  without an STA, so no inert cell appears before units 6, 7 and 9; Notification Center needs
+  no source and shows from this unit. A failed registration is tried again on the next config
+  reload, with no timer.
+- The wake is `WM_APP + 8`, the first code no tessera window uses (`+ 3` and `+ 5` to `+ 7`
+  belong to Start, folder listing and grid popups), so a misrouted post can never be confused.
+- Each source keeps its generation and pending gate in one atomic word, so retiring a
+  generation also releases its gate in one store and a late callback cannot re-take it.
+- A mask change resets hover and press like a reload, hides the tooltip and makes or frees the
+  glyph font. A snapshot change repaints only its cell and redraws a tooltip showing it.
+- The shell now pairs its successful `CoInitializeEx` with `CoUninitialize` at exit, after
+  the status sources, pins and images are released.
