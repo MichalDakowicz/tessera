@@ -18,6 +18,7 @@ impl GridPopup {
     pub(crate) fn show_page(&mut self, m: &popover::Px, back: bool) {
         // A folder listing still running was for the page left behind.
         self.scan = None;
+        self.folder_key = false;
         self.items = page_items(&self.model);
         self.lay_out_page(m);
         self.icons.reset(self.items.len());
@@ -134,7 +135,7 @@ unsafe fn current_area(hwnd: HWND) -> Option<Area> {
 pub(crate) unsafe fn changed(hwnd: HWND) {
     tooltip::hide();
     // A running slide would move the window back to where it was placed for the page before.
-    popover::motion::settle(hwnd);
+    let settled = popover::motion::settle(hwnd);
     // The work area may have changed since the popup opened (a display, DPI or another app bar).
     let fresh = current_area(hwnd);
     let at = STATE.with(|s| {
@@ -161,6 +162,10 @@ pub(crate) unsafe fn changed(hwnd: HWND) {
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
     popup_grid_load::request(hwnd);
+    if settled {
+        // The slide's end never comes now: a listing result it held back is shown here instead.
+        popup_folder_page::listed(hwnd, None);
+    }
     // A folder page just shown starts listing its folder.
     popup_folder_page::start(hwnd);
 }

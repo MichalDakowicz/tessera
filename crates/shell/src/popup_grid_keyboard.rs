@@ -3,7 +3,7 @@
 
 use super::*;
 use popup_grid::{GridPopup, BACK, EXPLORER};
-use popup_grid_model::Focus;
+use popup_grid_model::{Focus, FolderContents, PageKind};
 use popup_grid_nav::{from_view, from_view_back, target, with_back, Move, Spot};
 use popup_grid_nav_foot::{foot_view, with_foot};
 
@@ -22,6 +22,9 @@ impl GridPopup {
     pub(crate) fn navigate(&mut self, mv: Move) -> Nav {
         let old = self.at();
         self.ring = true;
+        // A folder page still waiting for its listing keeps the focus this key gives it.
+        let loading = |k: &PageKind| matches!(k, PageKind::Folder { contents: FolderContents::Loading, .. });
+        self.folder_key |= self.model.page().is_some_and(|p| loading(&p.kind));
         let rows = self.layout.visible_slots().len().div_ceil(self.layout.cols);
         let back = self.model.has_back();
         let Some(page) = self.model.page() else { return Nav { old, new: old, scrolled: false } };

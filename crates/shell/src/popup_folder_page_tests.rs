@@ -117,6 +117,32 @@ fn a_key_used_while_loading_keeps_its_focus_when_the_result_comes() {
 }
 
 #[test]
+fn keys_used_before_the_folder_page_opened_leave_focus_to_its_first_entry() {
+    let docs = Slot::Folder { path: r"C:\Docs".into(), label: None, open: FolderOpen::Contents };
+    let app = Slot::App { path: r"C:.exe".into(), label: None };
+    let grid =
+        Grid { name: "G".into(), placement: Placement::NextToStart, columns: 2, rows: 1, slots: vec![docs, app] };
+    let mut g = GridPopup::new(0, &grid, &px(), (1000, 1000));
+    g.navigate(Move::Right);
+    g.navigate(Move::Left);
+    assert_eq!(g.act(&px(), 0), (None, true), "Enter on the folder tile");
+    assert_eq!(g.at(), Some(BACK), "Back while it loads");
+    assert!(g.list(&px(), token(&g), listed(&[("a", false), ("b", false)], false)));
+    assert_eq!((g.at(), g.ring), (Some(0), true), "the ring a key showed moves to the first entry");
+    // A key on the loading page keeps its focus; the next page opened forgets it.
+    g.act(&px(), BACK);
+    g.act(&px(), 0);
+    g.navigate(Move::Down);
+    let held = g.at();
+    assert!(g.list(&px(), token(&g), listed(&[("a", false)], false)));
+    assert_eq!(g.at(), held);
+    g.act(&px(), BACK);
+    g.act(&px(), 0);
+    assert!(g.list(&px(), token(&g), listed(&[("a", false)], false)));
+    assert_eq!(g.at(), Some(0));
+}
+
+#[test]
 fn empty_unavailable_and_capped_folders_say_so_and_keep_the_explorer_action() {
     let cases = [
         (listed(&[], false), (Some(EMPTY), None)),

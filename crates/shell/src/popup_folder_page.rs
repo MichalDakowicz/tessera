@@ -64,14 +64,15 @@ impl GridPopup {
         self.list(m, token, contents(outcome))
     }
 
-    /// Show `contents` on the folder page whose token is `token`. A page that kept its own focus
-    /// (a key has moved it since the page opened) keeps it; otherwise the first entry takes it,
-    /// as the first tile does on any page. False for any other page: the result is dropped.
+    /// Show `contents` on the folder page whose token is `token`. A page where a key moved focus
+    /// while it loaded keeps that focus; otherwise the first entry takes it, as the first tile
+    /// does on any page, with the ring if a key showed it before. False for any other page: the
+    /// result is dropped.
     pub(crate) fn list(&mut self, m: &popover::Px, token: u64, contents: FolderContents) -> bool {
         if !self.model.set_folder_contents(token, contents) {
             return false;
         }
-        self.show_page(m, self.ring);
+        self.show_page(m, self.folder_key);
         true
     }
 }

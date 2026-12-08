@@ -35,6 +35,9 @@ pub(crate) struct GridPopup {
     pub down: Option<usize>,
     /// Draw the focus ring on the page's focused tile (after keyboard use).
     pub ring: bool,
+    /// A key moved focus while the folder page shown was still loading: its listing keeps that
+    /// focus rather than moving it to the first entry. Cleared whenever a page is shown.
+    pub folder_key: bool,
     /// The tile focus was on at the last wheel scroll, kept while a scroll leaves none focused.
     pub anchor: Option<usize>,
     /// The largest client the popup may take, for the pages it opens.
@@ -77,6 +80,7 @@ impl GridPopup {
             hover: None,
             down: None,
             ring: false,
+            folder_key: false,
             anchor: None,
             available,
             area: None,
