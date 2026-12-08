@@ -5,7 +5,6 @@
 use crate::status_layout::{StatusItem, StatusMask};
 
 /// The default audio endpoint's volume.
-#[allow(dead_code)] // Set by the audio, network and power units (6, 7, 9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Volume {
     /// No live endpoint: the cell still opens Quick Settings but ignores the wheel.
@@ -19,7 +18,7 @@ pub(crate) enum Volume {
 }
 
 /// The kind of link the preferred connection runs over.
-#[allow(dead_code)] // Set by the audio, network and power units (6, 7, 9).
+#[allow(dead_code)] // Set by the network and power units (7, 9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Transport {
     Wifi,
@@ -28,7 +27,7 @@ pub(crate) enum Transport {
     Other,
 }
 
-#[allow(dead_code)] // Set by the audio, network and power units (6, 7, 9).
+#[allow(dead_code)] // Set by the network and power units (7, 9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Network {
     /// The providers failed: no state is known.
@@ -46,7 +45,7 @@ pub(crate) enum Network {
 }
 
 /// What the charger is doing, as far as Windows reports it.
-#[allow(dead_code)] // Set by the audio, network and power units (6, 7, 9).
+#[allow(dead_code)] // Set by the network and power units (7, 9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Power {
     /// A read failed or the flags were unknown.
@@ -81,7 +80,6 @@ pub(crate) struct Status {
 }
 
 /// Rounded percent of a 0–1 volume scalar, clamped; NaN reads as 0.
-#[allow(dead_code)] // Set by the audio, network and power units (6, 7, 9).
 pub(crate) fn percent_of(scalar: f32) -> u8 {
     if scalar.is_nan() {
         return 0;

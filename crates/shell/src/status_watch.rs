@@ -7,7 +7,7 @@ use crate::status_glyph::{Battery, Network, Volume};
 use crate::status_signal::{Signal, Sink, Source};
 
 /// A fresh read of one source.
-#[allow(dead_code)] // Read by the audio, network and power units (6, 7, 9).
+#[allow(dead_code)] // Network and Battery are read by the network and power units (7, 9).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Reading {
     Volume(Volume),
@@ -27,6 +27,16 @@ pub(crate) trait Watch {
     /// UI thread only, with no `STATE` borrow held: a read into another process can pump
     /// messages, including the next `WM_STATUS`.
     unsafe fn read(&mut self, dirty: u32) -> Reading;
+
+    /// `steps` wheel detents over the cell (the volume source only): apply them and read back.
+    ///
+    /// # Safety
+    ///
+    /// As `read`.
+    unsafe fn nudge(&mut self, steps: i32) -> Option<Reading> {
+        let _ = steps;
+        None
+    }
 }
 
 /// Every dirty bit: the first read after subscribing, which seeds the snapshot.

@@ -125,9 +125,12 @@ unsafe fn attach(bar: HWND, source: Source) {
 ///
 /// UI thread, no borrow held: registration calls into Windows services and may pump.
 unsafe fn open(source: Source, sink: Sink, bar: HWND) -> Option<Boxed> {
-    // The audio, network and power units (6, 7, 9) register their watchers here.
-    let _ = (source, sink, bar);
-    None
+    // The network and power units (7, 9) register their watchers here.
+    let _ = bar;
+    match source {
+        Source::Volume => crate::status_audio_com::open(sink),
+        Source::Network | Source::Power => None,
+    }
 }
 
 /// Retire `source`'s generation, unregister it and forget its snapshot.
@@ -149,6 +152,21 @@ pub(crate) unsafe fn on_signal(bar: HWND, wparam: WPARAM, lparam: LPARAM) -> LRE
         refresh(bar, source, dirty);
     }
     LRESULT(0)
+}
+
+/// `steps` wheel detents over Volume: nudge the live endpoint and publish the value read back.
+/// A wheel during a volume read that pumps is dropped.
+///
+/// # Safety
+///
+/// `bar` is the live bar on the UI thread with no `STATE` borrow held.
+pub(crate) unsafe fn wheel(bar: HWND, steps: i32) {
+    let Some((mut w, generation)) = LIFE.with(|l| l.borrow_mut().watches.lend(Source::Volume)) else { return };
+    let reading = w.nudge(steps);
+    match LIFE.with(|l| l.borrow_mut().watches.restore(Source::Volume, w, generation)) {
+        Ok(()) => reading.into_iter().for_each(|r| publish(bar, r)),
+        Err(stale) => drop(stale),
+    }
 }
 
 /// Read `source` and publish what changed. A wake dispatched while a read pumps waits for that

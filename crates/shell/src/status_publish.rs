@@ -95,8 +95,9 @@ pub(crate) unsafe fn sync_mask(bar: HWND) -> bool {
         }
         s.status.mask = mask;
         s.invalidate_layout();
-        // The cells moved, so a press or hover names the old geometry.
+        // The cells moved, so a press, hover or partial wheel names the old geometry.
         s.pointer = pointer::Pointer::default();
+        crate::status_wheel::reset();
         Some((s.dpi, font_op(mask != StatusMask::EMPTY, !s.status_font.font.is_invalid())))
     }) else {
         return false;
