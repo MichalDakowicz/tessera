@@ -120,25 +120,73 @@ pub(super) unsafe fn set_backdrop(hwnd: HWND, kind: Backdrop, i: &Inputs) -> boo
     accent && corner_ok && sbt_ok
 }
 
+/// `style` with `WS_BORDER` set or cleared.
+pub(super) fn with_border(style: isize, on: bool) -> isize {
+    if on {
+        style | WS_BORDER.0 as isize
+    } else {
+        style & !(WS_BORDER.0 as isize)
+    }
+}
+
 /// Give a popup / Start window its `WS_BORDER` on the opaque path, and take it off on the alpha
-/// path, where the outline is drawn into the frame instead.
+/// path, where the outline is drawn into the frame instead. The border lies outside the client
+/// area, so the window is resized around the client: an open window keeps the same client
+/// rectangle on screen (a live switch to Solid would otherwise cost it a pixel per edge).
 ///
 /// # Safety
 ///
 /// `hwnd` must be a live popup or Start window owned by this thread.
 pub(super) unsafe fn border(hwnd: HWND, on: bool) {
     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    let new = if on { style | WS_BORDER.0 as isize } else { style & !(WS_BORDER.0 as isize) };
-    if new != style {
-        SetWindowLongPtrW(hwnd, GWL_STYLE, new);
-        let _ = SetWindowPos(
-            hwnd,
-            None,
-            0,
-            0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+    let new = with_border(style, on);
+    if new == style {
+        return;
+    }
+    // The client rectangle in screen coordinates, read before the style changes.
+    let mut client = RECT::default();
+    let mut origin = POINT::default();
+    // SAFETY: `client` and `origin` are live locals the calls fill in.
+    let known = GetClientRect(hwnd, &mut client).is_ok() && ClientToScreen(hwnd, &mut origin).as_bool();
+    SetWindowLongPtrW(hwnd, GWL_STYLE, new);
+    let mut flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+    let mut outer = RECT::default();
+    if known && client.right > 0 && client.bottom > 0 {
+        outer =
+            RECT { left: origin.x, top: origin.y, right: origin.x + client.right, bottom: origin.y + client.bottom };
+        let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+        // SAFETY: `outer` is a live local the call grows to the window rectangle.
+        let ok = windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi(
+            &mut outer,
+            WINDOW_STYLE(new as u32),
+            false,
+            ex,
+            GetDpiForWindow(hwnd),
         );
+        if ok.is_err() {
+            outer = RECT::default();
+        }
+    }
+    if outer.right > outer.left {
+        let (w, h) = (outer.right - outer.left, outer.bottom - outer.top);
+        let _ = SetWindowPos(hwnd, None, outer.left, outer.top, w, h, flags);
+    } else {
+        flags |= SWP_NOMOVE | SWP_NOSIZE;
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn border_bit_is_set_and_cleared_alone() {
+        let base = (WS_POPUP.0 | WS_CLIPCHILDREN.0) as isize;
+        let on = with_border(base, true);
+        assert_eq!(on, base | WS_BORDER.0 as isize);
+        assert_eq!(with_border(on, true), on);
+        assert_eq!(with_border(on, false), base);
+        assert_eq!(with_border(base, false), base);
     }
 }

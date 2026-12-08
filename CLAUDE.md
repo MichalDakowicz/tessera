@@ -145,7 +145,7 @@ crates/shell   tessera.exe, the resident process.
   start_keys_tests.rs  Start keyboard movement unit tests
   start_enter.rs   Enter on Start, held until the open slide settles
   start_fg.rs      Start menu foreground: one ask on open, one guarded retry
-  start_footer.rs  Start menu footer: settings and power buttons, painting and mouse
+  start_footer.rs  Start menu footer: hit testing, hover and press state, and the settings and power actions
   start_footer_paint.rs  Start menu footer fills, glyphs and account painting
   start_footer_layout.rs  Start menu footer geometry: strip and button rects
   start_power.rs   power and account menus: lock, sign out, sleep, restart, shut down
