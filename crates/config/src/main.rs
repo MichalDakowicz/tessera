@@ -7,6 +7,7 @@
 mod autostart;
 mod fresh;
 mod general;
+mod grid_name;
 mod grid_order;
 mod grid_pair;
 mod grid_rename;

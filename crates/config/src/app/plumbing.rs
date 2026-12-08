@@ -42,6 +42,8 @@ impl App {
             self.grids.selected_slot = None;
         }
         self.grids.selected_grid = selected.unwrap_or(0);
+        // A rename prompt or a half-typed name may stand for a grid that is no longer there.
+        self.grids.drop_pending();
         self.cfg = l.cfg;
         self.warning = reload_warning(self.warning.take(), l.warning, self.save != load::SaveState::Allowed);
         self.save = l.save;

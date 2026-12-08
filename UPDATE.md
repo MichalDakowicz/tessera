@@ -5,6 +5,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 ## 0.1.0 — Unreleased
 
 - Places grids next to Start or the tray in settings, and moves them earlier or later there
+- Keeps each grid name unique in settings, ignoring case, and keeps Pinned for taskbar pins
 - Uses Solid at your set opacity when Transparency effects are off or a contrast theme is on
 - Draws the Square style scroll thumb in Start flush against the outline
 - Keeps an open popup or Start menu the same size when the backdrop switches to Solid

@@ -3,7 +3,7 @@
 use eframe::egui;
 use tessera_core::Grid;
 
-use crate::grid_order::{distinct_name, move_grid, name_free};
+use crate::grid_order::{distinct_name, move_grid, name_problem};
 
 pub struct Rename {
     grid: usize,
@@ -46,16 +46,18 @@ pub fn rename_prompt(
         ));
         ui.add_space(8.0);
         let edit = ui.text_edit_singleline(&mut r.name);
-        if std::mem::take(&mut r.focus) {
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let problem = name_problem(grids, r.grid, &r.name);
+        // Enter on a name that cannot be used keeps the box focused, so typing goes on.
+        if std::mem::take(&mut r.focus) || (enter && problem.is_some()) {
             edit.request_focus();
         }
-        let ok = name_free(grids, r.grid, r.name.trim());
-        if !ok {
-            ui.weak("Choose a name no other grid uses");
+        if let Some(p) = problem {
+            ui.weak(p);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let ok = problem.is_none();
             go = ui.add_enabled(ok, egui::Button::new("Rename and move")).clicked() || (ok && enter);
             cancel = ui.button("Cancel").clicked();
         });

@@ -3,6 +3,7 @@
 use eframe::egui;
 use tessera_core::*;
 
+use crate::grid_name::{draft_problem, name_box, NameDraft};
 use crate::grid_order::*;
 use crate::grid_rename::{rename_prompt, Rename};
 use crate::grid_slots::{slots_len, slots_section};
@@ -14,6 +15,16 @@ pub struct GridsState {
     pub selected_slot: Option<usize>,
     /// A move waiting for its grid to get a name no other grid uses.
     rename: Option<Rename>,
+    /// A name typed into the Name box that cannot be saved yet.
+    name_draft: Option<NameDraft>,
+}
+
+impl GridsState {
+    /// Drop the rename prompt and any unsaved name: after a reload, or while saving is off.
+    pub fn drop_pending(&mut self) {
+        self.rename = None;
+        self.name_draft = None;
+    }
 }
 
 pub fn selection_after_reload(old: &[Grid], index: usize, new: &[Grid]) -> Option<usize> {
@@ -67,9 +78,12 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
     let can = [step_target(grids, gi, false).is_some(), step_target(grids, gi, true).is_some()];
     let (mut delete, mut resized, mut step) = (false, false, None);
     {
-        let g = &mut grids[gi];
         changed |= section(ui, "Grid", |ui| {
-            let mut c = row(ui, "Name", |ui| ui.text_edit_singleline(&mut g.name).changed());
+            let mut c = row(ui, "Name", |ui| name_box(ui, &mut st.name_draft, grids, gi));
+            if let Some(problem) = draft_problem(&mut st.name_draft, grids, gi) {
+                hint(ui, problem);
+            }
+            let g = &mut grids[gi];
             let locked = placement_locked(g);
             c |= row(ui, "Placement", |ui| {
                 ui.add_enabled_ui(!locked, |ui| combo(ui, "placement", &mut g.placement, PLACEMENTS)).inner
@@ -109,6 +123,7 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
             });
             c
         });
+        let g = &mut grids[gi];
         if resized {
             g.columns = g.columns.max(1);
             g.rows = g.rows.max(1);
@@ -128,7 +143,7 @@ pub fn grids(ui: &mut egui::Ui, st: &mut GridsState, grids: &mut Vec<Grid>) -> b
     if delete {
         grids.remove(gi);
         st.selected_slot = None;
-        st.rename = None;
+        st.drop_pending();
         changed = true;
     }
     changed | rename_prompt(ui.ctx(), &mut st.rename, &mut st.selected_grid, grids)

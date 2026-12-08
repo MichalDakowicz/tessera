@@ -145,6 +145,10 @@ impl eframe::App for App {
             }
             // While saving is off an edit could never be written, so none can be made.
             let editable = self.save == load::SaveState::Allowed;
+            if !editable {
+                // The rename dialog sits above the disabled page, so close it too.
+                self.grids.drop_pending();
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_enabled_ui(editable, |ui| {
                     let c = &mut self.cfg;
