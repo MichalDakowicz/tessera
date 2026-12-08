@@ -12,6 +12,7 @@ User-facing changes only. See CLAUDE.md section 5 for how to write them.
 - Picks the Windows 11 or classic button look under Taskbar, Button style in settings
 - Shows nonempty grids beside Start or the tray as folder buttons with tooltips when they fit
 - Opens a tile popup from grids beside Start or the tray, with keyboard, hover and launch
+- Opens a group tile's items in the same grid popup, with Back to return to where you were
 - Keeps keyboard focus in a grid popup after you scroll past an empty row
 - Opens grids from More when they don't fit on the taskbar
 - Closes an open popup and returns focus when you click a More button with nothing to list

@@ -64,6 +64,43 @@ pub(crate) fn target(
     to.filter(|&t| Some(t) != from)
 }
 
+/// Where focus is on a page with an action row (Back) above its tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Back,
+    Tile(usize),
+}
+
+/// Where `mv` takes focus from `from` on a page whose Back row sits above the tiles, or None when
+/// it stays. Up, Left and PageUp reach Back from where the tiles end that way; Tab and Shift+Tab
+/// pass through it on their way round. From Back, any other key enters the tiles as `target`
+/// does with no focus yet.
+pub(crate) fn with_back(
+    cols: usize,
+    len: usize,
+    from: Spot,
+    mv: Move,
+    page: usize,
+    ok: impl Fn(usize) -> bool,
+) -> Option<Spot> {
+    let up = matches!(mv, Move::Up | Move::Left | Move::PageUp);
+    let Spot::Tile(i) = from else {
+        return if up { None } else { target(cols, len, None, mv, page, ok).map(Spot::Tile) };
+    };
+    let to = target(cols, len, Some(i), mv, page, ok);
+    let back = match mv {
+        _ if up => to.is_none(),
+        Move::Next => to.is_none_or(|t| t < i),
+        Move::Prev => to.is_none_or(|t| t > i),
+        _ => false,
+    };
+    if back {
+        Some(Spot::Back)
+    } else {
+        to.map(Spot::Tile)
+    }
+}
+
 /// Where focus on `from` goes once only the `visible` slots are on screen, so a key never acts
 /// on a tile out of sight: `from` itself while shown, else the shown slot that is `ok` nearest
 /// to it in its column, else the first shown one. None when nothing shown can take focus.
@@ -111,6 +148,33 @@ pub(crate) fn from_view(
         Move::Next => after().or_else(first),
         Move::Prev => before().or_else(last),
         Move::First | Move::Last => None,
+    }
+}
+
+/// `from_view` on a page whose Back row sits above the tiles, so Back stays in the way round: a
+/// Tab or Shift+Tab that would wrap past the end of the tiles stops on Back, and Up, Left or
+/// PageUp with no tile that way reach it, as `with_back` does from a focused tile.
+pub(crate) fn from_view_back(
+    cols: usize,
+    len: usize,
+    visible: Range<usize>,
+    anchor: usize,
+    mv: Move,
+    ok: impl Fn(usize) -> bool,
+) -> Option<Spot> {
+    let shown = !matches!(mv, Move::First | Move::Last) && in_view(cols, visible.clone(), anchor, &ok).is_some();
+    let to = from_view(cols, len, visible.clone(), anchor, mv, &ok);
+    let back = !shown
+        && match mv {
+            Move::Next => to.is_none_or(|t| t < visible.start),
+            Move::Prev => to.is_none_or(|t| t >= visible.start),
+            Move::Up | Move::Left | Move::PageUp => to.is_none(),
+            _ => false,
+        };
+    if back {
+        Some(Spot::Back)
+    } else {
+        to.map(Spot::Tile)
     }
 }
 

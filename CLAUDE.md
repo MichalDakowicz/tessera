@@ -76,6 +76,7 @@ crates/shell   tessera.exe, the resident process.
   popover/placement.rs  work-area placement for Start and flyout popovers
   popover/animation.rs  open slide/fade and close fade frames: progress, easing, offset per edge, alpha
   popover/motion.rs     runs the animation on a window: layered alpha + move per frame, timer only while running
+  popover/motion/runs.rs  the running animations: one per window, two at once, generations against re-entry
   popover/motion_profile.rs  ignored release benchmark of one animation frame's Win32 cost
   popup.rs       group and window-list popup window procedure, state and close paths
   popup_rows_input.rs  row popup hover, press, wheel and release handlers
@@ -96,7 +97,10 @@ crates/shell   tessera.exe, the resident process.
   popup_window.rs  popup window creation, state publish, material and placement, shared
   popup_grid.rs  open grid popup state: tiles from config slots and wheel scrolling
   popup_grid_open.rs  opening a grid popup from a bar cell; the same cell again closes it
-  popup_grid_input.rs  grid popup mouse, hover, tile tooltip and key handlers
+  popup_grid_input.rs  grid popup mouse, hover and key handlers
+  popup_grid_tip.rs  grid tile tooltip for clipped labels
+  popup_grid_page.rs  group pages in the grid popup: show a page, Back, refit the window
+  popup_grid_page_tests.rs  group page, Back and empty group unit tests
   popup_grid_state.rs  grid popup pointer, focus and activation state, no window needed
   popup_grid_nav.rs  pure keyboard movement over grid tiles
   popup_grid_nav_tests.rs  grid popup keyboard movement unit tests
@@ -214,8 +218,10 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 - Grids `next_to_start` and `next_to_tray`: nonempty grids draw as folder buttons beside Start or
   the tray with tooltips when they fit. Clicking one opens a tile popup (same popover style,
   open slide/fade and close fade) with mouse, hover, keyboard and launch; folder tiles open
-  Explorer. The same cell again, Esc or focus loss closes it. Grids that do not fit are rows
-  in More (Start-side first, tray-side last); clicking one replaces More with its tile popup.
+  Explorer. Group tiles open their items as a page in the same popup under a Back row
+  (arrow + group name) that restores the previous focused tile and scroll; nested groups
+  show disabled. The same cell again, Esc or focus loss closes it. Grids that do not fit are
+  rows in More (Start-side first, tray-side last); clicking one replaces More with its tile popup.
 - Theme & material: Light, Dark, and `ThemeMode::System` (live Windows theme and accent),
   custom accent/bar/text colours, icon size, corner radius, spacing, opacity,
   `theme.popover_style` `windows` | `compact` | `square` | `soft` with a config dropdown, and
@@ -244,7 +250,7 @@ What works now, per `UPDATE.md` and the merged PRs (#1 to #57):
 
 Not honoured by the shell yet. Do not claim these work:
 
-- Grid popup parts that are still inert: group tiles, `open: contents` folder previews in the popup,
+- Grid popup parts that are still inert: `open: contents` folder previews in the popup,
   keyboard movement in More, and the editor's placement choices for these grids.
 - Status-area configuration exists, but the status area is not built.
 
