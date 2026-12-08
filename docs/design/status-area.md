@@ -411,3 +411,21 @@ Implementation decisions (unit 2, layout), open for the owner to overturn:
   what remains between the leading pad and the clock.
 - `layout_input` passes an empty status mask until unit 5 supplies the effective
   one; unit 5 must call `invalidate_layout` when that mask changes.
+
+Implementation decisions (unit 3, glyphs and tooltips), open for the owner to overturn:
+
+- Snapshots and the effective mask live in `State.status` (`status_glyph::Status`);
+  `layout_input` reads its mask. `dpi::set` makes the glyph font only while the mask is
+  not empty, so unit 5 must also make or free it (`status_font::create`/`free`) when the
+  mask turns non-empty or empty, and refresh a visible tip when its snapshot changes.
+- One font serves every cell: Segoe Fluent Icons unless Segoe MDL2 Assets draws strictly
+  more of the status glyphs. Coverage is checked per glyph in the chosen face, so a missing
+  VolumeDisabled becomes Mute in either face and any other missing glyph draws its label.
+- Tip wording follows Windows 11 where the spec is silent: **No audio output device is
+  installed** for a missing endpoint; **Name (Internet access)** or **Name (No Internet)**
+  for a connection, with **Wi-Fi**, **Ethernet** or **Network** when the name is empty;
+  names over 40 characters end in an ellipsis and control characters show as spaces.
+- Battery: a percent above 100 counts as full; the charging glyphs show only when Windows
+  reports charging; without a percent the tip reads **Battery (charging)**, **Battery
+  (plugged in)** or **Battery status unavailable**. A remaining time drops a zero part
+  (**3 h**, **45 min**).

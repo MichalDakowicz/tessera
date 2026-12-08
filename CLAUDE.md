@@ -48,6 +48,12 @@ crates/shell   tessera.exe, the resident process.
   layout_zones.rs  adjacent grid zone geometry and placement
   status_layout.rs  status cluster reservation before the clock: items, mask, cell packing
   status_layout_tests.rs  status cluster geometry unit tests, alone and in the bar layout
+  status_glyph.rs  status snapshots and the pure snapshot to icon-font code point map
+  status_glyph_tests.rs  status glyph level, mute, Wi-Fi bar, battery and charger tests
+  status_cover.rs  status glyphs the icon font covers, VolumeDisabled to Mute, text labels
+  status_tip.rs  status cell tooltip text from the cached snapshots
+  status_tip_tests.rs  status tooltip text unit tests
+  status_font.rs  shared status glyph font (Fluent or MDL2 by coverage) and cell glyph paint
   bar_layout.rs  cached window groups and client-space geometry for bar paint and input
   bar_paint_bench.rs  offscreen release benchmark for repeated bar paints
   overflow.rs    fitting buttons into the bar: shrink titles, then an overflow slot

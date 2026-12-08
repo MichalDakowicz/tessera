@@ -189,8 +189,8 @@ pub(crate) fn layout_input(c: &RECT, s: &State, g: &Groups) -> LayoutIn {
         } else {
             vec![]
         },
-        // Stays empty until the status sources run; a change of this mask must invalidate the layout.
-        status: StatusMask::EMPTY,
+        // Empty until the status sources run; changing it must invalidate the layout.
+        status: s.status.mask,
     }
 }
 

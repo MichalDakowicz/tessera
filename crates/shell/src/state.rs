@@ -11,6 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::HICON;
 use crate::popup_look::Look;
 use crate::status_layout::StatusItem;
 use crate::{bar_layout, focus, grid_projection, logo, pointer, popup_grid, popup_more, popup_prepare, popup_rows};
+use crate::{status_font, status_glyph};
 
 pub(crate) struct Win {
     pub(crate) hwnd: HWND,
@@ -112,6 +113,10 @@ pub(crate) struct State {
     /// Icon size in px that `start_logo` and the window images were made at.
     /// `start_logo` is also remade when the configured picture changes.
     pub(crate) img_px: i32,
+    /// Status snapshots and the effective item mask the status cells show.
+    pub(crate) status: status_glyph::Status,
+    /// Glyph font of the status cells, made while the status mask is not empty.
+    pub(crate) status_font: status_font::GlyphFont,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -174,5 +179,7 @@ thread_local! {
         effective_backdrop: None,
         start_logo: None,
         img_px: 0,
+        status: status_glyph::Status::default(),
+        status_font: status_font::GlyphFont::default(),
     });
 }
