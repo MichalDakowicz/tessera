@@ -92,7 +92,7 @@ pub(crate) struct GridPopup {
     /// The largest client the popup may take, for the pages it opens.
     pub available: (i32, i32),
     /// The bar's edge and work area it was placed against, to place it again for a new page.
-    pub area: Option<(tessera_core::Edge, RECT)>,
+    pub area: Option<popup_grid_page::Area>,
     /// The action row's text: a back arrow and the page's name. Empty without the row.
     pub title: String,
 }

@@ -162,3 +162,30 @@ fn tab_from_a_view_of_no_tiles_on_a_group_page_reaches_back() {
     assert_eq!(p.navigate(Move::Next).new, Some(BACK), "Tab wraps through Back");
     assert_eq!(p.navigate(Move::Next).new, Some(0));
 }
+
+fn work(right: i32, bottom: i32) -> popup_grid_page::Area {
+    (tessera_core::Edge::Bottom, RECT { left: 0, top: 0, right, bottom })
+}
+
+#[test]
+fn a_page_takes_the_current_work_area_or_keeps_the_last_one() {
+    let m = px();
+    let mut p = popup(1, vec![group("Games", (0..4).map(|i| app(&format!("{i}"))).collect())], (1000, 1000));
+    let opened = work(1000 + 2 * m.gap, 1000 + 2 * m.gap);
+    p.area = Some(opened);
+    assert_eq!(press(&mut p, 0), (None, true));
+    assert_eq!(p.layout.cols, 4);
+    // Windows cannot read the monitor: the area and the page laid out in it stay.
+    assert_eq!(p.rearea(&m, None), Some(opened));
+    assert_eq!((p.available, p.layout.cols), ((1000, 1000), 4));
+    // The work area shrank to two tiles across since the popup opened: the page fits in it.
+    let narrow = work(2 * m.tile_w + 2 * m.flyout_pad + 2 * m.gap, 1000);
+    assert_eq!(p.rearea(&m, Some(narrow)), Some(narrow));
+    assert_eq!(p.area, Some(narrow));
+    assert_eq!(p.available, (2 * m.tile_w + 2 * m.flyout_pad, 1000 - 2 * m.gap));
+    assert_eq!(p.layout.cols, 2);
+    assert!(p.layout.size.0 <= p.available.0);
+    // A page Back brings is capped by it too.
+    assert_eq!(press(&mut p, BACK), (None, true));
+    assert!(p.layout.size.0 <= p.available.0);
+}

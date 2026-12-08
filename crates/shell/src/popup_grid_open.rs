@@ -75,7 +75,7 @@ fn click(open: Option<(usize, RECT)>, index: usize, button: RECT) -> Click {
 
 /// The largest client size: the work area less the placement gap on every side, by the same
 /// clamp placement uses, so a nonempty work area always leaves at least a pixel to clip a tile to.
-fn available(work: RECT, gap: i32) -> (i32, i32) {
+pub(crate) fn available(work: RECT, gap: i32) -> (i32, i32) {
     let span = |lo, hi| {
         let (lo, hi) = popover::placement::inset(lo, hi, gap);
         (hi - lo).max(0)

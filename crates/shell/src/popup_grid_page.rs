@@ -16,8 +16,7 @@ impl GridPopup {
     /// tile that acts.
     pub(crate) fn show_page(&mut self, m: &popover::Px, back: bool) {
         self.items = page_items(&self.model);
-        let header = if self.model.has_back() { m.list_row } else { 0 };
-        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), self.available, header);
+        self.lay_out_page(m);
         self.icons.reset(self.items.len());
         self.epoch = next_epoch();
         (self.hover, self.down, self.anchor) = (None, None, None);
@@ -28,6 +27,28 @@ impl GridPopup {
         } else {
             self.settle_focus();
         }
+    }
+
+    /// Lay the page's tiles out in the largest client, under the Back row when it has one.
+    fn lay_out_page(&mut self, m: &popover::Px) {
+        let header = if self.model.has_back() { m.list_row } else { 0 };
+        self.layout = Layout::paged(m, columns(&self.model), self.items.len(), self.available, header);
+    }
+
+    /// Take the bar's edge and work area as they are now (`fresh`), or keep the ones from before
+    /// when Windows could not tell, and lay the page just shown out again when its largest client
+    /// changed with them. The area to place the page against, if one is known.
+    pub(crate) fn rearea(&mut self, m: &popover::Px, fresh: Option<Area>) -> Option<Area> {
+        self.area = fresh.or(self.area);
+        let (edge, work) = self.area?;
+        let available = popup_grid_open::available(work, m.gap);
+        if available != self.available {
+            self.available = available;
+            self.lay_out_page(m);
+            self.layout.show_from(self.model.page().map_or(0, |p| p.scroll));
+            self.reveal_focus();
+        }
+        Some((edge, work))
     }
 
     /// Fit a page just shown to the client the window took for it. The columns may differ from
@@ -63,9 +84,28 @@ fn title(model: &popup_grid_model::Model) -> String {
     }
 }
 
+/// The bar's edge and work area, to place the popup against.
+pub(crate) type Area = (tessera_core::Edge, RECT);
+
+/// The edge and work area of the bar that owns popup `hwnd`, measured from the bar on screen as
+/// at open (`popup_window::anchor_area`), or None when its monitor or rect cannot be read.
+///
+/// # Safety
+///
+/// `hwnd` must be a live popup of this thread, with no STATE borrow held.
+unsafe fn current_area(hwnd: HWND) -> Option<Area> {
+    let bar = GetWindow(hwnd, GW_OWNER).ok().filter(|b| !b.0.is_null())?;
+    let (work, mon) = popup_open::monitor_area(bar)?;
+    let mut r = RECT::default();
+    GetWindowRect(bar, &mut r).ok()?;
+    let edge = STATE.with(|s| s.borrow().cfg.taskbar.position);
+    Some((edge, popover::placement::to_visible_bar(edge, work, mon, r)))
+}
+
 /// The open grid popup `hwnd` shows another page: end its open slide, place it again at the
 /// page's size, centred on its button as at open against the work area of the bar's monitor as
-/// it is now, and repaint it, then load the page's icons.
+/// it is now (the one kept from before when that cannot be read), and repaint it, then load the
+/// page's icons.
 ///
 /// # Safety
 ///
@@ -74,12 +114,8 @@ pub(crate) unsafe fn changed(hwnd: HWND) {
     tooltip::hide();
     // A running slide would move the window back to where it was placed for the page before.
     popover::motion::settle(hwnd);
-    // The popup's owner is the bar. The work area may have changed since the popup opened (a
-    // display, DPI or another app bar): one monitor query, and the area kept at open without it.
-    let area = match GetWindow(hwnd, GW_OWNER) {
-        Ok(bar) if !bar.0.is_null() => Some(popup_window::anchor_area(bar)),
-        _ => None,
-    };
+    // The work area may have changed since the popup opened (a display, DPI or another app bar).
+    let fresh = current_area(hwnd);
     let at = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let s = &mut *s;
@@ -87,8 +123,7 @@ pub(crate) unsafe fn changed(hwnd: HWND) {
         if s.popup_hwnd != hwnd {
             return None;
         }
-        g.area = area.or(g.area);
-        let (edge, work) = g.area?;
+        let (edge, work) = g.rearea(&l.st.m, fresh)?;
         Some((edge, work, s.popup_anchor, l.st.m.gap, g.layout.size))
     });
     if let Some((edge, work, button, gap, (w, h))) = at {
