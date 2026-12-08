@@ -56,12 +56,12 @@ crates/shell   tessera.exe, the resident process.
   status_tip_tests.rs  status tooltip text unit tests
   status_font.rs  shared status glyph font (Fluent or MDL2 by coverage) and cell glyph paint
   status_actions.rs  status cell clicks: Quick Settings or Notification Center, right-click entries
-  status.rs      status source lifecycle: watched sources per config, reconcile on reload, WM_STATUS reads
+  status.rs      status source lifecycle: register per config, reconcile on reload, WM_STATUS reads, wheel
   status_tests.rs  status lifecycle, effective mask and snapshot store unit tests
   status_signal.rs  cross-thread status wake: generations, dirty bits, pending gate, WM_STATUS post
   status_signal_tests.rs  status wake coalescing, stale generation, failed post and COM sink tests
   status_watch.rs  status source registrations: slots, generation order on add, remove and shutdown
-  status_publish.rs  status reads onto the bar: snapshot compare, cell repaint, mask, glyph font
+  status_publish.rs  status reads onto the bar: snapshot compare, cell repaint, mask, glyph font; wanted and effective rules
   status_audio.rs  volume source: default endpoint binding, rebind on failure, wheel nudge
   status_audio_com.rs  Core Audio enumerator, endpoint volume and their signal-only callbacks
   status_audio_tests.rs  volume binding, endpoint switch, invalidation and wheel unit tests

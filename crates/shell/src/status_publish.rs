@@ -1,13 +1,39 @@
 //! Putting status reads on the bar: compare each read with its snapshot and repaint only what
 //! changed (one cell and its visible tooltip), and apply a new effective item mask (layout,
-//! press and hover, tooltip, the shared glyph font).
+//! press and hover, tooltip, the shared glyph font), with the pure rules for which sources are
+//! watched and which items get a cell.
 
 use super::*;
-use crate::status::{effective, live, stopped};
+use crate::status::{live, stopped};
 use crate::status_font::GlyphFont;
 use crate::status_layout::StatusItem;
 use crate::status_signal::Source;
 use crate::status_watch::Reading;
+
+/// Which status items have a live source; Notifications needs none.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Live {
+    pub volume: bool,
+    pub network: bool,
+    /// Watched, and the last read found a system battery.
+    pub battery: bool,
+}
+
+/// The items that get a cell: enabled in config and, except Notifications, with a live source.
+pub(crate) fn effective(cfg: &tessera_core::Status, live: Live) -> StatusMask {
+    use crate::status_layout::StatusItem as I;
+    [(I::Volume, cfg.volume && live.volume), (I::Network, cfg.network && live.network)]
+        .into_iter()
+        .chain([(I::Battery, cfg.battery && live.battery), (I::Notifications, cfg.notifications)])
+        .filter(|&(_, on)| on)
+        .fold(StatusMask::EMPTY, |m, (item, _)| m.with(item))
+}
+
+/// Whether each source should be watched. Audio and network need the UI thread's STA; power
+/// arrives as window messages and does not.
+pub(crate) fn wanted(cfg: &tessera_core::Status, sta: bool) -> [bool; 3] {
+    [cfg.volume && sta, cfg.network && sta, cfg.battery]
+}
 
 /// What the shared glyph font needs for a new mask.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
