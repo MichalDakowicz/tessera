@@ -61,3 +61,4 @@ hook, on-disk search index.
 - 2026-11-27: Start footer, popover style system (Windows 11 base) and Recommended/All sections added at the user's request
 - 2026-11-27: popover unit 8 (style picker in tessera-config) moved to the next goal; it only matters once a second style exists.
 - 2026-12-03: owner chose the next streams (grid placements, popover unit 8 and custom styles, open-items cleanup, tray research); a new goal will be agreed for them
+- 2026-12-10: next streams under way: grid placement units 1–16 and popover styles done; status area units 1–6 merged, units 7–10 next; Later cleanup ongoing. State in handoff.md
