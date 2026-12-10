@@ -1,25 +1,61 @@
 # Orchestration: handoff
 
-_Updated 2026-12-03_
+_Updated 2026-12-10_
 
 **State.**
-- `main` is at `31ebf15` with PRs `#9`–`#37` merged.
-- Open branches / PRs:
-  - `docs/round-items` — PR `#38` open (`docs/TASKS.md` open items), needs owner OK.
-- Memory on `main`: fresh ~25–27 MB WS / ~5.5 MB private / ~342 handles; after Start use ~40 MB / ~10–12 MB private / ~437–495 handles, plateaus over 20 cycles; idle CPU 0 %; `tessera.exe` 643,584 B, `tessera-config.exe` 3,507,200 B. (local measurements by the orchestrator, 2026-12-03; PR #37 recorded ~36.4 MB / 9.0 MB private / 430 handles after 10 cycles)
-- Last smoke test of `31ebf15` is incomplete: Start vanished ~1.2 s after opening (cause unknown, re-run in progress).
+- `main` is at `15d0f36` (PR `#82` merged). PRs `#9`–`#82` are merged.
+- Last full checks on main: `e2ac96e` (#81) passed fmt, clippy 0, tests 580 + 67 + 86,
+  release build; `tessera.exe` 762,880 B, `tessera-config.exe` 3,545,600 B. The check run
+  after #82 was cut off by a rate limit: re-run it first. #82 itself passed all checks on
+  its branch (596 + 67 + 86, `tessera.exe` 770,560 B at `0617a5f`).
+- Idle cost on the #82 branch: 0 % CPU over 60 s, 5.52 MB private, 27.44 MB working set,
+  5 threads, 402 handles (main before it: 5.46 MB, 26.29 MB, 7 threads, 376 handles).
+- Open branches:
+  - `fix/status-panel-toggle` @ `e3ace5c`: **parked, do not merge.** Tries to close a
+    Windows panel (Notification Center, quick settings) when the bar is clicked. Failed on
+    screen: Windows refuses `SetForegroundWindow` for the bar while the panel is in front
+    (this PC has `ForegroundLockTimeout` at its maximum; not ours, never change it). Review
+    findings on it are unaddressed. Waiting on the owner: accept the limit or investigate.
+- No status unit 7 branch exists yet (the builder hit a rate limit before pushing).
 
-**Goal.** Taskbar and Start menu usable daily and restyleable live; tessera can start with Windows: 21/28 bars met, status active (wrapping up). Next work streams chosen by the owner (a new goal will be agreed for them):
-1. Grid placements `next_to_start` / `next_to_tray` (spec first).
-2. Popover unit 8 config dropdown + first custom styles (spec with owner).
-3. Open-items cleanup from `docs/TASKS.md` Later list.
-4. Tray / notification area research, then design, then owner decision.
+**Streams.**
+1. Grid placement (`docs/design/grid-placement.md`): **done**, units 1–16 merged.
+2. Popover styles: **done**.
+3. `docs/TASKS.md` Later cleanup: in progress (over-cap file splits merged as #81).
+4. Status area (`docs/design/status-area.md`): units 1–6 merged (Notification Center button,
+   Volume cell with live level, mute and wheel). **Next: unit 7**, then 8, 9, 10 in order.
+
+**Later list (not yet done).**
+- `popup_grid_layout` scroll thumb uses `size.0` instead of the fitted width.
+- `Outline::System` `WS_BORDER` toggle during the open slide shifts the client 1 px (Win10).
+- Unfocused multi-window group shows no second plate; hover top outline is dim.
+- Battery glyph faint in the light theme; Windows 11 groups volume, network and battery
+  into one hover pill (check when units 7 and 9 land).
+- A clock-only config reload does not close open popups.
+- Grid editor pairing heuristic: spurious conflict in rare renames (P3).
+- Still over the ~200-line cap: `pointer.rs` 245, `status_tests.rs` 241.
+- tessera's group popup does not take the foreground after a bar click on this PC, so
+  Escape cannot reach it (may share the cause of the panel problem).
+- Leftover worktrees to remove: `%TEMP%\verify-main-68`,
+  `%USERPROFILE%\.t3\worktrees\tessera\tt-unit13-18b3c61`.
+
+**Testing.**
+- Testers use only the guarded input helpers in the session scratchpad `tt.ps1` (read
+  `tt.md`). `Invoke-SafeBarWheel` (one detent, `TesseraBar` only) was added on 2026-12-08;
+  `Invoke-SafeHover` takes client coordinates. No helper for right-click, press-hold,
+  modifiers, or keys into system panels.
+- Testers never click Volume, Network or Notification Center cells (they open Windows panels
+  a tester cannot close), never click or type in tessera-config (screenshots only), never
+  launch notepad or click `.txt` files, and read system volume only read-only. The owner's
+  system volume was 0 %, muted, and must be left as found.
+- The config app cannot be driven on screen; its interaction logic relies on unit tests.
 
 **Approvals & environment.**
-- The user pre-approved testing actions (running the shell, live theme/DPI/config tests, screenshots).
-- Acrylic/Mica blur cannot be verified on this PC (Windows blur off system-wide; falls back to flat tint).
-- Testers must set `"sync_windows_pins": false`, never click running-window buttons or power actions, delete `config.json*` and stop `tessera.exe` afterwards.
-- Windows App Control blocks build scripts in new target dirs; use the default `target`.
-- Provider note: Antigravity Claude quota exhausted until ~2026-12-08.
+- Owner approved auto-merge of reviewed and tested PRs without asking (since 2026-12-04).
+- Owner pre-approved on-screen test actions, including theme, DPI, animation and
+  transparency toggles and Explorer restarts, as long as everything is restored.
+- Acrylic/Mica blur cannot be verified on this PC (Windows blur off system-wide).
+- Display is 125 %; work area without tessera is 1920x1020.
 
-**Brief.** Project linked to this folder; Brief backlog items belong to the next goal (none claimed for this goal).
+**Brief.** Grid placement brief `37033029` finished as done. Status brief `2d094e43` is
+still claimed and in progress.
